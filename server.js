@@ -1131,6 +1131,156 @@ route('POST', '/api/admin/orders/:id/settle', (req, res, p) => {
   save(); ok(res, { order });
 });
 
+/* ------------------------------------------------------------------ 客户月度对账单 */
+function nowMonthKey(date = new Date()) {
+  return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0');
+}
+function statementMonthRange(month) {
+  const m = /^(\d{4})-(\d{1,2})$/.exec(String(month || '').trim());
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]);
+  if (!y || mo < 1 || mo > 12) return null;
+  return {
+    key: y + '-' + String(mo).padStart(2, '0'),
+    label: y + ' 年 ' + mo + ' 月',
+    start: new Date(y, mo - 1, 1, 0, 0, 0, 0),
+    end: new Date(y, mo, 1, 0, 0, 0, 0)
+  };
+}
+function inMonth(iso, r) {
+  if (!iso) return false;
+  const t = new Date(iso).getTime();
+  return t >= r.start.getTime() && t < r.end.getTime();
+}
+function statementItemView(o) {
+  return {
+    id: o.id, orderNo: o.orderNo, createdAt: o.createdAt, pay: o.pay,
+    status: o.status, paymentStatus: o.paymentStatus || 'unpaid',
+    settledAt: o.settledAt || null, settlementDueAt: o.settlementDueAt || null,
+    summary: (o.items || []).map(i => i.name).slice(0, 3).join('、'),
+    qty: (o.items || []).reduce((s, i) => s + i.qty, 0),
+    remark: o.remark || ''
+  };
+}
+/** 月结对账单：期初未结 + 本期发生 - 本期回款 = 期末未结 */
+function buildStatement(user, r) {
+  const all = db.orders.filter(o => o.userId === user.id && orderPaymentMethod(o) === 'monthly' && o.status !== 'cancelled');
+  const byTime = (a, b) => new Date(a.createdAt) - new Date(b.createdAt);
+  const openingItems = all.filter(o => new Date(o.createdAt) < r.start && (!o.settledAt || new Date(o.settledAt) >= r.start)).sort(byTime);
+  const items = all.filter(o => inMonth(o.createdAt, r)).sort(byTime);
+  const paidItems = all.filter(o => o.settledAt && inMonth(o.settledAt, r));
+  const sum = arr => round(arr.reduce((s, o) => s + o.pay, 0));
+  const c = creditInfo(user);
+  return {
+    user: {
+      id: user.id, name: user.name, phone: user.phone, company: user.company || '',
+      licenseNo: user.licenseNo || '', licenseExpiry: user.licenseExpiry || '',
+      region: user.region || '', detail: user.detail || ''
+    },
+    salesName: (db.users.find(u => u.id === user.salesId) || {}).name || '',
+    monthlyEnabled: c.monthlyEnabled, creditLimit: c.creditLimit, creditDays: c.creditDays,
+    creditUsed: c.creditUsed, creditAvailable: c.creditAvailable,
+    opening: sum(openingItems), periodAmount: sum(items), paidAmount: sum(paidItems),
+    closing: round(sum(openingItems) + sum(items) - sum(paidItems)),
+    unpaidCount: all.filter(isMonthlyUnsettled).length,
+    items: items.map(statementItemView),
+    openingItems: openingItems.map(statementItemView)
+  };
+}
+function statementRow(user, r) {
+  const st = buildStatement(user, r);
+  return {
+    userId: user.id, name: user.name, company: st.user.company, phone: user.phone,
+    salesName: st.salesName, orders: st.items.length,
+    periodAmount: st.periodAmount, paidAmount: st.paidAmount, opening: st.opening, closing: st.closing,
+    creditLimit: st.creditLimit, creditAvailable: st.creditAvailable,
+    monthlyEnabled: st.monthlyEnabled, unpaidCount: st.unpaidCount
+  };
+}
+function hasMonthlyBusiness(user) {
+  if (user.monthlyEnabled === true) return true;
+  return db.orders.some(o => o.userId === user.id && orderPaymentMethod(o) === 'monthly' && o.status !== 'cancelled');
+}
+function statementsFor(users, r) {
+  const list = users.map(u => statementRow(u, r)).sort((a, b) => b.closing - a.closing);
+  return {
+    list,
+    summary: {
+      customers: list.length,
+      periodAmount: round(list.reduce((s, x) => s + x.periodAmount, 0)),
+      paidAmount: round(list.reduce((s, x) => s + x.paidAmount, 0)),
+      closing: round(list.reduce((s, x) => s + x.closing, 0)),
+      unpaidCustomers: list.filter(x => x.closing > 0).length
+    }
+  };
+}
+function csvCell(v) {
+  const s = v == null ? '' : String(v);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+route('GET', '/api/admin/statements', (req, res, p, query) => {
+  if (!adminGuard(req, res)) return;
+  const r = statementMonthRange(query.month) || statementMonthRange(nowMonthKey());
+  const users = db.users.filter(u => u.role === 'user' && hasMonthlyBusiness(u));
+  const d = statementsFor(users, r);
+  ok(res, { month: r.key, label: r.label, list: d.list, summary: d.summary });
+});
+
+route('GET', '/api/admin/statements/:userId', (req, res, p, query) => {
+  if (!adminGuard(req, res)) return;
+  const user = db.users.find(u => u.id === p.userId);
+  if (!user) return fail(res, '客户不存在', 404);
+  const r = statementMonthRange(query.month) || statementMonthRange(nowMonthKey());
+  ok(res, Object.assign({ month: r.key, label: r.label }, buildStatement(user, r)));
+});
+
+route('GET', '/api/admin/statements/:userId/export', (req, res, p, query) => {
+  if (!adminGuard(req, res)) return;
+  const user = db.users.find(u => u.id === p.userId);
+  if (!user) return fail(res, '客户不存在', 404);
+  const r = statementMonthRange(query.month) || statementMonthRange(nowMonthKey());
+  const st = buildStatement(user, r);
+  const day = iso => (iso ? new Date(iso).toLocaleDateString('zh-CN') : '');
+  const rows = [
+    ['客户月度对账单'],
+    ['客户单位', st.user.company || st.user.name, '账期月份', r.key],
+    ['许可证号', st.user.licenseNo, '业务员', st.salesName],
+    ['期初未结', st.opening.toFixed(2), '本期发生', st.periodAmount.toFixed(2), '本期回款', st.paidAmount.toFixed(2), '期末未结', st.closing.toFixed(2)],
+    [],
+    ['下单日期', '订单号', '商品', '数量', '金额', '结算状态', '结算日期', '备注']
+  ];
+  const pick = x => [day(x.createdAt), x.orderNo, x.summary, x.qty, x.pay.toFixed(2),
+    x.paymentStatus === 'settled' ? '已结清' : '未结清', day(x.settledAt), x.remark];
+  st.openingItems.forEach(x => rows.push(pick(x)));
+  st.items.forEach(x => rows.push(pick(x)));
+  rows.push([]);
+  rows.push(['合计', '', '', '', st.closing.toFixed(2), '期末未结', '', '']);
+  const csv = '\ufeff' + rows.map(line => line.map(csvCell).join(',')).join('\r\n');
+  res.writeHead(200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="statement-${st.user.id}-${r.key}.csv"`,
+    'Cache-Control': 'no-store'
+  });
+  res.end(csv);
+});
+
+route('GET', '/api/sales/statements', (req, res, p, query) => {
+  const s = salesGuard(req, res); if (!s) return;
+  const r = statementMonthRange(query.month) || statementMonthRange(nowMonthKey());
+  const users = db.users.filter(u => u.role === 'user' && u.salesId === s.id && (hasMonthlyBusiness(u) || u.monthlyEnabled === true));
+  const d = statementsFor(users, r);
+  ok(res, { month: r.key, label: r.label, list: d.list, summary: d.summary });
+});
+
+route('GET', '/api/sales/statements/:userId', (req, res, p, query) => {
+  const s = salesGuard(req, res); if (!s) return;
+  const user = db.users.find(u => u.id === p.userId && u.salesId === s.id);
+  if (!user) return fail(res, '客户不存在', 404);
+  const r = statementMonthRange(query.month) || statementMonthRange(nowMonthKey());
+  ok(res, Object.assign({ month: r.key, label: r.label }, buildStatement(user, r)));
+});
+
 route('POST', '/api/admin/orders/:id/status', async (req, res, p) => {
   if (!adminGuard(req, res)) return;
   const order = db.orders.find(o => o.id === Number(p.id));

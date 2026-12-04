@@ -303,10 +303,11 @@ window.saveCategory = async () => {
 /* ---------------- 订单管理 ---------------- */
 async function renderOrders(page) {
   const tab = S.tab.orders || 'all';
+  if (tab === 'statement') return renderStatements(page);
   const qs = new URLSearchParams({ status: tab });
   if (S.cache.oKeyword) qs.set('keyword', S.cache.oKeyword);
   const d = await api('/api/admin/orders?' + qs.toString());
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['shipped', '已发货'], ['completed', '已完成']], tab) + `
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['shipped', '已发货'], ['completed', '已完成']], tab) + `
     <div class="toolbar">
       <input id="oKeyword" placeholder="搜索订单号 / 收货人" value="${esc(S.cache.oKeyword || '')}"><button class="btn btn-sm btn-ghost" onclick="searchOrders()">查询</button>
       <span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.list.length} 笔订单</span>
@@ -423,6 +424,154 @@ window.settleOrder = async id => {
   if (!confirm('确认该笔月结账款已回款？')) return;
   try { await api('/api/admin/orders/' + id + '/settle', { method: 'POST' }); closeModal(); toast('月结回款已登记'); renderPage(); }
   catch (e) { toast(e.message); }
+};
+
+/* ---------------- 客户月度对账单 ---------------- */
+function currentMonth() {
+  const t = new Date();
+  return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0');
+}
+window.statementMonthChange = v => { S.cache.stMonth = v; renderPage(); };
+
+async function renderStatements(page) {
+  const month = S.cache.stMonth || currentMonth();
+  const d = await api('/api/admin/statements?month=' + month);
+  const s = d.summary;
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['shipped', '已发货'], ['completed', '已完成']], 'statement') + `
+    <div class="toolbar">
+      <span class="muted" style="font-size:12.5px">账期月份</span>
+      <input id="stMonth" type="month" value="${month}" style="width:170px" onchange="statementMonthChange(this.value)">
+      <span class="grow"></span><span class="muted" style="font-size:12.5px">${d.label} · 共 ${s.customers} 家月结客户</span>
+    </div>
+    <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
+      <div class="kpi"><div class="label"><i>🧾</i>本期发生</div><b>${money(s.periodAmount)}</b><small>当月新增月结销售</small></div>
+      <div class="kpi"><div class="label"><i>💰</i>本期回款</div><b>${money(s.paidAmount)}</b><small>当月登记回款</small></div>
+      <div class="kpi"><div class="label"><i>📌</i>期末未结</div><b>${money(s.closing)}</b><small>含以前月份遗留</small></div>
+      <div class="kpi"><div class="label"><i>👥</i>待收款客户</div><b>${s.unpaidCustomers}</b><small>期末未结 &gt; 0</small></div>
+    </div>
+    <div class="panel mt16" style="padding:0;overflow:hidden">
+      <div style="padding:18px 22px" class="panel-head"><h3>客户月结对账</h3><span class="sub">期初未结 ＋ 本期发生 － 本期回款 ＝ 期末未结</span></div>
+      <div style="overflow-x:auto"><table class="st-list"><thead><tr><th>客户</th><th>业务员</th><th>本期单数</th><th>期初未结</th><th>本期发生</th><th>本期回款</th><th>期末未结</th><th>可用额度</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${d.list.map(x => `<tr>
+        <td><b>${esc(x.company || x.name)}</b><br><small class="muted">${esc(x.name)} ${esc(x.phone)}</small></td>
+        <td>${esc(x.salesName || '-')}</td><td>${x.orders}</td>
+        <td class="muted">${money(x.opening)}</td>
+        <td class="price">${money(x.periodAmount)}</td>
+        <td>${money(x.paidAmount)}</td>
+        <td><b style="color:${x.closing > 0 ? '#c0392b' : '#0f6b57'}">${money(x.closing)}</b></td>
+        <td class="muted" title="授信总额 ${money(x.creditLimit)}">${money(x.creditAvailable)}<small> / ${Math.round(x.creditLimit)}</small></td>
+        <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="showStatement('${x.userId}','${month}')">对账单</button><button class="btn btn-sm btn-ghost" onclick="exportStatement('${x.userId}','${month}')">导出</button></td>
+      </tr>`).join('') || '<tr><td colspan="9"><div class="empty">本月没有月结客户</div></td></tr>'}</tbody></table></div>
+    </div>`;
+}
+
+function statementRows(items, label) {
+  if (!items.length) return `<tr><td colspan="6" class="muted">${label}无记录</td></tr>`;
+  return items.map(x => `<tr>
+    <td class="muted">${new Date(x.createdAt).toLocaleDateString('zh-CN')}</td>
+    <td>${x.orderNo}</td>
+    <td>${esc(x.summary)}${x.qty ? ` <small class="muted">共 ${x.qty} 件</small>` : ''}</td>
+    <td class="price">${money(x.pay)}</td>
+    <td>${x.paymentStatus === 'settled' ? `<span class="badge b-green">已结清</span>` : '<span class="badge b-gold">未结清</span>'}</td>
+    <td class="muted">${x.settledAt ? new Date(x.settledAt).toLocaleDateString('zh-CN') : '-'}</td>
+  </tr>`).join('');
+}
+
+window.showStatement = async (userId, month) => {
+  const d = await api('/api/admin/statements/' + userId + '?month=' + month);
+  openModal(`<h3>${esc(d.user.company || d.user.name)} · ${d.label}对账单</h3>
+    <div class="statement-box">
+      <div class="st-meta">
+        <span>许可证号：${esc(d.user.licenseNo || '—')}</span>
+        <span>业务员：${esc(d.salesName || '—')}</span>
+        <span>账期：${d.creditDays} 天</span>
+      </div>
+      <div class="st-sum">
+        <div><small>期初未结</small><b>${money(d.opening)}</b></div>
+        <div><small>本期发生</small><b>${money(d.periodAmount)}</b></div>
+        <div><small>本期回款</small><b>${money(d.paidAmount)}</b></div>
+        <div><small>期末未结</small><b class="red">${money(d.closing)}</b></div>
+      </div>
+      <div class="st-title">期初未结（以前月份）</div>
+      <table><thead><tr><th>日期</th><th>订单号</th><th>商品</th><th>金额</th><th>状态</th><th>结算日期</th></tr></thead>
+      <tbody>${statementRows(d.openingItems, '期初')}</tbody></table>
+      <div class="st-title">本期发生（${d.label}）</div>
+      <table><thead><tr><th>日期</th><th>订单号</th><th>商品</th><th>金额</th><th>状态</th><th>结算日期</th></tr></thead>
+      <tbody>${statementRows(d.items, '本期')}</tbody></table>
+    </div>
+    <button class="btn btn-primary" style="margin-top:14px;width:auto" onclick="printStatement('${userId}','${month}')">打印对账单</button>`);
+};
+
+window.exportStatement = async (userId, month) => {
+  try {
+    const res = await fetch('/api/admin/statements/' + userId + '/export?month=' + month, { headers: { Authorization: 'Bearer ' + S.token } });
+    if (!res.ok) throw new Error('导出失败，请重新登录后重试');
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '对账单-' + month + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    toast('已导出 CSV');
+  } catch (e) { toast(e.message); }
+};
+
+window.printStatement = async (userId, month) => {
+  const d = await api('/api/admin/statements/' + userId + '?month=' + month);
+  const day = s => (s ? new Date(s).toLocaleDateString('zh-CN') : '-');
+  const line = x => `<tr>
+    <td>${day(x.createdAt)}</td><td>${x.orderNo}</td><td>${esc(x.summary)}</td>
+    <td class="c">${x.qty}</td><td class="r">${x.pay.toFixed(2)}</td>
+    <td class="c">${x.paymentStatus === 'settled' ? '已结清' : '未结清'}</td><td>${day(x.settledAt)}</td></tr>`;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>对账单 ${esc(d.user.company || d.user.name)} ${d.month}</title>
+<style>
+@page{size:A4;margin:14mm}
+body{font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#222;font-size:12.5px}
+h1{font-size:20px;text-align:center;letter-spacing:6px;margin:0 0 4px}
+.sub{text-align:center;color:#666;font-size:12px;margin-bottom:14px}
+table{width:100%;border-collapse:collapse}
+table.info td{border:1px solid #bbb;padding:7px 9px}
+table.info td.k{background:#f5f7f6;width:96px;color:#444}
+table.items th,table.items td{border:1px solid #bbb;padding:6px 8px}
+table.items th{background:#f5f7f6;font-weight:600}
+.c{text-align:center}.r{text-align:right}
+.sum{display:flex;gap:10px;margin:12px 0}
+.sum div{flex:1;border:1px solid #bbb;padding:8px 10px}
+.sum small{display:block;color:#777;font-size:11px;margin-bottom:4px}
+.sum b{font-size:15px}
+h3{font-size:13px;margin:16px 0 6px}
+.sign{margin-top:30px;display:flex;gap:40px;font-size:12.5px}
+.sign div{flex:1;border-top:1px solid #999;padding-top:6px;color:#555}
+.tip{margin-top:18px;font-size:11.5px;color:#777;line-height:1.7;border-top:1px dashed #ccc;padding-top:10px}
+</style></head><body>
+<h1>客户月度对账单</h1>
+<div class="sub">华阳医药 · 账期 ${d.month} · 共 ${d.items.length} 笔本期订单</div>
+<table class="info">
+  <tr><td class="k">客户单位</td><td>${esc(d.user.company || d.user.name)}</td><td class="k">账期月份</td><td>${d.label}</td></tr>
+  <tr><td class="k">许可证号</td><td>${esc(d.user.licenseNo || '—')}</td><td class="k">业务员</td><td>${esc(d.salesName || '—')}</td></tr>
+  <tr><td class="k">联系人</td><td>${esc(d.user.name)} ${esc(d.user.phone)}</td><td class="k">结算账期</td><td>${d.creditDays} 天</td></tr>
+</table>
+<div class="sum">
+  <div><small>期初未结</small><b>¥${d.opening.toFixed(2)}</b></div>
+  <div><small>本期发生</small><b>¥${d.periodAmount.toFixed(2)}</b></div>
+  <div><small>本期回款</small><b>¥${d.paidAmount.toFixed(2)}</b></div>
+  <div><small>期末未结</small><b>¥${d.closing.toFixed(2)}</b></div>
+</div>
+<h3>一、期初未结（以前月份挂账）</h3>
+<table class="items"><thead><tr><th>下单日期</th><th>订单号</th><th>商品</th><th style="width:8%">数量</th><th style="width:12%">金额</th><th style="width:12%">结算状态</th><th style="width:16%">结算日期</th></tr></thead>
+<tbody>${d.openingItems.map(line).join('') || '<tr><td colspan="7" class="c">无</td></tr>'}</tbody></table>
+<h3>二、本期发生（${d.label}）</h3>
+<table class="items"><thead><tr><th>下单日期</th><th>订单号</th><th>商品</th><th style="width:8%">数量</th><th style="width:12%">金额</th><th style="width:12%">结算状态</th><th style="width:16%">结算日期</th></tr></thead>
+<tbody>${d.items.map(line).join('') || '<tr><td colspan="7" class="c">无</td></tr>'}</tbody></table>
+<div class="sign"><div>供货方（盖章 / 财务）</div><div>购货方（盖章 / 确认）</div><div>对账日期</div></div>
+<div class="tip">1. 本对账单仅统计月结账期订单，在线支付订单不列入；<br>2. 期末未结 = 期初未结 + 本期发生 − 本期回款；<br>3. 如对账目有异议，请在收到后 5 个工作日内联系业务员核对，逾期视为确认。</div>
+</body></html>`;
+  const w = window.open('', '_blank');
+  if (!w) return toast('浏览器拦截了打印窗口，请允许弹出窗口');
+  w.document.write(html);
+  w.document.close();
+  w.focus();
+  setTimeout(() => w.print(), 350);
 };
 
 /* ---------------- 库存管理（批号与效期） ---------------- */

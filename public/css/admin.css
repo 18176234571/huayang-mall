@@ -140,6 +140,26 @@ td.table-ops .btn{margin-left:6px}
 .batch-tables table{font-size:12px;margin-top:4px}
 .batch-tables th,.batch-tables td{padding:7px 8px;white-space:nowrap}
 .batch-tables .btn{width:auto;margin:0}
+/* 月度对账单弹窗 */
+.modal:has(.statement-box){width:880px}
+.statement-box table{font-size:12px;margin-top:6px}
+.statement-box th,.statement-box td{padding:7px 8px}
+.st-meta{display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px;color:#7c8a83;margin-bottom:10px}
+.st-sum{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:4px}
+.st-sum div{background:#f7faf8;border-radius:10px;padding:10px 12px}
+.st-sum small{display:block;color:#7c8a83;font-size:11.5px;margin-bottom:4px}
+.st-sum b{font-size:15px;color:#12251f}
+.st-sum b.red{color:#c0392b}
+.st-title{font-size:12.5px;color:#0f6b57;font-weight:600;margin:14px 0 0}
+.st-list{min-width:100%}
+.st-list th,.st-list td{white-space:nowrap}
+.st-list th,.st-list td{padding-left:10px;padding-right:10px}
+.st-list td small{white-space:nowrap}
+.st-list .btn-sm{margin-left:6px}
+@media (max-width:1200px){.st-list{font-size:12.5px}.st-list th,.st-list td{padding-left:8px;padding-right:8px}}
+.modal:has(.st-mini){width:660px}
+.st-mini table{font-size:12.5px}
+.st-mini th,.st-mini td{white-space:nowrap}
 
 /* ---------- 主图上传 ---------- */
 .img-upload{display:flex;gap:14px;align-items:flex-start}
