@@ -1166,7 +1166,8 @@ window.assignCustomer = async (id, salesId) => {
 
 /* ---------------- 店铺设置 ---------------- */
 async function renderSettings(page) {
-  const d = await api('/api/admin/settings');
+  const [d, payRes] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null)]);
+  const pay = (payRes && payRes.pay) || { wechat: {}, alipay: {}, mode: 'mock', rechargeEnabled: true, rechargeMax: 50000 };
   page.innerHTML = `
     <div class="grid-2" style="grid-template-columns:1fr 1fr">
       <div class="panel">
@@ -1192,6 +1193,30 @@ async function renderSettings(page) {
       <p class="muted" style="font-size:12px;margin:2px 0 12px">未填证号时，单据该栏印“—”。保存后新打印的单据立即生效，已打印的纸质件不受影响。</p>
       <div class="org-preview" id="orgPreview"></div>
       <button class="btn btn-primary" onclick="saveOrg()">保存主体信息</button>
+    </div>
+    <div class="panel mt16" style="max-width:560px">
+      <div class="panel-head"><h3>支付与登录</h3><span class="sub">微信 / 支付宝接入参数</span></div>
+      <div class="row2">
+        <div class="field"><label>微信 AppID</label><input id="payWxId" value="${esc(pay.wechat.appId || '')}" placeholder="wx 开头，未填则该通道为模拟"></div>
+        <div class="field"><label>微信商户号</label><input id="payWxMch" value="${esc(pay.wechat.mchId || '')}" placeholder="可选"></div>
+      </div>
+      <div class="field"><label>微信 AppSecret</label><input id="payWxSecret" type="password" placeholder="${pay.wechat.appSecret ? '已配置，留空表示不修改' : '未配置'}"></div>
+      <div class="row2" style="margin-top:6px">
+        <div class="field"><label>支付宝 AppID</label><input id="payAliId" value="${esc(pay.alipay.appId || '')}" placeholder="2021 开头"></div>
+        <div class="field"><label>支付宝 应用私钥</label><input id="payAliSecret" type="password" placeholder="${pay.alipay.appSecret ? '已配置，留空表示不修改' : '未配置'}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>通道模式</label>
+          <select id="payMode">
+            <option value="mock"${pay.mode !== 'live' ? ' selected' : ''}>模拟（演示用，不产生真实扣款）</option>
+            <option value="live"${pay.mode === 'live' ? ' selected' : ''}>正式（需商户审核通过）</option>
+          </select>
+        </div>
+        <div class="field"><label>单笔充值上限（元）</label><input id="payRcMax" type="number" min="100" step="100" value="${Number(pay.rechargeMax || 50000)}"></div>
+      </div>
+      <div class="field"><label><input type="checkbox" id="payRcOn" style="width:auto;height:auto;margin-right:6px"${pay.rechargeEnabled !== false ? ' checked' : ''}>允许客户自助充值货款金</label></div>
+      <p class="muted" style="font-size:12px;margin:2px 0 12px">AppSecret 保存后不再回显；填了 AppID 才视为该通道已开通，未开通时前台支付与绑定走模拟流程并明确标注。真实收款还需在微信支付/支付宝后台配置回调域名。</p>
+      <button class="btn btn-primary" onclick="savePay()">保存支付配置</button>
     </div>
     <div class="panel mt16" style="max-width:560px">
       <div class="panel-head"><h3>数据备份</h3><span class="sub">换服务器 / 挂持久卷前后搬数据</span></div>
@@ -1268,6 +1293,21 @@ window.restoreBackup = async () => {
     const r = await api('/api/admin/restore', { method: 'POST', body: { confirm, db: data } });
     toast('已恢复：' + r.orders + ' 单 / ' + r.products + ' 商品，页面即将刷新');
     setTimeout(() => location.reload(), 900);
+  } catch (e) { toast(e.message); }
+};
+window.savePay = async () => {
+  const sec = id => ($('#' + id).value.trim() || '***');
+  try {
+    await api('/api/admin/pay', { method: 'PUT', body: { pay: {
+      wechat: { appId: $('#payWxId').value.trim(), mchId: $('#payWxMch').value.trim(), appSecret: sec('payWxSecret') },
+      alipay: { appId: $('#payAliId').value.trim(), appSecret: sec('payAliSecret') },
+      mode: $('#payMode').value,
+      rechargeEnabled: $('#payRcOn').checked,
+      rechargeMax: Number($('#payRcMax').value || 50000)
+    } } });
+    toast('支付配置已保存');
+    $('#payWxSecret').value = ''; $('#payAliSecret').value = '';
+    await renderSettings($('#page'));
   } catch (e) { toast(e.message); }
 };
 window.saveOrg = async () => {

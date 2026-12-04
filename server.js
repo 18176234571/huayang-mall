@@ -337,6 +337,36 @@ if (!db.bundles.length && !db.settings.bundlesSeeded) {
 }
 if (promoDirty) save();
 
+/* ------------------------------------------------------------------ 钱包 / 账号绑定 / 支付渠道 */
+/* 真实微信、支付宝接入需要 AppID + 回调域名；未配置时走模拟通道，前台会明确标注 */
+const PAY_DEFAULTS = {
+  wechat: { appId: '', appSecret: '', mchId: '' },
+  alipay: { appId: '', appSecret: '' },
+  mode: 'mock',
+  rechargeEnabled: true,
+  rechargeMax: 50000
+};
+db.payConfig = db.payConfig && typeof db.payConfig === 'object' ? db.payConfig : {};
+let payDirty = false;
+Object.keys(PAY_DEFAULTS).forEach(k => {
+  const cur = db.payConfig[k];
+  if (cur === undefined) { db.payConfig[k] = JSON.parse(JSON.stringify(PAY_DEFAULTS[k])); payDirty = true; return; }
+  if (cur && typeof cur === 'object' && typeof PAY_DEFAULTS[k] === 'object') {
+    Object.keys(PAY_DEFAULTS[k]).forEach(f => { if (cur[f] === undefined) { cur[f] = PAY_DEFAULTS[k][f]; payDirty = true; } });
+  }
+});
+if (!Array.isArray(db.pointsLogs)) { db.pointsLogs = []; payDirty = true; }
+if (!Array.isArray(db.recharges)) { db.recharges = []; payDirty = true; }
+db.users.forEach(u => { if (!u.bindings || typeof u.bindings !== 'object') { u.bindings = {}; payDirty = true; } });
+if (payDirty) save();
+
+function payCfg() { return db.payConfig; }
+function channelReady(ch) {
+  const c = (db.payConfig || {})[ch] || {};
+  return Boolean(String(c.appId || '').trim());
+}
+const CHANNEL_TEXT = { wechat: '微信支付', alipay: '支付宝', mock: '在线支付', balance: '货款金抵扣', monthly: '月结' };
+
 /* ------------------------------------------------------------------ 工具 */
 function send(res, code, data) {
   const body = JSON.stringify(data);
@@ -494,6 +524,21 @@ function addFund(userId, amount, type, note, orderId) {
   return log;
 }
 
+/* 积分流水：正数发放、负数抵现/退回 */
+function addPoints(userId, amount, type, note, orderId) {
+  const u = db.users.find(x => x.id === userId);
+  if (!u || !Number(amount)) return null;
+  u.points = Math.max(0, Math.round(Number(u.points || 0) + Number(amount)));
+  const log = {
+    id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    userId, amount: Math.round(Number(amount)), type, balance: u.points,
+    note: note || '', orderId: orderId || null, time: new Date().toISOString()
+  };
+  db.pointsLogs.unshift(log);
+  if (db.pointsLogs.length > 3000) db.pointsLogs.length = 3000;
+  return log;
+}
+
 /* 订单付款完成后：满额返货款金 + 首单复购券（幂等，重复调用不会重复发） */
 function afterOrderPaid(order) {
   if (!order || order.status === 'cancelled') return;
@@ -535,8 +580,7 @@ function refundFundForOrder(order) {
     order.fundRefunded = true;
   }
   if (Number(order.pointsUsed) > 0 && !order.pointsRefunded) {
-    const u = db.users.find(x => x.id === order.userId);
-    if (u) u.points = Number(u.points || 0) + Number(order.pointsUsed);
+    addPoints(order.userId, Number(order.pointsUsed), 'refund', `订单取消退回积分（${order.orderNo}）`, order.id);
     order.pointsRefunded = true;
   }
 }
@@ -566,10 +610,13 @@ function creditInfo(user) {
   return { monthlyEnabled: user.monthlyEnabled === true, creditLimit, creditDays, creditUsed, creditAvailable: round(Math.max(0, creditLimit - creditUsed)) };
 }
 function publicUserView(user) {
+  const bd = user.bindings || {};
   return {
     id: user.id, phone: user.phone, name: user.name, role: user.role, points: user.points,
     fund: fundOf(user), tier: user.tier || 'C', tierName: tierOf(user).name, tierDiscount: tierOf(user).discount,
     salesId: user.salesId || '', salesCode: user.salesCode || '', commissionRate: user.commissionRate || 0,
+    bindings: { wechat: Boolean(bd.wechat && bd.wechat.openid), alipay: Boolean(bd.alipay && bd.alipay.openid) },
+    payPref: user.payPref || 'wechat',
     ...creditInfo(user)
   };
 }
@@ -695,9 +742,8 @@ function settleMonthlyOrder(order, timelineText, now = new Date().toISOString())
   order.settledAt = now;
   order.paidAt = now;
   if (!order.pointsAwarded) {
-    const customer = db.users.find(u => u.id === order.userId);
     const earn = Math.max(0, Number((promo().points || {}).earn == null ? 3 : (promo().points || {}).earn));
-    if (customer) customer.points = (customer.points || 0) + Math.floor(order.pay * earn);
+    addPoints(order.userId, Math.floor(order.pay * earn), 'earn', `月结回款积分（${order.orderNo}）`, order.id);
     order.pointsAwarded = true;
   }
   order.timeline.push({ time: now, text: timelineText });
@@ -1231,13 +1277,16 @@ route('POST', '/api/orders', async (req, res) => {
     if (calc.pay > credit.creditAvailable) return fail(res, `月结额度不足，可用 ${credit.creditAvailable.toFixed(2)} 元`, 400);
     settlementDueAt = new Date(Date.now() + credit.creditDays * 86400000).toISOString();
   }
+  const payChannel = ['wechat', 'alipay', 'mock'].includes(String(b.payChannel || '')) ? String(b.payChannel) : 'mock';
   const id = db.seq.order++;
   const order = {
     id, orderNo: genOrderNo(id), userId: user.id, status: paymentMethod === 'monthly' ? 'paid' : 'pending', items,
     total: calc.total, freight: calc.freight, discount: calc.discount, pay: calc.pay,
     fundUse: calc.fundUse, cashDiscount: calc.cashDiscount, pointsUsed, pointsValue: calc.pointsValue,
     address: addr, remark: b.remark || '', createdAt: new Date().toISOString(), paidAt: null,
-    paymentMethod, paymentStatus: 'unpaid', settlementDueAt,
+    paymentMethod, payChannel: paymentMethod === 'monthly' ? 'monthly' : payChannel,
+    payChannelText: paymentMethod === 'monthly' ? '月结' : CHANNEL_TEXT[payChannel],
+    paymentStatus: 'unpaid', settlementDueAt,
     salesId: user.salesId || '', salesName: (salesById(user.salesId) || {}).name || '', createdBy: 'customer',
     express: null, timeline: []
   };
@@ -1274,7 +1323,7 @@ route('POST', '/api/orders', async (req, res) => {
   // 清空已结算购物车
   if (!Array.isArray(b.items) && !Array.isArray(b.bundles)) db.carts[user.id] = (db.carts[user.id] || []).filter(i => i.checked === false);
   if (calc.fundUse > 0) addFund(user.id, -calc.fundUse, 'use', `下单抵扣货款（${order.orderNo}）`, order.id);
-  if (pointsUsed > 0) user.points = Math.max(0, Number(user.points || 0) - pointsUsed);
+  if (pointsUsed > 0) addPoints(user.id, -pointsUsed, 'use', `下单抵现（${order.orderNo}）`, order.id);
   db.orders.unshift(order); save();
   ok(res, { order });
 });
@@ -1293,15 +1342,25 @@ route('GET', '/api/orders/:id', (req, res, p) => {
   ok(res, { order });
 });
 
-route('POST', '/api/orders/:id/pay', (req, res, p) => {
+route('POST', '/api/orders/:id/pay', async (req, res, p) => {
   const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
   const order = db.orders.find(o => o.id === Number(p.id) && o.userId === user.id);
   if (!order) return fail(res, '订单不存在', 404);
   if (order.status !== 'pending') return fail(res, '当前订单状态不支持支付');
+  const body = await readBody(req).catch(() => ({}));
+  const channel = ['wechat', 'alipay', 'mock'].includes(String(body.channel || '')) ? String(body.channel) : (order.payChannel || 'mock');
+  if (channel !== 'mock' && !channelReady(channel)) {
+    return fail(res, `${CHANNEL_TEXT[channel]}尚未开通，请联系客服或改用其他支付方式`);
+  }
   order.status = 'paid'; order.paymentStatus = 'paid'; order.paidAt = new Date().toISOString();
-  order.timeline.push({ time: order.paidAt, text: '支付成功（模拟支付）' });
-  const u = db.users.find(x => x.id === user.id);
-  if (u) u.points = (u.points || 0) + Math.floor(order.pay * Math.max(0, Number((promo().points || {}).earn == null ? 3 : (promo().points || {}).earn)));
+  order.payChannel = channel;
+  order.payChannelText = CHANNEL_TEXT[channel];
+  order.timeline.push({ time: order.paidAt, text: `支付成功（${CHANNEL_TEXT[channel]}${channel === 'mock' ? '，模拟通道' : ''}）` });
+  if (!order.pointsAwarded) {
+    const earn = Math.max(0, Number((promo().points || {}).earn == null ? 3 : (promo().points || {}).earn));
+    addPoints(order.userId, Math.floor(order.pay * earn), 'earn', `订单积分（${order.orderNo}）`, order.id);
+    order.pointsAwarded = true;
+  }
   afterOrderPaid(order);
   save(); ok(res, { order });
 });
@@ -1330,6 +1389,116 @@ route('POST', '/api/orders/:id/confirm', (req, res, p) => {
   order.status = 'completed';
   order.timeline.push({ time: new Date().toISOString(), text: '已确认收货' });
   save(); ok(res, { order });
+});
+
+/* ---- 客户个人中心：钱包 / 积分 / 绑定 / 支付方式 ---- */
+function walletView(user) {
+  const coupons = (db.userCoupons[user.id] || []).filter(x => x.status === 'unused').length;
+  return {
+    fund: fundOf(user), points: Math.max(0, Number(user.points || 0)),
+    coupons, tier: user.tier || 'C', tierName: tierOf(user).name, tierDiscount: tierOf(user).discount,
+    payPref: user.payPref || 'wechat'
+  };
+}
+function channelsView() {
+  return {
+    wechat: { ready: channelReady('wechat'), text: '微信支付' },
+    alipay: { ready: channelReady('alipay'), text: '支付宝' },
+    mock: { ready: true, text: '在线支付（模拟）' }
+  };
+}
+
+route('GET', '/api/me/wallet', (req, res) => {
+  const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
+  const funds = (db.fundLogs || []).filter(x => x.userId === user.id).slice(0, 60);
+  const pointsLogs = (db.pointsLogs || []).filter(x => x.userId === user.id).slice(0, 60);
+  const recharges = (db.recharges || []).filter(x => x.userId === user.id).slice(0, 30);
+  const cfg = payCfg();
+  ok(res, {
+    wallet: walletView(user), funds, pointsLogs, recharges,
+    channels: channelsView(),
+    recharge: { enabled: cfg.rechargeEnabled !== false, max: Number(cfg.rechargeMax || 50000), mode: cfg.mode || 'mock' }
+  });
+});
+
+route('POST', '/api/me/wallet/recharge', async (req, res) => {
+  const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
+  const cfg = payCfg();
+  if (cfg.rechargeEnabled === false) return fail(res, '充值功能已关闭');
+  const b = await readBody(req).catch(() => ({}));
+  const amount = round(Number(b.amount));
+  const max = Number(cfg.rechargeMax || 50000);
+  if (!Number.isFinite(amount) || amount < 1) return fail(res, '充值金额至少 1 元');
+  if (amount > max) return fail(res, `单笔充值不超过 ${max} 元`);
+  const channel = ['wechat', 'alipay', 'transfer'].includes(String(b.channel || '')) ? String(b.channel) : 'wechat';
+  if (channel !== 'transfer' && !channelReady(channel) && (cfg.mode || 'mock') !== 'mock') {
+    return fail(res, `${CHANNEL_TEXT[channel]}尚未开通`);
+  }
+  const record = {
+    id: 'rc' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+    userId: user.id, amount, channel,
+    channelText: channel === 'transfer' ? '对公转账' : CHANNEL_TEXT[channel],
+    status: 'paid', mock: channel === 'transfer' ? false : !channelReady(channel),
+    time: new Date().toISOString()
+  };
+  db.recharges.unshift(record);
+  if (db.recharges.length > 1000) db.recharges.length = 1000;
+  addFund(user.id, amount, 'recharge', `${record.channelText}充值 ${amount.toFixed(2)} 元`, null);
+  save();
+  ok(res, { record, wallet: walletView(user) });
+});
+
+route('GET', '/api/me/bindings', (req, res) => {
+  const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
+  ok(res, {
+    bindings: {
+      wechat: user.bindings.wechat || null,
+      alipay: user.bindings.alipay || null
+    },
+    channels: channelsView()
+  });
+});
+
+route('POST', '/api/me/bindings/:type', async (req, res, p) => {
+  const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
+  const type = String(p.type || '');
+  if (!['wechat', 'alipay'].includes(type)) return fail(res, '不支持的绑定类型');
+  if (user.bindings[type] && user.bindings[type].openid) return fail(res, `已绑定${type === 'wechat' ? '微信' : '支付宝'}，请先解绑`);
+  if (channelReady(type)) {
+    const cfg = db.payConfig[type] || {};
+    const redirect = `${req.headers['x-forwarded-proto'] || 'https'}://${req.headers.host}/api/auth/oauth/${type}/callback`;
+    const authUrl = type === 'wechat'
+      ? `https://open.weixin.qq.com/connect/oauth2/authorize?appid=${encodeURIComponent(cfg.appId)}&redirect_uri=${encodeURIComponent(redirect)}&response_type=code&scope=snsapi_login#wechat_redirect`
+      : `https://openauth.alipay.com/oauth2/publicAppAuthorize.htm?app_id=${encodeURIComponent(cfg.appId)}&redirect_uri=${encodeURIComponent(redirect)}&scope=auth_user`;
+    return ok(res, { needOAuth: true, authUrl, message: '请在授权页完成登录授权' });
+  }
+  const b = await readBody(req).catch(() => ({}));
+  const nickname = String(b.nickname || '').trim().slice(0, 20) || (type === 'wechat' ? '微信用户' : '支付宝用户');
+  user.bindings[type] = {
+    openid: 'mock_' + type + '_' + user.id + '_' + Date.now().toString(36),
+    nickname, mode: 'mock', boundAt: new Date().toISOString()
+  };
+  save();
+  ok(res, { binding: user.bindings[type], mock: true, message: '模拟绑定成功（未接入真实授权）' });
+});
+
+route('DELETE', '/api/me/bindings/:type', (req, res, p) => {
+  const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
+  const type = String(p.type || '');
+  if (!['wechat', 'alipay'].includes(type)) return fail(res, '不支持的绑定类型');
+  if (!user.bindings[type]) return fail(res, '尚未绑定');
+  delete user.bindings[type];
+  save();
+  ok(res, { bindings: { wechat: user.bindings.wechat || null, alipay: user.bindings.alipay || null } });
+});
+
+route('PUT', '/api/me/pay-pref', async (req, res) => {
+  const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
+  const b = await readBody(req).catch(() => ({}));
+  const ch = String(b.channel || '');
+  if (!['wechat', 'alipay', 'mock'].includes(ch)) return fail(res, '不支持的支付方式');
+  user.payPref = ch;
+  save(); ok(res, { payPref: ch });
 });
 
 /* ---- 管理后台 ---- */
@@ -2672,6 +2841,55 @@ route('PUT', '/api/admin/settings', async (req, res) => {
   Object.assign(db.settings, patch);
   if (Array.isArray(b.banners)) db.banners = b.banners;
   save(); ok(res, { settings: db.settings, banners: db.banners });
+});
+
+/* ---- 支付与登录配置（密钥永不回显明文） ---- */
+function maskSecret(v) { return v ? '***' : ''; }
+function payConfigView() {
+  const c = payCfg();
+  return {
+    wechat: { appId: c.wechat.appId || '', appSecret: maskSecret(c.wechat.appSecret), mchId: c.wechat.mchId || '', ready: channelReady('wechat') },
+    alipay: { appId: c.alipay.appId || '', appSecret: maskSecret(c.alipay.appSecret), ready: channelReady('alipay') },
+    mode: c.mode || 'mock',
+    rechargeEnabled: c.rechargeEnabled !== false,
+    rechargeMax: Number(c.rechargeMax || 50000)
+  };
+}
+
+route('GET', '/api/admin/pay', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  ok(res, { pay: payConfigView() });
+});
+
+route('PUT', '/api/admin/pay', async (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const b = await readBody(req);
+  const patch = b.pay || {};
+  const c = payCfg();
+  for (const type of ['wechat', 'alipay']) {
+    const src = patch[type];
+    if (!src || typeof src !== 'object') continue;
+    for (const f of ['appId', 'appSecret', 'mchId']) {
+      if (!(f in src)) continue;
+      const v = String(src[f] == null ? '' : src[f]).trim();
+      if (v === '***') continue;              // 未修改的密钥占位
+      if (v.length > 200) return fail(res, '配置项过长');
+      if (f === 'appId' && v && !/^[A-Za-z0-9]{6,64}$/.test(v)) return fail(res, 'AppID 格式不正确');
+      c[type][f] = v;
+    }
+  }
+  if (patch.mode != null) {
+    const m = String(patch.mode);
+    if (!['mock', 'live'].includes(m)) return fail(res, '支付模式只能是 mock 或 live');
+    c.mode = m;
+  }
+  if (patch.rechargeEnabled != null) c.rechargeEnabled = Boolean(patch.rechargeEnabled);
+  if (patch.rechargeMax != null) {
+    const n = Number(patch.rechargeMax);
+    if (!Number.isFinite(n) || n < 100 || n > 500000) return fail(res, '单笔充值上限需在 100–500000 之间');
+    c.rechargeMax = Math.round(n);
+  }
+  save(); ok(res, { pay: payConfigView() });
 });
 
 route('POST', '/api/admin/categories', async (req, res) => {

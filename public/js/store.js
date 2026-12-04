@@ -382,8 +382,9 @@ window.selectAll = async checked => {
 /* ---------------- 结算 ---------------- */
 async function renderCheckout(mode) {
   if (!state.user) return `<div class="empty card"><span class="ico">🔒</span>请先登录后再结算<div style="margin-top:18px"><button class="btn btn-primary" onclick="openLogin()">去登录</button></div></div>`;
-  const [addrRes, cartRes, couponRes, promoRes] = await Promise.all([
-    api('/api/addresses'), api('/api/cart'), api('/api/coupons/mine'), api('/api/promotions').catch(() => null)
+  const [addrRes, cartRes, couponRes, promoRes, walletRes] = await Promise.all([
+    api('/api/addresses'), api('/api/cart'), api('/api/coupons/mine'), api('/api/promotions').catch(() => null),
+    api('/api/me/wallet').catch(() => null)
   ]);
   const addrs = addrRes.list;
   const coupons = couponRes.list.filter(c => c.status === 'unused' && couponActive(c));
@@ -415,9 +416,14 @@ async function renderCheckout(mode) {
   }
   const total = Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100;
   const freight = total >= 99 ? 0 : 8;
+  const channels = (walletRes && walletRes.channels) || { wechat: { ready: false }, alipay: { ready: false }, mock: { ready: true } };
+  const payPref = (walletRes && walletRes.wallet && walletRes.wallet.payPref) || state.user.payPref || 'wechat';
+  const cashRate = Number(((promoRes || {}).cashDiscount || {}).rate || 0);
   state.checkout = {
     mode, items, total, freight, couponId: '', discount: 0, useFund: false, pointsUse: 0, bundleReq,
     addressId: (addrs.find(a => a.isDefault) || addrs[0] || {}).id || '', paymentMethod: 'online',
+    payChannel: ['wechat', 'alipay', 'mock'].includes(payPref) ? payPref : 'wechat',
+    channels, cashRate,
     creditAvailable: Number(state.user.creditAvailable || 0), creditDays: Number(state.user.creditDays || 30),
     promo: promoRes || {}, fund: Number(me.fund || 0), points: Number(me.points || 0), tier: me
   };
@@ -445,8 +451,10 @@ async function renderCheckout(mode) {
       </div>
       <div class="panel" style="margin-top:18px"><h3>支付方式</h3>
         <div class="pay-choices" id="payChoices">
-          <label class="pay-choice on" data-pay="online"><span class="dot"></span><div><b>在线支付</b><small>提交后完成模拟付款，到账即进入待发货</small></div></label>
-          ${state.user.monthlyEnabled ? `<label class="pay-choice" data-pay="monthly"><span class="dot"></span><div><b>月结</b><small>可用额度 ${money(state.user.creditAvailable)} · 账期 ${state.user.creditDays} 天，先发货后结算</small></div></label>` : ''}
+          <label class="pay-choice${payPref === 'wechat' ? ' on' : ''}" data-pay="online" data-ch="wechat"><span class="dot"></span><div><b>微信支付</b><small>${channels.wechat && channels.wechat.ready ? '跳转微信收银台完成付款' : '微信支付未开通，走模拟通道'}</small></div></label>
+          <label class="pay-choice${payPref === 'alipay' ? ' on' : ''}" data-pay="online" data-ch="alipay"><span class="dot"></span><div><b>支付宝</b><small>${channels.alipay && channels.alipay.ready ? '跳转支付宝收银台完成付款' : '支付宝未开通，走模拟通道'}</small></div></label>
+          <label class="pay-choice${payPref === 'mock' ? ' on' : ''}" data-pay="online" data-ch="mock"><span class="dot"></span><div><b>在线支付（模拟）</b><small>演示用，不产生真实扣款${cashRate ? ` · 现结立减 ${(cashRate * 100).toFixed(1)}%` : ''}</small></div></label>
+          ${state.user.monthlyEnabled ? `<label class="pay-choice" data-pay="monthly" data-ch=""><span class="dot"></span><div><b>月结</b><small>可用额度 ${money(state.user.creditAvailable)} · 账期 ${state.user.creditDays} 天，先发货后结算</small></div></label>` : ''}
         </div>
         ${state.user.monthlyEnabled ? `<p class="muted" style="font-size:12px;margin-top:10px">月结订单会计入客户账期占用额度，回款后释放；超额度时需改用在线支付。</p>` : '<p class="muted" style="font-size:12px;margin-top:10px">当前账号为现款结算，如需月结请联系业务员申请开通。</p>'}
       </div>
@@ -509,13 +517,17 @@ function bindCheckout() {
   });
   document.querySelectorAll('#payChoices .pay-choice[data-pay]').forEach(el => el.onclick = () => {
     const method = el.dataset.pay;
-    co.paymentMethod = method;
-    recalc();
+    const ch = el.dataset.ch || '';
     const due = co.calc ? co.calc.pay : co.total + co.freight;
-    if (method === 'monthly' && due > co.creditAvailable) { toast(`月结可用额度不足，还差 ${money(due - co.creditAvailable)}`); co.paymentMethod = 'online'; recalc(); el.classList.remove('on'); return; }
+    if (method === 'monthly' && due > co.creditAvailable) { toast(`月结可用额度不足，还差 ${money(due - co.creditAvailable)}`); return; }
+    co.paymentMethod = method;
+    if (method === 'online' && ch) co.payChannel = ch;
+    recalc();
     document.querySelectorAll('#payChoices .pay-choice').forEach(x => x.classList.toggle('on', x === el));
-    $('#payMethodText').textContent = method === 'monthly' ? `月结（${co.creditDays} 天）` : '在线支付';
-    $('#payHint').textContent = method === 'monthly' ? '提交后先发货，在账期内完成回款结算' : '提交后进入模拟支付，用于完整演示交易流程';
+    $('#payMethodText').textContent = method === 'monthly' ? `月结（${co.creditDays} 天）` : (co.payChannel === 'wechat' ? '微信支付' : co.payChannel === 'alipay' ? '支付宝' : '在线支付（模拟）');
+    const ready = co.payChannel === 'mock' || (co.channels && co.channels[co.payChannel] && co.channels[co.payChannel].ready);
+    $('#payHint').textContent = method === 'monthly' ? '提交后先发货，在账期内完成回款结算'
+      : ready && co.payChannel !== 'mock' ? '提交后跳转对应收银台完成付款' : '提交后进入模拟支付，用于完整演示交易流程';
   });
   $('#couponPick').onclick = async () => {
     const { list } = await api('/api/coupons/mine');
@@ -544,6 +556,7 @@ function bindCheckout() {
       const body = {
         addressId: co.addressId, couponId: co.couponId || null, remark: $('#remark').value.trim(),
         paymentMethod: co.paymentMethod,
+        payChannel: co.payChannel,
         useFund: co.useFund === true,
         pointsUse: (co.calc && co.calc.ptsUse) || 0
       };
@@ -556,7 +569,11 @@ function bindCheckout() {
       await refreshCartCount();
       sessionStorage.removeItem('hy_buynow');
       location.hash = '#/order/' + order.id;
-      setTimeout(() => toast(order.paymentMethod === 'monthly' ? `月结订单已提交，账期 ${co.creditDays} 天` : '订单已提交，请完成支付'), 300);
+      if (order.paymentMethod === 'monthly') {
+        setTimeout(() => toast(`月结订单已提交，账期 ${co.creditDays} 天`), 400);
+      } else {
+        setTimeout(() => showPay(order.id, co.payChannel), 450);
+      }
     } catch (e) { toast(e.message); }
   };
 }
@@ -593,19 +610,34 @@ window.payOrder = id => showPay(id);
 window.cancelOrder = async id => { if (!confirm('确定取消该订单？')) return; await api('/api/orders/' + id + '/cancel', { method: 'POST' }); toast('订单已取消'); render(); };
 window.confirmOrder = async id => { await api('/api/orders/' + id + '/confirm', { method: 'POST' }); toast('已确认收货'); render(); };
 
-function showPay(id) {
-  openModal(`<h3>收银台</h3><p class="muted">订单 ${id} · 演示环境不产生真实扣款</p>
+async function showPay(id, presetChannel) {
+  let order = null, channels = {};
+  try { order = (await api('/api/orders/' + id)).order; } catch { }
+  try { channels = (await api('/api/me/wallet')).channels || {}; } catch { }
+  const ch = presetChannel || (order && order.payChannel) || 'wechat';
+  const amount = order ? order.pay : 0;
+  const ready = k => Boolean(channels[k] && channels[k].ready);
+  const btn = (k, label, ico) => `<button class="btn btn-ghost" onclick="doPay(${id},'${k}')">${ico} ${label}${k !== 'mock' && !ready(k) ? '（模拟通道）' : ''}</button>`;
+  openModal(`<h3>收银台</h3>
+    <p class="muted">订单 ${order ? esc(order.orderNo) : id} · 应付 <b style="color:#c0392b">${money(amount)}</b></p>
     <div style="display:grid;gap:10px">
-      <button class="btn btn-ghost" onclick="doPay(${id},'微信支付')">💚 微信支付</button>
-      <button class="btn btn-ghost" onclick="doPay(${id},'支付宝')">💙 支付宝</button>
-      <button class="btn btn-ghost" onclick="doPay(${id},'银行卡')">💳 银行卡</button>
-    </div>`);
+      ${btn('wechat', '微信支付', '💚')}
+      ${btn('alipay', '支付宝', '💙')}
+      ${btn('mock', '在线支付', '💳')}
+    </div>
+    <p class="muted" style="font-size:12px;margin-top:12px">默认选中：${ch === 'wechat' ? '微信支付' : ch === 'alipay' ? '支付宝' : '在线支付'}。演示环境不产生真实扣款。</p>`);
 }
 window.showPay = showPay;
 
-window.doPay = async (id, way) => {
-  try { await api('/api/orders/' + id + '/pay', { method: 'POST' }); closeModal(); toast(way + '支付成功'); refreshCartCount(); location.hash = '#/order/' + id; render(); }
-  catch (e) { toast(e.message); }
+window.doPay = async (id, channel = 'mock') => {
+  try {
+    await api('/api/orders/' + id + '/pay', { method: 'POST', body: { channel } });
+    closeModal();
+    toast((channel === 'wechat' ? '微信支付' : channel === 'alipay' ? '支付宝' : '支付') + '成功');
+    refreshCartCount();
+    location.hash = '#/order/' + id;
+    render();
+  } catch (e) { toast(e.message); }
 };
 
 async function renderOrderDetail(id) {
@@ -648,59 +680,216 @@ async function renderOrderDetail(id) {
       <div class="order-line"><span>商品合计</span><span>${money(o.total)}</span></div>
       <div class="order-line"><span>运费</span><span>${money(o.freight)}</span></div>
       <div class="order-line"><span>优惠</span><span>-${money(o.discount)}</span></div>
-      <div class="order-line"><span>支付方式</span><span>${o.paymentMethod === 'monthly' ? '月结' : '在线支付'}</span></div>
+      <div class="order-line"><span>支付方式</span><span>${o.paymentMethod === 'monthly' ? '月结' : (o.payChannelText || '在线支付')}</span></div>
       <div class="order-line total"><span>${o.paymentMethod === 'monthly' ? '月结金额' : '实付款'}</span><b>${money(o.pay)}</b></div>
       ${o.paymentMethod === 'monthly' ? `<div class="order-line"><span>回款状态</span><span>${o.paymentStatus === 'settled' ? '已结算' : '未结算'}</span></div>` : ''}
     </div>
   </div>`;
 }
 
-/* ---------------- 会员中心 ---------------- */
-async function renderMine() {
-  if (!state.user) return `<div class="empty card"><span class="ico">👤</span>登录后进入会员中心<div style="margin-top:18px"><button class="btn btn-primary" onclick="openLogin()">登录 / 注册</button></div></div>`;
-  const [addrRes, orderRes, couponRes] = await Promise.all([api('/api/addresses'), api('/api/orders'), api('/api/coupons/mine')]);
-  const orders = orderRes.list;
-  const stats = {
-    total: orders.length, amount: orders.filter(o => o.status !== 'cancelled').reduce((s, o) => s + o.pay, 0),
-    pending: orders.filter(o => o.status === 'pending').length, shipped: orders.filter(o => o.status === 'shipped').length
-  };
+/* ---------------- 个人中心 ---------------- */
+const MINE_TABS = [['overview', '概览'], ['wallet', '我的钱包'], ['bind', '账号与支付'], ['address', '收货地址'], ['coupon', '我的优惠券']];
+const FUND_TYPE_TEXT = { rebate: '满额返利', use: '下单抵扣', refund: '退款退回', adjust: '后台调整', recharge: '充值' };
+const POINTS_TYPE_TEXT = { earn: '消费获得', use: '抵现使用', refund: '退回' };
+
+function mineHead(stats) {
   return `
   <div class="mine-head">
     <div class="avatar">${esc(state.user.name.slice(0, 1))}</div>
-    <div><h2>${esc(state.user.name)}</h2><p>${esc(state.user.phone)} · 会员积分 ${state.user.points}</p></div>
+    <div><h2>${esc(state.user.name)}</h2><p>${esc(state.user.phone)} · ${esc(state.user.tierName || '普通客户')}${Number(state.user.tierDiscount || 1) < 1 ? ` · ${(Number(state.user.tierDiscount) * 10).toFixed(1)} 折` : ''}</p></div>
     <div class="mine-stats">
-      <div><b>${stats.total}</b><small>历史订单</small></div>
+      <div><b>${money(stats.fund)}</b><small>货款金余额</small></div>
+      <div><b>${stats.points}</b><small>可用积分</small></div>
+      <div><b>${stats.coupons}</b><small>可用优惠券</small></div>
       <div><b>${money(stats.amount)}</b><small>累计消费</small></div>
-      <div><b>${couponRes.list.filter(c => c.status === 'unused' && couponActive(c)).length}</b><small>可用优惠券</small></div>
     </div>
   </div>
-  <div class="mine-grid">
-    ${[['#/orders?status=pending', '⏳', '待付款', stats.pending + ' 笔待处理'],
-       ['#/orders?status=shipped', '🚚', '待收货', stats.shipped + ' 笔在途'],
-       ['#/coupons', '🎟️', '领券中心', '每日可领，先到先得'],
-       ['#/orders', '📋', '全部订单', '查看历史购物记录']]
-      .map(([href, ico, title, sub]) => `<a class="mine-tile" href="${href}"><div class="ico">${ico}</div><div><b>${title}</b><small>${sub}</small></div></a>`).join('')}
-  </div>
-
-  <div class="section-head" style="margin-top:30px"><h2>收货地址</h2><span class="more" style="cursor:pointer" onclick="openAddress()">＋ 新增地址</span></div>
-  <div class="addr-manage">
-    ${addrRes.list.map(a => `<div class="addr${a.isDefault ? ' on' : ''}">
-      ${a.isDefault ? '<span class="def">默认</span>' : ''}
-      <b>${esc(a.name)}</b><span class="phone">${esc(a.phone)}</span>
-      <p>${esc(a.region)} ${esc(a.detail)}</p>
-      <div style="margin-top:10px;display:flex;gap:12px"><a class="muted" style="font-size:12px" href="javascript:;" onclick="delAddress('${a.id}')">删除</a></div>
-    </div>`).join('') || '<div class="muted" style="font-size:13px">还没有收货地址，点击右上角新增</div>'}
-  </div>
-
-  <div class="section-head" style="margin-top:30px"><h2>我的优惠券</h2><a class="more" href="#/coupons">去领券 ›</a></div>
-  <div class="grid-products" style="grid-template-columns:repeat(3,1fr)">
-    ${couponRes.list.map(c => `<div class="coupon${c.status !== 'unused' ? ' used' : ''}">
-      <div class="left"><small>立减</small><b>¥${c.amount}</b><small>满 ${c.min} 可用</small></div>
-      <div class="right"><div><h4>${esc(c.name)}</h4><p>有效期至 ${new Date(c.end).toLocaleDateString('zh-CN')}</p></div><span class="tag ${c.status === 'unused' && couponActive(c) ? 'tag-green' : ''}">${c.status === 'used' ? '已使用' : (couponActive(c) ? '可使用' : '已过期')}</span></div>
-    </div>`).join('') || '<div class="muted">还没有优惠券</div>'}
-  </div>
-  <div style="text-align:center;margin:34px 0"><button class="btn btn-ghost btn-sm" onclick="signOut()">退出登录</button></div>`;
+  <div class="tabs" style="margin:18px 0 20px">${MINE_TABS.map(([k, t]) => `<div class="tab${stats.tab === k ? ' on' : ''}"><a href="#/mine?tab=${k}">${t}</a></div>`).join('')}</div>`;
 }
+
+function walletTabBody(w) {
+  const funds = w.funds || [], pts = w.pointsLogs || [], rcs = w.recharges || [];
+  const max = w.recharge ? w.recharge.max : 50000;
+  const ch = w.channels || {};
+  return `
+  <div class="mine-grid" style="grid-template-columns:repeat(3,1fr)">
+    <div class="mine-tile" style="cursor:default"><div class="ico">💰</div><div><b>${money(w.wallet.fund)}</b><small>货款金余额 · 下单可直接抵扣</small></div></div>
+    <div class="mine-tile" style="cursor:default"><div class="ico">⭐</div><div><b>${w.wallet.points}</b><small>积分 · 100 分抵 1 元</small></div></div>
+    <div class="mine-tile" style="cursor:default"><div class="ico">🎟️</div><div><b>${w.wallet.coupons} 张</b><small>可用优惠券</small></div></div>
+  </div>
+  <div class="panel" style="margin-top:18px">
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <h3 style="margin:0">货款金充值</h3>
+      <span class="muted" style="font-size:12.5px">单笔 1–${max} 元；充值可用于下单抵扣，取消订单会原路退回余额</span>
+      <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="openRecharge()" ${w.recharge && w.recharge.enabled === false ? 'disabled' : ''}>充值</button>
+    </div>
+    <p class="muted" style="font-size:12px;margin-top:10px">当前支付通道：微信${ch.wechat && ch.wechat.ready ? '（已开通）' : '（未开通，走模拟通道）'} · 支付宝${ch.alipay && ch.alipay.ready ? '（已开通）' : '（未开通，走模拟通道）'}</p>
+  </div>
+
+  <div class="section-head" style="margin-top:28px"><h2>货款金流水</h2><span class="muted" style="font-size:12.5px">最近 ${funds.length} 笔</span></div>
+  <div class="panel">
+    ${funds.length ? funds.map(f => `<div class="order-line" style="align-items:flex-start;padding:10px 0;border-bottom:1px dashed #eef0ee">
+      <span style="flex:1"><b style="font-size:13.5px">${esc(FUND_TYPE_TEXT[f.type] || f.type)}</b><br><small class="muted">${esc(f.note || '')} · ${new Date(f.time).toLocaleString('zh-CN', { hour12: false })}</small></span>
+      <span style="text-align:right"><b style="color:${Number(f.amount) >= 0 ? '#1f7a4d' : '#c0392b'}">${Number(f.amount) >= 0 ? '+' : '-'}${money(Math.abs(Number(f.amount)))}</b><br><small class="muted">余额 ${money(f.balance)}</small></span>
+    </div>`).join('') : '<div class="empty" style="padding:24px 0">暂无货款金流水</div>'}
+  </div>
+
+  <div class="section-head" style="margin-top:28px"><h2>积分流水</h2><span class="muted" style="font-size:12.5px">最近 ${pts.length} 笔</span></div>
+  <div class="panel">
+    ${pts.length ? pts.map(f => `<div class="order-line" style="align-items:flex-start;padding:10px 0;border-bottom:1px dashed #eef0ee">
+      <span style="flex:1"><b style="font-size:13.5px">${esc(POINTS_TYPE_TEXT[f.type] || f.type)}</b><br><small class="muted">${esc(f.note || '')} · ${new Date(f.time).toLocaleString('zh-CN', { hour12: false })}</small></span>
+      <span style="text-align:right"><b style="color:${Number(f.amount) >= 0 ? '#1f7a4d' : '#c0392b'}">${Number(f.amount) >= 0 ? '+' : ''}${Number(f.amount)} 分</b><br><small class="muted">余额 ${f.balance} 分</small></span>
+    </div>`).join('') : '<div class="empty" style="padding:24px 0">暂无积分流水</div>'}
+  </div>
+
+  ${rcs.length ? `<div class="section-head" style="margin-top:28px"><h2>充值记录</h2></div>
+  <div class="panel">${rcs.map(r => `<div class="order-line"><span>${esc(r.channelText)} · ${new Date(r.time).toLocaleString('zh-CN', { hour12: false })}${r.mock ? '（模拟）' : ''}</span><b>${money(r.amount)}</b></div>`).join('')}</div>` : ''}`;
+}
+
+function bindTabBody(bind) {
+  const b = bind.bindings || {};
+  const ch = bind.channels || {};
+  const card = (type, title, ico) => {
+    const cur = b[type];
+    return `<div class="panel" style="margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:14px">
+        <div style="font-size:26px">${ico}</div>
+        <div style="flex:1">
+          <b>${title}</b><br>
+          <small class="muted">${cur ? `已绑定 ${esc(cur.nickname || '')}${cur.mode === 'mock' ? ' · 模拟绑定' : ''} · ${new Date(cur.boundAt).toLocaleDateString('zh-CN')}` : '未绑定'}</small>
+        </div>
+        ${cur ? `<button class="btn btn-sm btn-ghost" onclick="unbindAccount('${type}')">解绑</button>` : `<button class="btn btn-sm btn-primary" onclick="bindAccount('${type}')">立即绑定</button>`}
+      </div>
+      <p class="muted" style="font-size:12px;margin-top:10px">${ch[type] && ch[type].ready ? `已配置 ${title} 开放平台参数，点击绑定会跳转官方授权页` : `平台暂未接入 ${title} 开放平台，点击绑定走演示授权（不会获取真实账号信息）`}</p>
+    </div>`;
+  };
+  return `
+  <div class="section-head" style="margin-top:6px"><h2>第三方账号绑定</h2><span class="muted" style="font-size:12.5px">绑定后可用对应账号快捷登录</span></div>
+  ${card('wechat', '微信', '💚')}
+  ${card('alipay', '支付宝', '💙')}
+  <div class="section-head" style="margin-top:24px"><h2>默认支付方式</h2><span class="muted" style="font-size:12.5px">结算时默认选中</span></div>
+  <div class="panel">
+    <div class="pay-choices">
+      ${[['wechat', '微信支付', ch.wechat && ch.wechat.ready ? '' : '未开通，将走模拟通道'],
+         ['alipay', '支付宝', ch.alipay && ch.alipay.ready ? '' : '未开通，将走模拟通道'],
+         ['mock', '在线支付（模拟）', '演示用，不产生真实扣款']]
+        .map(([k, t, s]) => `<label class="pay-choice${(bind.payPref || 'wechat') === k ? ' on' : ''}" onclick="setPayPref('${k}')"><span class="dot"></span><div><b>${t}</b><small>${s || '已开通'}</small></div></label>`).join('')}
+    </div>
+    <p class="muted" style="font-size:12px;margin-top:12px">真实支付需在后台「店铺设置 → 支付与登录」填写微信/支付宝 AppID 与密钥，并由服务商开通商户号与回调域名；未开通前所有在线支付均为模拟，不会产生真实扣款。</p>
+  </div>`;
+}
+
+async function renderMine(query = {}) {
+  if (!state.user) return `<div class="empty card"><span class="ico">👤</span>登录后进入个人中心<div style="margin-top:18px"><button class="btn btn-primary" onclick="openLogin()">登录 / 注册</button></div></div>`;
+  const tab = MINE_TABS.some(t => t[0] === query.tab) ? query.tab : 'overview';
+  const [addrRes, orderRes, couponRes, walletRes, bindRes] = await Promise.all([
+    api('/api/addresses'), api('/api/orders'), api('/api/coupons/mine'),
+    api('/api/me/wallet').catch(() => null), api('/api/me/bindings').catch(() => null)
+  ]);
+  const orders = orderRes.list;
+  const stats = {
+    tab,
+    fund: walletRes ? walletRes.wallet.fund : Number(state.user.fund || 0),
+    points: walletRes ? walletRes.wallet.points : Number(state.user.points || 0),
+    coupons: couponRes.list.filter(c => c.status === 'unused' && couponActive(c)).length,
+    amount: orders.filter(o => o.status !== 'cancelled').reduce((s, o) => s + o.pay, 0),
+    total: orders.length,
+    pending: orders.filter(o => o.status === 'pending').length,
+    shipped: orders.filter(o => o.status === 'shipped').length
+  };
+  let body = '';
+  if (tab === 'wallet') body = walletRes ? walletTabBody(walletRes) : '<div class="empty card">钱包信息加载失败</div>';
+  else if (tab === 'bind') body = bindRes ? bindTabBody({ ...bindRes, payPref: (walletRes && walletRes.wallet.payPref) || state.user.payPref }) : '<div class="empty card">加载失败</div>';
+  else if (tab === 'address') body = `
+    <div class="section-head" style="margin-top:6px"><h2>收货地址</h2><span class="more" style="cursor:pointer" onclick="openAddress()">＋ 新增地址</span></div>
+    <div class="addr-manage">
+      ${addrRes.list.map(a => `<div class="addr${a.isDefault ? ' on' : ''}">
+        ${a.isDefault ? '<span class="def">默认</span>' : ''}
+        <b>${esc(a.name)}</b><span class="phone">${esc(a.phone)}</span>
+        <p>${esc(a.region)} ${esc(a.detail)}</p>
+        <div style="margin-top:10px;display:flex;gap:12px"><a class="muted" style="font-size:12px" href="javascript:;" onclick="delAddress('${a.id}')">删除</a></div>
+      </div>`).join('') || '<div class="muted" style="font-size:13px">还没有收货地址，点击右上角新增</div>'}
+    </div>`;
+  else if (tab === 'coupon') body = `
+    <div class="section-head" style="margin-top:6px"><h2>我的优惠券</h2><a class="more" href="#/coupons">去领券 ›</a></div>
+    <div class="grid-products" style="grid-template-columns:repeat(3,1fr)">
+      ${couponRes.list.map(c => `<div class="coupon${c.status !== 'unused' ? ' used' : ''}">
+        <div class="left"><small>立减</small><b>¥${c.amount}</b><small>满 ${c.min} 可用</small></div>
+        <div class="right"><div><h4>${esc(c.name)}</h4><p>有效期至 ${new Date(c.end).toLocaleDateString('zh-CN')}</p></div><span class="tag ${c.status === 'unused' && couponActive(c) ? 'tag-green' : ''}">${c.status === 'used' ? '已使用' : (couponActive(c) ? '可使用' : '已过期')}</span></div>
+      </div>`).join('') || '<div class="muted">还没有优惠券</div>'}
+    </div>`;
+  else body = `
+    <div class="mine-grid">
+      ${[['#/orders?status=pending', '⏳', '待付款', stats.pending + ' 笔待处理'],
+         ['#/orders?status=shipped', '🚚', '待收货', stats.shipped + ' 笔在途'],
+         ['#/mine?tab=wallet', '💰', '我的钱包', `货款金 ${money(stats.fund)} · 积分 ${stats.points}`],
+         ['#/mine?tab=bind', '🔗', '账号与支付', (state.user.bindings && state.user.bindings.wechat ? '微信已绑' : '微信未绑') + ' · ' + (state.user.bindings && state.user.bindings.alipay ? '支付宝已绑' : '支付宝未绑')],
+         ['#/mine?tab=coupon', '🎟️', '我的优惠券', stats.coupons + ' 张可用'],
+         ['#/orders', '📋', '全部订单', '查看历史购物记录']]
+        .map(([href, ico, title, sub]) => `<a class="mine-tile" href="${href}"><div class="ico">${ico}</div><div><b>${title}</b><small>${sub}</small></div></a>`).join('')}
+    </div>
+    <div class="panel" style="margin-top:20px">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <h3 style="margin:0">账户概览</h3>
+        <span class="muted" style="font-size:12.5px">共 ${stats.total} 笔订单 · 累计消费 ${money(stats.amount)}</span>
+        <a class="more" style="margin-left:auto" href="#/mine?tab=wallet">钱包明细 ›</a>
+      </div>
+    </div>`;
+  return mineHead(stats) + body + `<div style="text-align:center;margin:34px 0"><button class="btn btn-ghost btn-sm" onclick="signOut()">退出登录</button></div>`;
+}
+
+window.openRecharge = () => {
+  openModal(`<h3>货款金充值</h3>
+    <p class="muted">充值金额进入账户余额，下单时可直接抵扣货款，取消订单原路退回。</p>
+    <div class="field"><label>充值金额（元）</label><input id="rcAmount" type="number" min="1" step="0.01" placeholder="如 1000"></div>
+    <div class="field"><label>支付方式</label>
+      <div class="pay-choices" id="rcChannels">
+        <label class="pay-choice on" data-ch="wechat"><span class="dot"></span><div><b>微信支付</b><small>扫描/跳转（未开通时走模拟）</small></div></label>
+        <label class="pay-choice" data-ch="alipay"><span class="dot"></span><div><b>支付宝</b><small>跳转授权（未开通时走模拟）</small></div></label>
+        <label class="pay-choice" data-ch="transfer"><span class="dot"></span><div><b>对公转账</b><small>财务确认后入账</small></div></label>
+      </div>
+    </div>
+    <button class="btn btn-primary" id="rcSubmit">确认充值</button>`);
+  let ch = 'wechat';
+  document.querySelectorAll('#rcChannels .pay-choice').forEach(el => el.onclick = () => {
+    ch = el.dataset.ch;
+    document.querySelectorAll('#rcChannels .pay-choice').forEach(x => x.classList.toggle('on', x === el));
+  });
+  $('#rcSubmit').onclick = async () => {
+    const amount = Number($('#rcAmount').value || 0);
+    if (!(amount >= 1)) return toast('请输入充值金额');
+    try {
+      const r = await api('/api/me/wallet/recharge', { method: 'POST', body: { amount, channel: ch } });
+      closeModal();
+      toast(`充值成功，余额 ${money(r.wallet.fund)}`);
+      try { const me = await api('/api/auth/me'); state.user = me.user; } catch {}
+      render();
+    } catch (e) { toast(e.message); }
+  };
+};
+
+window.bindAccount = async type => {
+  try {
+    const r = await api('/api/me/bindings/' + type, { method: 'POST', body: {} });
+    if (r.needOAuth && r.authUrl) { location.href = r.authUrl; return; }
+    toast(r.message || '绑定成功');
+    try { const me = await api('/api/auth/me'); state.user = me.user; } catch {}
+    render();
+  } catch (e) { toast(e.message); }
+};
+window.unbindAccount = async type => {
+  if (!confirm('解绑后该账号将不能用于快捷登录，确定解绑？')) return;
+  try {
+    await api('/api/me/bindings/' + type, { method: 'DELETE' });
+    toast('已解绑');
+    try { const me = await api('/api/auth/me'); state.user = me.user; } catch {}
+    render();
+  } catch (e) { toast(e.message); }
+};
+window.setPayPref = async ch => {
+  try { await api('/api/me/pay-pref', { method: 'PUT', body: { channel: ch } }); state.user.payPref = ch; toast('默认支付方式已更新'); render(); }
+  catch (e) { toast(e.message); }
+};
 
 window.delAddress = async id => { if (!confirm('删除该地址？')) return; await api('/api/addresses/' + id, { method: 'DELETE' }); toast('已删除'); render(); };
 
@@ -846,7 +1035,7 @@ async function render() {
     } else if (seg[0] === 'order') {
       app.innerHTML = await renderOrderDetail(seg[1]);
     } else if (seg[0] === 'mine') {
-      app.innerHTML = await renderMine(); syncHeader();
+      app.innerHTML = await renderMine(r.query); syncHeader();
     } else if (seg[0] === 'coupons') {
       app.innerHTML = await renderCoupons();
     } else if (seg[0] === 'bundles') {
