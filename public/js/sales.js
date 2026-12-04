@@ -406,12 +406,13 @@ function currentMonth() {
 window.salesStatementMonth = v => { S.cache.stMonth = v; renderPage(); };
 
 function statementLine(x) {
+  const online = x.paymentMethod && x.paymentMethod !== 'monthly';
   return `<tr>
     <td class="muted">${fmtDate(x.createdAt)}</td>
     <td>${x.orderNo}</td>
     <td>${esc(x.summary)}</td>
     <td class="price">${money(x.pay)}</td>
-    <td>${x.paymentStatus === 'settled' ? '<span class="badge b-green">已结清</span>' : '<span class="badge b-gold">未结清</span>'}</td>
+    <td>${online ? '<span class="badge b-blue">在线已付</span>' : (x.paymentStatus === 'settled' ? '<span class="badge b-green">已结清</span>' : '<span class="badge b-gold">未结清</span>')}</td>
   </tr>`;
 }
 
@@ -426,16 +427,17 @@ async function renderSalesStatements(page) {
       <span class="grow"></span><span class="muted" style="font-size:12.5px">${d.label} · 期末未结 ${money(s.closing || 0)}</span>
     </div>
     <div class="panel" style="padding:0;overflow:hidden">
-      <div style="overflow-x:auto"><table class="st-list" style="min-width:0"><thead><tr><th>客户</th><th>本期单数</th><th>期初未结</th><th>本期发生</th><th>本期回款</th><th>期末未结</th><th style="text-align:right">操作</th></tr></thead>
+      <div style="overflow-x:auto"><table class="st-list" style="min-width:0"><thead><tr><th>客户</th><th>本期单数</th><th>期初未结</th><th>本期发生</th><th>其中在线支付</th><th>本期回款</th><th>期末未结</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${d.list.map(x => `<tr>
         <td><b>${esc(x.company || x.name)}</b><br><small class="muted">${esc(x.name)} ${esc(x.phone)}</small></td>
         <td>${x.orders}</td>
         <td class="muted">${money(x.opening)}</td>
         <td class="price">${money(x.periodAmount)}</td>
+        <td class="muted">${money(x.onlineAmount || 0)}</td>
         <td>${money(x.paidAmount)}</td>
         <td><b style="color:${x.closing > 0 ? '#c0392b' : '#0f6b57'}">${money(x.closing)}</b></td>
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="showSalesStatement('${x.userId}','${month}')">对账单</button></td>
-      </tr>`).join('') || '<tr><td colspan="7"><div class="empty">本月没有月结客户</div></td></tr>'}</tbody></table></div>
+      </tr>`).join('') || '<tr><td colspan="8"><div class="empty">本月没有月结客户</div></td></tr>'}</tbody></table></div>
     </div>`;
 }
 
@@ -445,7 +447,7 @@ window.showSalesStatement = async (userId, month) => {
     <p class="muted" style="font-size:12.5px">许可证号 ${esc(d.user.licenseNo || '—')} · 账期 ${d.creditDays} 天 · 可用额度 ${money(d.creditAvailable)}</p>
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0">
       <div style="background:#f7faf8;border-radius:9px;padding:9px 11px"><small class="muted">期初未结</small><br><b>${money(d.opening)}</b></div>
-      <div style="background:#f7faf8;border-radius:9px;padding:9px 11px"><small class="muted">本期发生</small><br><b>${money(d.periodAmount)}</b></div>
+      <div style="background:#f7faf8;border-radius:9px;padding:9px 11px"><small class="muted">本期发生</small><br><b>${money(d.periodAmount)}</b><br><small style="color:#1f6fb2">含在线 ${money(d.onlineAmount || 0)}</small></div>
       <div style="background:#f7faf8;border-radius:9px;padding:9px 11px"><small class="muted">本期回款</small><br><b>${money(d.paidAmount)}</b></div>
       <div style="background:#f7faf8;border-radius:9px;padding:9px 11px"><small class="muted">期末未结</small><br><b style="color:#c0392b">${money(d.closing)}</b></div>
     </div>

@@ -15,6 +15,10 @@ const UPLOAD_DIR = path.join(ROOT, 'public', 'images', 'uploads');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SECRET = 'huayang-mall-2026';
 
+/* 主体信息：单据抬头与对外文书统一使用（可通过环境变量覆盖） */
+const COMPANY_NAME = process.env.COMPANY_NAME || '广东华阳药业有限公司';
+const COMPANY_LICENSE = process.env.COMPANY_LICENSE || '';
+
 /* 效期口径：需在数据初始化前定义（种子与迁移都会用到） */
 const DAY_MS = 86400000;
 const EXPIRY_WARN_DAYS = 180;   // 6 个月内：预警
@@ -222,6 +226,7 @@ function seedDB() {
   return {
     settings: {
       shopName: '华阳自营商城', slogan: '正品直供 · 健康到家',
+      companyName: COMPANY_NAME, companyLicense: COMPANY_LICENSE,
       notice: '自营仓直发，16:00 前下单当日出库；单笔满 99 元包邮，偏远地区除外。',
       freeFreight: 99, freight: 8, servicePhone: '0759-8888888',
       services: ['正品保障', '极速发货', '七天无理由', '满99包邮']
@@ -266,6 +271,9 @@ db.seq.visit = Number(db.seq.visit || db.visits.length);
 db.losses = Array.isArray(db.losses) ? db.losses : [];
 db.photos = db.photos && typeof db.photos === 'object' ? db.photos : {};
 db.schedules = Array.isArray(db.schedules) ? db.schedules : [];
+/* 老库升级：补齐主体信息，单据抬头统一用公司全称 */
+db.settings = db.settings || {};
+if (!db.settings.companyName) { db.settings.companyName = COMPANY_NAME; save(); }
 if (migrateBatches()) save();
 /* 老库升级：确保存在司机账号，否则配送模块无法演示 */
 if (!db.users.some(u => u.role === 'driver')) {
@@ -1172,19 +1180,29 @@ function statementItemView(o) {
   return {
     id: o.id, orderNo: o.orderNo, createdAt: o.createdAt, pay: o.pay,
     status: o.status, paymentStatus: o.paymentStatus || 'unpaid',
+    paymentMethod: orderPaymentMethod(o),
     settledAt: o.settledAt || null, settlementDueAt: o.settlementDueAt || null,
     summary: (o.items || []).map(i => i.name).slice(0, 3).join('、'),
     qty: (o.items || []).reduce((s, i) => s + i.qty, 0),
     remark: o.remark || ''
   };
 }
-/** 月结对账单：期初未结 + 本期发生 - 本期回款 = 期末未结 */
+/**
+ * 客户对账单：月结订单与在线支付订单一起入账。
+ * 在线支付的钱已到账，只作发生额与明细留痕，不进入未结；未付款的在线挂单不入账。
+ * 期初未结（月结） + 本期月结发生 - 本期回款 = 期末未结
+ */
 function buildStatement(user, r) {
-  const all = db.orders.filter(o => o.userId === user.id && orderPaymentMethod(o) === 'monthly' && o.status !== 'cancelled');
+  const isMonthly = o => orderPaymentMethod(o) === 'monthly';
+  /* 入账口径：月结订单（含未回款）全部入账；在线支付订单只有已收款才入账，未付款的挂单不算发生也不算欠款 */
+  const booked = o => o.status !== 'cancelled' && (isMonthly(o) || isOrderPaid(o));
+  const all = db.orders.filter(o => o.userId === user.id && booked(o));
   const byTime = (a, b) => new Date(a.createdAt) - new Date(b.createdAt);
-  const openingItems = all.filter(o => new Date(o.createdAt) < r.start && (!o.settledAt || new Date(o.settledAt) >= r.start)).sort(byTime);
+  const openingItems = all.filter(o => isMonthly(o) && new Date(o.createdAt) < r.start && (!o.settledAt || new Date(o.settledAt) >= r.start)).sort(byTime);
   const items = all.filter(o => inMonth(o.createdAt, r)).sort(byTime);
-  const paidItems = all.filter(o => o.settledAt && inMonth(o.settledAt, r));
+  const monthlyItems = items.filter(isMonthly);
+  const onlineItems = items.filter(o => !isMonthly(o));
+  const paidItems = all.filter(o => isMonthly(o) && o.settledAt && inMonth(o.settledAt, r));
   const sum = arr => round(arr.reduce((s, o) => s + o.pay, 0));
   const c = creditInfo(user);
   return {
@@ -1194,10 +1212,16 @@ function buildStatement(user, r) {
       region: user.region || '', detail: user.detail || ''
     },
     salesName: (db.users.find(u => u.id === user.salesId) || {}).name || '',
+    companyName: COMPANY_NAME, companyLicense: COMPANY_LICENSE,
     monthlyEnabled: c.monthlyEnabled, creditLimit: c.creditLimit, creditDays: c.creditDays,
     creditUsed: c.creditUsed, creditAvailable: c.creditAvailable,
-    opening: sum(openingItems), periodAmount: sum(items), paidAmount: sum(paidItems),
-    closing: round(sum(openingItems) + sum(items) - sum(paidItems)),
+    opening: sum(openingItems),
+    periodAmount: sum(items),
+    monthlyAmount: sum(monthlyItems),
+    onlineAmount: sum(onlineItems),
+    onlineCount: onlineItems.length,
+    paidAmount: sum(paidItems),
+    closing: round(sum(openingItems) + sum(monthlyItems) - sum(paidItems)),
     unpaidCount: all.filter(isMonthlyUnsettled).length,
     items: items.map(statementItemView),
     openingItems: openingItems.map(statementItemView)
@@ -1208,7 +1232,8 @@ function statementRow(user, r) {
   return {
     userId: user.id, name: user.name, company: st.user.company, phone: user.phone,
     salesName: st.salesName, orders: st.items.length,
-    periodAmount: st.periodAmount, paidAmount: st.paidAmount, opening: st.opening, closing: st.closing,
+    periodAmount: st.periodAmount, monthlyAmount: st.monthlyAmount, onlineAmount: st.onlineAmount,
+    paidAmount: st.paidAmount, opening: st.opening, closing: st.closing,
     creditLimit: st.creditLimit, creditAvailable: st.creditAvailable,
     monthlyEnabled: st.monthlyEnabled, unpaidCount: st.unpaidCount
   };
@@ -1224,6 +1249,7 @@ function statementsFor(users, r) {
     summary: {
       customers: list.length,
       periodAmount: round(list.reduce((s, x) => s + x.periodAmount, 0)),
+      onlineAmount: round(list.reduce((s, x) => s + x.onlineAmount, 0)),
       paidAmount: round(list.reduce((s, x) => s + x.paidAmount, 0)),
       closing: round(list.reduce((s, x) => s + x.closing, 0)),
       unpaidCustomers: list.filter(x => x.closing > 0).length
@@ -1258,20 +1284,24 @@ route('GET', '/api/admin/statements/:userId/export', (req, res, p, query) => {
   const r = statementMonthRange(query.month) || statementMonthRange(nowMonthKey());
   const st = buildStatement(user, r);
   const day = iso => (iso ? new Date(iso).toLocaleDateString('zh-CN') : '');
+  const settleText = x => x.paymentMethod === 'monthly'
+    ? (x.paymentStatus === 'settled' ? '月结已结清' : '月结未结清')
+    : '在线已付';
   const rows = [
-    ['客户月度对账单'],
+    [COMPANY_NAME + ' 客户月度对账单'],
     ['客户单位', st.user.company || st.user.name, '账期月份', r.key],
     ['许可证号', st.user.licenseNo, '业务员', st.salesName],
-    ['期初未结', st.opening.toFixed(2), '本期发生', st.periodAmount.toFixed(2), '本期回款', st.paidAmount.toFixed(2), '期末未结', st.closing.toFixed(2)],
+    ['期初未结', st.opening.toFixed(2), '本期发生', st.periodAmount.toFixed(2), '其中在线支付', st.onlineAmount.toFixed(2)],
+    ['本期月结发生', st.monthlyAmount.toFixed(2), '本期回款', st.paidAmount.toFixed(2), '期末未结', st.closing.toFixed(2)],
     [],
-    ['下单日期', '订单号', '商品', '数量', '金额', '结算状态', '结算日期', '备注']
+    ['下单日期', '订单号', '商品', '数量', '金额', '付款方式', '结算状态', '结算日期', '备注']
   ];
   const pick = x => [day(x.createdAt), x.orderNo, x.summary, x.qty, x.pay.toFixed(2),
-    x.paymentStatus === 'settled' ? '已结清' : '未结清', day(x.settledAt), x.remark];
+    x.paymentMethod === 'monthly' ? '月结' : '在线支付', settleText(x), day(x.settledAt), x.remark];
   st.openingItems.forEach(x => rows.push(pick(x)));
   st.items.forEach(x => rows.push(pick(x)));
   rows.push([]);
-  rows.push(['合计', '', '', '', st.closing.toFixed(2), '期末未结', '', '']);
+  rows.push(['期末未结', st.closing.toFixed(2), '其中本期在线支付', st.onlineAmount.toFixed(2), '', '', '', '', '']);
   const csv = '\ufeff' + rows.map(line => line.map(csvCell).join(',')).join('\r\n');
   res.writeHead(200, {
     'Content-Type': 'text/csv; charset=utf-8',

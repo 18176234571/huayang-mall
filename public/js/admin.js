@@ -3,6 +3,8 @@ const S = { token: localStorage.getItem('hy_admin_token') || '', user: null, pag
 const $ = (s, r = document) => r.querySelector(s);
 const money = n => '¥' + Number(n || 0).toFixed(2);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* 单据抬头统一用公司全称 */
+const COMPANY = '广东华阳药业有限公司';
 
 async function api(path, opt = {}) {
   const headers = { 'Content-Type': 'application/json' };
@@ -393,7 +395,7 @@ table.items th{background:#f5f7f6;font-weight:600}
 .tip{margin-top:22px;font-size:11.5px;color:#777;line-height:1.7;border-top:1px dashed #ccc;padding-top:10px}
 </style></head><body>
 <h1>随货同行单</h1>
-<div class="sub">华阳医药 · 自营配送 · 单据号 ${o.orderNo}</div>
+<div class="sub">${COMPANY} · 自营配送 · 单据号 ${o.orderNo}</div>
 <table class="info">
   <tr><td class="k">购货单位</td><td>${esc(cust.company || addr.name || '')}</td><td class="k">订单号</td><td>${o.orderNo}</td></tr>
   <tr><td class="k">许可证号</td><td>${esc(cust.licenseNo || '—')}</td><td class="k">下单日期</td><td>${new Date(o.createdAt).toLocaleDateString('zh-CN')}</td></tr>
@@ -451,27 +453,32 @@ async function renderStatements(page) {
       <span class="grow"></span><span class="muted" style="font-size:12.5px">${d.label} · 共 ${s.customers} 家月结客户</span>
     </div>
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
-      <div class="kpi"><div class="label"><i>🧾</i>本期发生</div><b>${money(s.periodAmount)}</b><small>当月新增月结销售</small></div>
+      <div class="kpi"><div class="label"><i>🧾</i>本期发生</div><b>${money(s.periodAmount)}</b><small>含在线支付 ${money(s.onlineAmount || 0)}</small></div>
       <div class="kpi"><div class="label"><i>💰</i>本期回款</div><b>${money(s.paidAmount)}</b><small>当月登记回款</small></div>
       <div class="kpi"><div class="label"><i>📌</i>期末未结</div><b>${money(s.closing)}</b><small>含以前月份遗留</small></div>
       <div class="kpi"><div class="label"><i>👥</i>待收款客户</div><b>${s.unpaidCustomers}</b><small>期末未结 &gt; 0</small></div>
     </div>
     <div class="panel mt16" style="padding:0;overflow:hidden">
-      <div style="padding:18px 22px" class="panel-head"><h3>客户月结对账</h3><span class="sub">期初未结 ＋ 本期发生 － 本期回款 ＝ 期末未结</span></div>
-      <div style="overflow-x:auto"><table class="st-list"><thead><tr><th>客户</th><th>业务员</th><th>本期单数</th><th>期初未结</th><th>本期发生</th><th>本期回款</th><th>期末未结</th><th>可用额度</th><th style="text-align:right">操作</th></tr></thead>
+      <div style="padding:18px 22px" class="panel-head"><h3>客户对账</h3><span class="sub">期初未结 ＋ 本期月结发生 － 本期回款 ＝ 期末未结（在线支付已到账，只计入发生额）</span></div>
+      <div style="overflow-x:auto"><table class="st-list"><thead><tr><th>客户</th><th>业务员</th><th>本期单数</th><th>期初未结</th><th>本期发生</th><th>其中在线支付</th><th>本期回款</th><th>期末未结</th><th>可用额度</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${d.list.map(x => `<tr>
         <td><b>${esc(x.company || x.name)}</b><br><small class="muted">${esc(x.name)} ${esc(x.phone)}</small></td>
         <td>${esc(x.salesName || '-')}</td><td>${x.orders}</td>
         <td class="muted">${money(x.opening)}</td>
         <td class="price">${money(x.periodAmount)}</td>
+        <td class="muted">${money(x.onlineAmount || 0)}</td>
         <td>${money(x.paidAmount)}</td>
         <td><b style="color:${x.closing > 0 ? '#c0392b' : '#0f6b57'}">${money(x.closing)}</b></td>
         <td class="muted" title="授信总额 ${money(x.creditLimit)}">${money(x.creditAvailable)}<small> / ${Math.round(x.creditLimit)}</small></td>
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="showStatement('${x.userId}','${month}')">对账单</button><button class="btn btn-sm btn-ghost" onclick="exportStatement('${x.userId}','${month}')">导出</button></td>
-      </tr>`).join('') || '<tr><td colspan="9"><div class="empty">本月没有月结客户</div></td></tr>'}</tbody></table></div>
+      </tr>`).join('') || '<tr><td colspan="10"><div class="empty">本月没有月结客户</div></td></tr>'}</tbody></table></div>
     </div>`;
 }
 
+function settleCell(x) {
+  if (x.paymentMethod && x.paymentMethod !== 'monthly') return '<span class="badge b-blue">在线已付</span>';
+  return x.paymentStatus === 'settled' ? '<span class="badge b-green">已结清</span>' : '<span class="badge b-gold">未结清</span>';
+}
 function statementRows(items, label) {
   if (!items.length) return `<tr><td colspan="6" class="muted">${label}无记录</td></tr>`;
   return items.map(x => `<tr>
@@ -479,7 +486,7 @@ function statementRows(items, label) {
     <td>${x.orderNo}</td>
     <td>${esc(x.summary)}${x.qty ? ` <small class="muted">共 ${x.qty} 件</small>` : ''}</td>
     <td class="price">${money(x.pay)}</td>
-    <td>${x.paymentStatus === 'settled' ? `<span class="badge b-green">已结清</span>` : '<span class="badge b-gold">未结清</span>'}</td>
+    <td>${settleCell(x)}</td>
     <td class="muted">${x.settledAt ? new Date(x.settledAt).toLocaleDateString('zh-CN') : '-'}</td>
   </tr>`).join('');
 }
@@ -495,14 +502,14 @@ window.showStatement = async (userId, month) => {
       </div>
       <div class="st-sum">
         <div><small>期初未结</small><b>${money(d.opening)}</b></div>
-        <div><small>本期发生</small><b>${money(d.periodAmount)}</b></div>
+        <div><small>本期发生</small><b>${money(d.periodAmount)}</b><em class="st-on">含在线支付 ${money(d.onlineAmount || 0)}</em></div>
         <div><small>本期回款</small><b>${money(d.paidAmount)}</b></div>
         <div><small>期末未结</small><b class="red">${money(d.closing)}</b></div>
       </div>
       <div class="st-title">期初未结（以前月份）</div>
       <table><thead><tr><th>日期</th><th>订单号</th><th>商品</th><th>金额</th><th>状态</th><th>结算日期</th></tr></thead>
       <tbody>${statementRows(d.openingItems, '期初')}</tbody></table>
-      <div class="st-title">本期发生（${d.label}）</div>
+      <div class="st-title">本期发生（${d.label}）<span class="muted" style="font-weight:400;font-size:12px"> · 含在线支付 ${money(d.onlineAmount || 0)} / ${d.onlineCount || 0} 单</span></div>
       <table><thead><tr><th>日期</th><th>订单号</th><th>商品</th><th>金额</th><th>状态</th><th>结算日期</th></tr></thead>
       <tbody>${statementRows(d.items, '本期')}</tbody></table>
     </div>
@@ -529,7 +536,7 @@ window.printStatement = async (userId, month) => {
   const line = x => `<tr>
     <td>${day(x.createdAt)}</td><td>${x.orderNo}</td><td>${esc(x.summary)}</td>
     <td class="c">${x.qty}</td><td class="r">${x.pay.toFixed(2)}</td>
-    <td class="c">${x.paymentStatus === 'settled' ? '已结清' : '未结清'}</td><td>${day(x.settledAt)}</td></tr>`;
+    <td class="c">${x.paymentMethod && x.paymentMethod !== 'monthly' ? '在线已付' : (x.paymentStatus === 'settled' ? '月结已结清' : '月结未结清')}</td><td>${day(x.settledAt)}</td></tr>`;
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>对账单 ${esc(d.user.company || d.user.name)} ${d.month}</title>
 <style>
 @page{size:A4;margin:14mm}
@@ -546,13 +553,14 @@ table.items th{background:#f5f7f6;font-weight:600}
 .sum div{flex:1;border:1px solid #bbb;padding:8px 10px}
 .sum small{display:block;color:#777;font-size:11px;margin-bottom:4px}
 .sum b{font-size:15px}
+.sum i{display:block;font-style:normal;color:#888;font-size:10.5px;margin-top:2px}
 h3{font-size:13px;margin:16px 0 6px}
 .sign{margin-top:30px;display:flex;gap:40px;font-size:12.5px}
 .sign div{flex:1;border-top:1px solid #999;padding-top:6px;color:#555}
 .tip{margin-top:18px;font-size:11.5px;color:#777;line-height:1.7;border-top:1px dashed #ccc;padding-top:10px}
 </style></head><body>
 <h1>客户月度对账单</h1>
-<div class="sub">华阳医药 · 账期 ${d.month} · 共 ${d.items.length} 笔本期订单</div>
+<div class="sub">${COMPANY} · 账期 ${d.month} · 共 ${d.items.length} 笔本期订单</div>
 <table class="info">
   <tr><td class="k">客户单位</td><td>${esc(d.user.company || d.user.name)}</td><td class="k">账期月份</td><td>${d.label}</td></tr>
   <tr><td class="k">许可证号</td><td>${esc(d.user.licenseNo || '—')}</td><td class="k">业务员</td><td>${esc(d.salesName || '—')}</td></tr>
@@ -560,7 +568,7 @@ h3{font-size:13px;margin:16px 0 6px}
 </table>
 <div class="sum">
   <div><small>期初未结</small><b>¥${d.opening.toFixed(2)}</b></div>
-  <div><small>本期发生</small><b>¥${d.periodAmount.toFixed(2)}</b></div>
+  <div><small>本期发生</small><b>¥${d.periodAmount.toFixed(2)}</b><i>含在线 ¥${(d.onlineAmount || 0).toFixed(2)}</i></div>
   <div><small>本期回款</small><b>¥${d.paidAmount.toFixed(2)}</b></div>
   <div><small>期末未结</small><b>¥${d.closing.toFixed(2)}</b></div>
 </div>
@@ -571,7 +579,7 @@ h3{font-size:13px;margin:16px 0 6px}
 <table class="items"><thead><tr><th>下单日期</th><th>订单号</th><th>商品</th><th style="width:8%">数量</th><th style="width:12%">金额</th><th style="width:12%">结算状态</th><th style="width:16%">结算日期</th></tr></thead>
 <tbody>${d.items.map(line).join('') || '<tr><td colspan="7" class="c">无</td></tr>'}</tbody></table>
 <div class="sign"><div>供货方（盖章 / 财务）</div><div>购货方（盖章 / 确认）</div><div>对账日期</div></div>
-<div class="tip">1. 本对账单仅统计月结账期订单，在线支付订单不列入；<br>2. 期末未结 = 期初未结 + 本期发生 − 本期回款；<br>3. 如对账目有异议，请在收到后 5 个工作日内联系业务员核对，逾期视为确认。</div>
+<div class="tip">1. 本对账单统计当月全部订单：月结订单计入挂账，在线支付订单已收款、仅计入发生额不进入未结；<br>2. 期末未结 = 期初未结 + 本期月结发生 − 本期回款；<br>3. 如对账目有异议，请在收到后 5 个工作日内联系业务员核对，逾期视为确认。<br>4. 供货单位：${COMPANY}${d.companyLicense ? ' · 许可证号 ' + esc(d.companyLicense) : ''}</div>
 </body></html>`;
   const w = window.open('', '_blank');
   if (!w) return toast('浏览器拦截了打印窗口，请允许弹出窗口');
@@ -1249,7 +1257,7 @@ h2{font-size:13px;margin:16px 0 6px;padding-left:8px;border-left:3px solid #2e7d
 .tip{margin-top:20px;font-size:11.5px;color:#777;line-height:1.7;border-top:1px dashed #ccc;padding-top:10px}
 </style></head><body>
 <h1>配送签收回单</h1>
-<div class="sub">华阳医药 · 自营配送 · 回单号 HK·${o.orderNo}</div>
+<div class="sub">${COMPANY} · 自营配送 · 回单号 HK·${o.orderNo}</div>
 <table class="info">
   <tr><td class="k">购货单位</td><td>${esc(cust.company || addr.name || '')}</td><td class="k">订单号</td><td>${o.orderNo}</td></tr>
   <tr><td class="k">许可证号</td><td>${esc(cust.licenseNo || '—')}</td><td class="k">下单日期</td><td>${new Date(o.createdAt).toLocaleDateString('zh-CN')}</td></tr>
@@ -1272,7 +1280,7 @@ h2{font-size:13px;margin:16px 0 6px;padding-left:8px;border-left:3px solid #2e7d
 <div class="sum">商品金额 ¥${o.total.toFixed(2)} ｜ 运费 ¥${o.freight.toFixed(2)} ｜ 优惠 -¥${o.discount.toFixed(2)} ｜ <b>合计 ¥${o.pay.toFixed(2)}</b>（${o.paymentMethod === 'monthly' ? '月结' : '已付款'}）</div>
 ${photos.length ? `<h2>签收留证</h2><div class="ph">${photos.map(p => `<img src="${esc(p)}">`).join('')}</div>` : ''}
 <div class="sign"><div>送货人（签字）</div><div>收货人（签字）</div><div>签收日期</div></div>
-<div class="stamp">供货单位（盖章）：华阳医药　　　　　　　　　</div>
+<div class="stamp">供货单位（盖章）：${COMPANY}　　　　　　　　　</div>
 <div class="tip">1. 本回单为货物已送达并由收货人签收的凭证，与随货同行单配套归档；<br>2. 签收留证照片由司机在现场拍摄上传，可在后台「配送调度」中查看原图；<br>3. 如对数量、批号、效期有异议，请在签收后 24 小时内联系业务员。</div>
 </body></html>`;
     const w = window.open('', '_blank');
