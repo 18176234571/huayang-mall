@@ -944,6 +944,16 @@ async function renderSettings(page) {
       <button class="btn btn-primary" onclick="saveOrg()">保存主体信息</button>
     </div>
     <div class="panel mt16" style="max-width:560px">
+      <div class="panel-head"><h3>数据备份</h3><span class="sub">换服务器 / 挂持久卷前后搬数据</span></div>
+      <p class="muted" style="font-size:12px;margin:2px 0 12px">整库是一个 JSON 文件，含商品、订单、客户、排班等；图片在 base64 模式下也在这个文件里。恢复会覆盖当前全部数据，系统会先自动存一份 .bak。</p>
+      <button class="btn btn-ghost" onclick="downloadBackup()">下载备份</button>
+      <div class="row2" style="margin-top:12px">
+        <div class="field"><label>选择备份文件</label><input id="restoreFile" type="file" accept=".json,application/json"></div>
+        <div class="field"><label>确认口令（输入 RESTORE）</label><input id="restoreKey" placeholder="RESTORE"></div>
+      </div>
+      <button class="btn btn-primary" onclick="restoreBackup()">覆盖恢复</button>
+    </div>
+    <div class="panel mt16" style="max-width:560px">
       <div class="panel-head"><h3>管理员密码</h3><span class="sub">公网部署后请立即修改默认密码</span></div>
       <div class="field"><label>原密码</label><input id="pwdOld" type="password" placeholder="当前登录密码"></div>
       <div class="row2">
@@ -980,6 +990,36 @@ function orgPreview() {
   el.innerHTML = `<div class="org-line">${esc(name)}</div><div class="org-sub">药品经营许可证号：${esc(lic)}</div>`;
 }
 window.orgPreview = orgPreview;
+window.downloadBackup = async () => {
+  try {
+    const res = await fetch('/api/admin/backup', { headers: { Authorization: 'Bearer ' + S.token } });
+    if (!res.ok) throw new Error('导出失败，请重新登录后重试');
+    const blob = await res.blob();
+    const cd = res.headers.get('Content-Disposition') || '';
+    const m = /filename="([^"]+)"/.exec(cd);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = m ? m[1] : 'huayang-db.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    toast('已下载备份文件');
+  } catch (e) { toast(e.message); }
+};
+window.restoreBackup = async () => {
+  const f = ($('#restoreFile').files || [])[0];
+  if (!f) return toast('请选择备份文件');
+  const confirm = $('#restoreKey').value.trim();
+  if (confirm !== 'RESTORE') return toast('请在确认口令里输入 RESTORE');
+  let data;
+  try { data = JSON.parse(await f.text()); } catch (e) { return toast('不是合法的 JSON 文件'); }
+  if (!data || !Array.isArray(data.orders) || !Array.isArray(data.products)) return toast('这不是本站的备份文件');
+  if (!window.confirm('将覆盖当前全部数据（' + (data.orders || []).length + ' 个订单 / ' + (data.products || []).length + ' 个商品），确定继续？')) return;
+  try {
+    const r = await api('/api/admin/restore', { method: 'POST', body: { confirm, db: data } });
+    toast('已恢复：' + r.orders + ' 单 / ' + r.products + ' 商品，页面即将刷新');
+    setTimeout(() => location.reload(), 900);
+  } catch (e) { toast(e.message); }
+};
 window.saveOrg = async () => {
   const companyName = $('#orgName').value.trim();
   const companyLicense = $('#orgLicense').value.trim();

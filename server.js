@@ -10,8 +10,9 @@ const crypto = require('crypto');
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const DATA_DIR = path.join(ROOT, 'data');
-const UPLOAD_DIR = path.join(ROOT, 'public', 'images', 'uploads');
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data');
+/* 上传目录可指向持久卷（如 Railway Volume 的 /data/uploads），URL 仍是 /images/uploads/xxx */
+const UPLOAD_DIR = process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : path.join(ROOT, 'public', 'images', 'uploads');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SECRET = 'huayang-mall-2026';
 
@@ -600,8 +601,45 @@ function matchPath(pattern, pathname) {
   return params;
 }
 
-/* ---- 公共数据 ---- */
-route('GET', '/api/health', (req, res) => ok(res, { service: 'huayang-mall', time: new Date().toISOString() }));
+/* ---- 数据备份与恢复：JSON 存储没有数据库控制台，换机器/挂卷前后靠它搬数据 ---- */
+route('GET', '/api/admin/backup', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  if (!fs.existsSync(DB_FILE)) return fail(res, '数据库文件不存在', 404);
+  const buf = fs.readFileSync(DB_FILE);
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '');
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Disposition': `attachment; filename="huayang-db-${stamp}.json"`,
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-store'
+  });
+  res.end(buf);
+});
+
+route('POST', '/api/admin/restore', async (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const b = await readBody(req, 40e6);
+  if (b.confirm !== 'RESTORE') return fail(res, '请输入 RESTORE 确认覆盖');
+  const d = b.db;
+  if (!d || typeof d !== 'object' || !Array.isArray(d.users) || !Array.isArray(d.products) || !Array.isArray(d.orders)) {
+    return fail(res, '备份文件结构不正确（需包含 users / products / orders）');
+  }
+  try {
+    if (fs.existsSync(DB_FILE)) fs.copyFileSync(DB_FILE, DB_FILE + '.bak');
+    Object.keys(db).forEach(k => { delete db[k]; });
+    Object.assign(db, d);
+    db.visits = Array.isArray(db.visits) ? db.visits : [];
+    db.losses = Array.isArray(db.losses) ? db.losses : [];
+    db.photos = db.photos && typeof db.photos === 'object' ? db.photos : {};
+    db.schedules = Array.isArray(db.schedules) ? db.schedules : [];
+    db.settings = db.settings || {};
+    save();
+    ok(res, { users: db.users.length, products: db.products.length, orders: db.orders.length });
+  } catch (e) {
+    fail(res, '恢复失败：' + e.message, 500);
+  }
+});
+route('GET', '/api/health', (req, res) => ok(res, { service: 'huayang-mall', time: new Date().toISOString(), dataDir: DATA_DIR, uploadDir: UPLOAD_DIR }));
 
 route('GET', '/api/home', (req, res) => {
   const onSale = db.products.filter(p => p.status === 'on');
@@ -2581,8 +2619,19 @@ function serveStatic(req, res, pathname) {
   if (!filePath.startsWith(PUBLIC_DIR)) return fail(res, '禁止访问', 403);
   fs.stat(filePath, (err, st) => {
     if (err || !st.isFile()) {
-      /* base64 模式：图片存在数据库里，文件的 404 兜底转成数据读取 */
+      /* 上传目录可能在持久卷上（不在 public 下），先按 URL 反查磁盘 */
       const key = pathname.startsWith('/images/uploads/') ? pathname.replace('/images/uploads/', '') : '';
+      if (key && /^[A-Za-z0-9._-]+$/.test(key)) {
+        const f = path.join(UPLOAD_DIR, key);
+        try {
+          const s2 = fs.statSync(f);
+          if (s2.isFile()) {
+            res.writeHead(200, { 'Content-Type': MIME[path.extname(f).toLowerCase()] || 'application/octet-stream', 'Content-Length': s2.size, 'Cache-Control': 'public, max-age=86400' });
+            return fs.createReadStream(f).pipe(res);
+          }
+        } catch (e) { /* 落到下面的 base64 兜底 */ }
+      }
+      /* base64 模式：图片存在数据库里，文件的 404 兜底转成数据读取 */
       const fromDb = key ? readImageFromDb(key) : null;
       if (fromDb) {
         res.writeHead(200, { 'Content-Type': fromDb.mime, 'Content-Length': fromDb.buf.length, 'Cache-Control': 'public, max-age=86400' });
