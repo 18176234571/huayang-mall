@@ -786,7 +786,8 @@ async function renderExpiring() {
       </div>
       <div class="body">
         <h3><a href="#/product/${x.productId}">${esc(x.name)}</a></h3>
-        <div class="sub">${esc(x.spec)} · 批号 ${esc(x.batchNo)} · ${x.expireDate} 到期</div>
+        <div class="sub">${esc(x.spec)}</div>
+        <div class="sub" style="font-size:12px">批号 ${esc(x.batchNo)} · ${String(x.expireDate).slice(0, 10)} 到期</div>
         <div class="tags"><span class="tag tag-green">临期特惠</span></div>
         <div class="foot">
           <div><span class="price"><small>¥</small>${Number(x.salePrice).toFixed(2)}</span><span class="market">${money(x.price)}</span></div>
