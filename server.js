@@ -241,7 +241,7 @@ function seedDB() {
     },
     banners: [
       { id: 'b1', title: '华阳自营 · 正品直供', sub: '全品类健康好物，仓直发当日出库', img: '/images/banner1.jpg', link: '#/list', cta: '立即选购' },
-      { id: 'b2', title: '年终焕新季', sub: '满 199 减 25 · 会员再享专属价', img: '/images/banner2.jpg', link: '#/list', cta: '去逛逛' }
+      { id: 'b2', title: '年终焕新季', sub: '满 299 返 30 货款金 · 等级客户再享折上折', img: '/images/banner2.jpg', link: '#/list', cta: '去逛逛' }
     ],
     categories: cats, products, users, addresses, coupons,
     carts: {}, orders,

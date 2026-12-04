@@ -1,5 +1,5 @@
 /* 华阳自营商城 · 前台 */
-const state = { token: localStorage.getItem('hy_token') || '', user: null, home: null, cartItems: [], route: null };
+const state = { token: localStorage.getItem('hy_token') || '', user: null, home: null, cartItems: [], route: null, promo: null };
 const $ = (s, r = document) => r.querySelector(s);
 const money = n => '¥' + Number(n || 0).toFixed(2);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -147,6 +147,7 @@ function renderHome() {
     <a class="cat-card" href="#/list?cat=${c.id}">
       <div class="ico">${c.icon}</div><b>${esc(c.name)}</b><small>${c.count} 件商品</small>
     </a>`).join('');
+  const pts = (state.promo && state.promo.points) || { earn: 3, redeem: 1 };
   return `
   <section class="hero">
     <div class="hero-main" id="heroMain">${bannerHtml}<div class="hero-dots">${dots}</div></div>
@@ -158,14 +159,14 @@ function renderHome() {
       </div>
       <div class="hero-mini gold">
         <h3>会员积分当钱花</h3>
-        <p>消费 1 元得 1 积分，100 积分抵 1 元</p>
+        <p>消费 1 元得 ${Number(pts.earn || 0)} 积分，100 积分抵 ${Number(pts.redeem || 0)} 元</p>
         <div class="amount">${state.user ? state.user.points : '0'}<small> 当前积分</small></div>
       </div>
     </div>
   </section>
 
   <section class="services">
-    ${[['🛡️', '正品保障', '平台自营采购，假一赔十'], ['🚚', '极速发货', '自营仓直发，当日出库'], ['↩️', '七天无理由', '不影响二次销售可退'], ['🎁', '满额包邮', '单笔满 99 元免运费']]
+    ${[['🛡️', '正品保障', '平台自营采购，假一赔十'], ['🚚', '极速发货', '自营仓直发，当日出库'], ['↩️', '七天无理由', '不影响二次销售可退'], ['🎁', '满额返货款金', '满 299 返 30，下单再抵']]
       .map(([i, t, s]) => `<div class="service"><div class="ico">${i}</div><div><b>${t}</b><small>${s}</small></div></div>`).join('')}
   </section>
 
@@ -881,6 +882,7 @@ function boot() {
     await loadUser();
     syncHeader();
     try { state.home = await api('/api/home'); } catch { }
+    try { state.promo = await api('/api/promotions'); } catch { }
     buildCatDrop();
     await refreshCartCount();
     render();
