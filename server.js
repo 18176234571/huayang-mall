@@ -15,9 +15,16 @@ const UPLOAD_DIR = path.join(ROOT, 'public', 'images', 'uploads');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SECRET = 'huayang-mall-2026';
 
-/* 主体信息：单据抬头与对外文书统一使用（可通过环境变量覆盖） */
+/* 主体信息：单据抬头与对外文书统一使用（后台「店铺设置」可改，环境变量仅作初始值） */
 const COMPANY_NAME = process.env.COMPANY_NAME || '广东华阳药业有限公司';
 const COMPANY_LICENSE = process.env.COMPANY_LICENSE || '';
+function companyOf() {
+  const s = db.settings || {};
+  return {
+    name: String(s.companyName || COMPANY_NAME).trim() || COMPANY_NAME,
+    license: String(s.companyLicense || COMPANY_LICENSE).trim()
+  };
+}
 
 /* 效期口径：需在数据初始化前定义（种子与迁移都会用到） */
 const DAY_MS = 86400000;
@@ -1212,7 +1219,7 @@ function buildStatement(user, r) {
       region: user.region || '', detail: user.detail || ''
     },
     salesName: (db.users.find(u => u.id === user.salesId) || {}).name || '',
-    companyName: COMPANY_NAME, companyLicense: COMPANY_LICENSE,
+    companyName: companyOf().name, companyLicense: companyOf().license,
     monthlyEnabled: c.monthlyEnabled, creditLimit: c.creditLimit, creditDays: c.creditDays,
     creditUsed: c.creditUsed, creditAvailable: c.creditAvailable,
     opening: sum(openingItems),
@@ -1288,9 +1295,10 @@ route('GET', '/api/admin/statements/:userId/export', (req, res, p, query) => {
     ? (x.paymentStatus === 'settled' ? '月结已结清' : '月结未结清')
     : '在线已付';
   const rows = [
-    [COMPANY_NAME + ' 客户月度对账单'],
+    [companyOf().name + ' 客户月度对账单'],
     ['客户单位', st.user.company || st.user.name, '账期月份', r.key],
     ['许可证号', st.user.licenseNo, '业务员', st.salesName],
+    ['供货单位', companyOf().name, '供货许可证', companyOf().license || '—'],
     ['期初未结', st.opening.toFixed(2), '本期发生', st.periodAmount.toFixed(2), '其中在线支付', st.onlineAmount.toFixed(2)],
     ['本期月结发生', st.monthlyAmount.toFixed(2), '本期回款', st.paidAmount.toFixed(2), '期末未结', st.closing.toFixed(2)],
     [],
@@ -2159,7 +2167,20 @@ route('GET', '/api/admin/settings', (req, res) => {
 route('PUT', '/api/admin/settings', async (req, res) => {
   if (!adminGuard(req, res)) return;
   const b = await readBody(req);
-  Object.assign(db.settings, b.settings || {});
+  const patch = b.settings || {};
+  /* 主体信息：空字符串视为“清空”，但公司名称不允许清空，否则单据抬头会开天窗 */
+  if ('companyName' in patch) {
+    const v = String(patch.companyName || '').trim();
+    if (!v) return fail(res, '公司名称不能为空');
+    if (v.length > 40) return fail(res, '公司名称不超过 40 字');
+    patch.companyName = v;
+  }
+  if ('companyLicense' in patch) {
+    const v = String(patch.companyLicense || '').trim();
+    if (v.length > 40) return fail(res, '许可证号不超过 40 字');
+    patch.companyLicense = v;
+  }
+  Object.assign(db.settings, patch);
   if (Array.isArray(b.banners)) db.banners = b.banners;
   save(); ok(res, { settings: db.settings, banners: db.banners });
 });

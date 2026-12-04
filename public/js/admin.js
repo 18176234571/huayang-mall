@@ -3,8 +3,17 @@ const S = { token: localStorage.getItem('hy_admin_token') || '', user: null, pag
 const $ = (s, r = document) => r.querySelector(s);
 const money = n => '¥' + Number(n || 0).toFixed(2);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-/* 单据抬头统一用公司全称 */
-const COMPANY = '广东华阳药业有限公司';
+/* 单据抬头：以后台「店铺设置 → 公司主体」为准，拉不到时用默认全称 */
+const ORG = { name: '广东华阳药业有限公司', license: '' };
+async function loadOrg() {
+  try {
+    const d = await api('/api/admin/settings');
+    const s = (d && d.settings) || {};
+    ORG.name = String(s.companyName || '').trim() || ORG.name;
+    ORG.license = String(s.companyLicense || '').trim();
+  } catch (e) { /* 拉取失败沿用默认抬头 */ }
+  return ORG;
+}
 
 async function api(path, opt = {}) {
   const headers = { 'Content-Type': 'application/json' };
@@ -362,7 +371,8 @@ window.viewOrder = id => {
 
 /* 随货同行单：按发货批次打印，供随车交接与客户签收 */
 window.printDelivery = id => {
-  api('/api/admin/orders?status=all').then(({ list }) => {
+  api('/api/admin/orders?status=all').then(async ({ list }) => {
+    await loadOrg();
     const o = list.find(x => x.id === id);
     if (!o) return;
     const addr = o.address || {};
@@ -395,7 +405,7 @@ table.items th{background:#f5f7f6;font-weight:600}
 .tip{margin-top:22px;font-size:11.5px;color:#777;line-height:1.7;border-top:1px dashed #ccc;padding-top:10px}
 </style></head><body>
 <h1>随货同行单</h1>
-<div class="sub">${COMPANY} · 自营配送 · 单据号 ${o.orderNo}</div>
+<div class="sub">${ORG.name} · 自营配送 · 单据号 ${o.orderNo}</div>
 <table class="info">
   <tr><td class="k">购货单位</td><td>${esc(cust.company || addr.name || '')}</td><td class="k">订单号</td><td>${o.orderNo}</td></tr>
   <tr><td class="k">许可证号</td><td>${esc(cust.licenseNo || '—')}</td><td class="k">下单日期</td><td>${new Date(o.createdAt).toLocaleDateString('zh-CN')}</td></tr>
@@ -531,6 +541,7 @@ window.exportStatement = async (userId, month) => {
 };
 
 window.printStatement = async (userId, month) => {
+  await loadOrg();
   const d = await api('/api/admin/statements/' + userId + '?month=' + month);
   const day = s => (s ? new Date(s).toLocaleDateString('zh-CN') : '-');
   const line = x => `<tr>
@@ -560,7 +571,7 @@ h3{font-size:13px;margin:16px 0 6px}
 .tip{margin-top:18px;font-size:11.5px;color:#777;line-height:1.7;border-top:1px dashed #ccc;padding-top:10px}
 </style></head><body>
 <h1>客户月度对账单</h1>
-<div class="sub">${COMPANY} · 账期 ${d.month} · 共 ${d.items.length} 笔本期订单</div>
+<div class="sub">${ORG.name} · 账期 ${d.month} · 共 ${d.items.length} 笔本期订单</div>
 <table class="info">
   <tr><td class="k">客户单位</td><td>${esc(d.user.company || d.user.name)}</td><td class="k">账期月份</td><td>${d.label}</td></tr>
   <tr><td class="k">许可证号</td><td>${esc(d.user.licenseNo || '—')}</td><td class="k">业务员</td><td>${esc(d.salesName || '—')}</td></tr>
@@ -579,7 +590,7 @@ h3{font-size:13px;margin:16px 0 6px}
 <table class="items"><thead><tr><th>下单日期</th><th>订单号</th><th>商品</th><th style="width:8%">数量</th><th style="width:12%">金额</th><th style="width:12%">结算状态</th><th style="width:16%">结算日期</th></tr></thead>
 <tbody>${d.items.map(line).join('') || '<tr><td colspan="7" class="c">无</td></tr>'}</tbody></table>
 <div class="sign"><div>供货方（盖章 / 财务）</div><div>购货方（盖章 / 确认）</div><div>对账日期</div></div>
-<div class="tip">1. 本对账单统计当月全部订单：月结订单计入挂账，在线支付订单已收款、仅计入发生额不进入未结；<br>2. 期末未结 = 期初未结 + 本期月结发生 − 本期回款；<br>3. 如对账目有异议，请在收到后 5 个工作日内联系业务员核对，逾期视为确认。<br>4. 供货单位：${COMPANY}${d.companyLicense ? ' · 许可证号 ' + esc(d.companyLicense) : ''}</div>
+<div class="tip">1. 本对账单统计当月全部订单：月结订单计入挂账，在线支付订单已收款、仅计入发生额不进入未结；<br>2. 期末未结 = 期初未结 + 本期月结发生 − 本期回款；<br>3. 如对账目有异议，请在收到后 5 个工作日内联系业务员核对，逾期视为确认。<br>4. 供货单位：${ORG.name}${d.companyLicense ? ' · 许可证号 ' + esc(d.companyLicense) : ''}</div>
 </body></html>`;
   const w = window.open('', '_blank');
   if (!w) return toast('浏览器拦截了打印窗口，请允许弹出窗口');
@@ -925,6 +936,14 @@ async function renderSettings(page) {
       </div>
     </div>
     <div class="panel mt16" style="max-width:560px">
+      <div class="panel-head"><h3>公司主体（单据抬头）</h3><span class="sub">随货同行单 / 配送签收回单 / 客户对账单</span></div>
+      <div class="field"><label>公司全称</label><input id="orgName" value="${esc(d.settings.companyName || '广东华阳药业有限公司')}" placeholder="与营业执照一致"></div>
+      <div class="field"><label>药品经营许可证号</label><input id="orgLicense" value="${esc(d.settings.companyLicense || '')}" placeholder="如 粤AA7590123"></div>
+      <p class="muted" style="font-size:12px;margin:2px 0 12px">未填证号时，单据该栏印“—”。保存后新打印的单据立即生效，已打印的纸质件不受影响。</p>
+      <div class="org-preview" id="orgPreview"></div>
+      <button class="btn btn-primary" onclick="saveOrg()">保存主体信息</button>
+    </div>
+    <div class="panel mt16" style="max-width:560px">
       <div class="panel-head"><h3>管理员密码</h3><span class="sub">公网部署后请立即修改默认密码</span></div>
       <div class="field"><label>原密码</label><input id="pwdOld" type="password" placeholder="当前登录密码"></div>
       <div class="row2">
@@ -933,6 +952,9 @@ async function renderSettings(page) {
       </div>
       <button class="btn btn-primary" onclick="savePassword()">修改密码</button>
     </div>`;
+  orgPreview();
+  $('#orgName').addEventListener('input', orgPreview);
+  $('#orgLicense').addEventListener('input', orgPreview);
 }
 window.savePassword = async () => {
   const oldPassword = $('#pwdOld').value, newPassword = $('#pwdNew').value, again = $('#pwdNew2').value;
@@ -947,6 +969,27 @@ window.saveSettings = async () => {
   try {
     await api('/api/admin/settings', { method: 'PUT', body: { settings: { shopName: $('#sName').value.trim(), slogan: $('#sSlogan').value.trim(), servicePhone: $('#sPhone').value.trim() } } });
     toast('店铺信息已保存');
+  } catch (e) { toast(e.message); }
+};
+/* 公司主体：改了之后所有单据抬头跟着变 */
+function orgPreview() {
+  const el = $('#orgPreview');
+  if (!el) return;
+  const name = ($('#orgName').value || '').trim() || '（公司名称不能为空）';
+  const lic = ($('#orgLicense').value || '').trim() || '—';
+  el.innerHTML = `<div class="org-line">${esc(name)}</div><div class="org-sub">药品经营许可证号：${esc(lic)}</div>`;
+}
+window.orgPreview = orgPreview;
+window.saveOrg = async () => {
+  const companyName = $('#orgName').value.trim();
+  const companyLicense = $('#orgLicense').value.trim();
+  if (!companyName) return toast('公司名称不能为空');
+  try {
+    await api('/api/admin/settings', { method: 'PUT', body: { settings: { companyName, companyLicense } } });
+    ORG.name = companyName;
+    ORG.license = companyLicense;
+    orgPreview();
+    toast('主体信息已保存，单据抬头已更新');
   } catch (e) { toast(e.message); }
 };
 
@@ -1217,7 +1260,8 @@ window.saveShift = async (driverId, date) => {
 
 /* ---- 签收回单（A4 打印 / 另存 PDF） ---- */
 window.printReceipt = id => {
-  api('/api/admin/orders?status=all').then(({ list }) => {
+  api('/api/admin/orders?status=all').then(async ({ list }) => {
+    await loadOrg();
     const o = list.find(x => x.id === id);
     if (!o || !o.delivery) return toast('该订单还没有配送记录');
     const dv = o.delivery;
@@ -1257,7 +1301,7 @@ h2{font-size:13px;margin:16px 0 6px;padding-left:8px;border-left:3px solid #2e7d
 .tip{margin-top:20px;font-size:11.5px;color:#777;line-height:1.7;border-top:1px dashed #ccc;padding-top:10px}
 </style></head><body>
 <h1>配送签收回单</h1>
-<div class="sub">${COMPANY} · 自营配送 · 回单号 HK·${o.orderNo}</div>
+<div class="sub">${ORG.name} · 自营配送 · 回单号 HK·${o.orderNo}</div>
 <table class="info">
   <tr><td class="k">购货单位</td><td>${esc(cust.company || addr.name || '')}</td><td class="k">订单号</td><td>${o.orderNo}</td></tr>
   <tr><td class="k">许可证号</td><td>${esc(cust.licenseNo || '—')}</td><td class="k">下单日期</td><td>${new Date(o.createdAt).toLocaleDateString('zh-CN')}</td></tr>
@@ -1280,7 +1324,7 @@ h2{font-size:13px;margin:16px 0 6px;padding-left:8px;border-left:3px solid #2e7d
 <div class="sum">商品金额 ¥${o.total.toFixed(2)} ｜ 运费 ¥${o.freight.toFixed(2)} ｜ 优惠 -¥${o.discount.toFixed(2)} ｜ <b>合计 ¥${o.pay.toFixed(2)}</b>（${o.paymentMethod === 'monthly' ? '月结' : '已付款'}）</div>
 ${photos.length ? `<h2>签收留证</h2><div class="ph">${photos.map(p => `<img src="${esc(p)}">`).join('')}</div>` : ''}
 <div class="sign"><div>送货人（签字）</div><div>收货人（签字）</div><div>签收日期</div></div>
-<div class="stamp">供货单位（盖章）：${COMPANY}　　　　　　　　　</div>
+<div class="stamp">供货单位（盖章）：${ORG.name}　　　　　　　　　</div>
 <div class="tip">1. 本回单为货物已送达并由收货人签收的凭证，与随货同行单配套归档；<br>2. 签收留证照片由司机在现场拍摄上传，可在后台「配送调度」中查看原图；<br>3. 如对数量、批号、效期有异议，请在签收后 24 小时内联系业务员。</div>
 </body></html>`;
     const w = window.open('', '_blank');
