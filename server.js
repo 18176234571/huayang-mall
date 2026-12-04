@@ -15,6 +15,11 @@ const UPLOAD_DIR = path.join(ROOT, 'public', 'images', 'uploads');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SECRET = 'huayang-mall-2026';
 
+/* 效期口径：需在数据初始化前定义（种子与迁移都会用到） */
+const DAY_MS = 86400000;
+const EXPIRY_WARN_DAYS = 180;   // 6 个月内：预警
+const EXPIRY_DANGER_DAYS = 90;  // 3 个月内：重点催销
+
 /* ------------------------------------------------------------------ 存储 */
 function nowISO(offsetDays = 0) {
   const d = new Date();
@@ -139,6 +144,32 @@ function seedDB() {
     })
   ];
 
+  // 批号与效期台账（演示数据：可售批次合计等于原库存，另设近效期与过期样本）
+  let batchSeq = 0;
+  products.forEach((p, pi) => p.specs.forEach((sp, si) => {
+    const total = Number(sp.stock || 0);
+    const key = pi * 3 + si;
+    sp.batches = [];
+    const push = (qty, days) => {
+      if (qty <= 0) return;
+      batchSeq += 1;
+      sp.batches.push({
+        id: 'b' + batchSeq, batchNo: 'HY' + (2601 + batchSeq),
+        prodDate: nowISO(days - 720).slice(0, 10),
+        expireDate: nowISO(days).slice(0, 10),
+        qty, createdAt: nowISO(-30)
+      });
+    };
+    if (key % 6 === 1 && total >= 60) {
+      const near = Math.round(total * 0.6);
+      push(near, pi % 4 === 0 ? 75 : 150); // 75 天=临近过期，150 天=近效期
+      push(total - near, 600);
+    } else {
+      push(total, 600);
+    }
+    if (key % 9 === 4) push(20, -25); // 已过期批次，不计入可售库存
+  }));
+
   const users = [
     { id: 'u1', phone: '13800000000', name: '平台管理员', pwd: hash('admin123'), role: 'admin', points: 0, createdAt: nowISO(-120) },
     { id: 'u2', phone: '13900000001', name: '陈先生', pwd: hash('123456'), role: 'user', points: 1200, createdAt: nowISO(-60), salesId: 'u4', company: '湛江华阳诊所', licenseNo: '粤PDY00001', licenseExpiry: nowISO(180).slice(0, 10), region: '广东省 湛江市 赤坎区', detail: '海田路 88 号华阳大厦 6 楼', monthlyEnabled: true, creditLimit: 5000, creditDays: 30 },
@@ -231,6 +262,8 @@ db.visits = Array.isArray(db.visits) ? db.visits : [];
 db.seq = db.seq || { order: db.orders.length + 1 };
 db.seq.sales = Number(db.seq.sales || 0);
 db.seq.visit = Number(db.seq.visit || db.visits.length);
+db.losses = Array.isArray(db.losses) ? db.losses : [];
+if (migrateBatches()) save();
 
 /* ------------------------------------------------------------------ 工具 */
 function send(res, code, data) {
@@ -337,6 +370,118 @@ function publicUserView(user) {
     ...creditInfo(user)
   };
 }
+/* ------------------------------------------------------------------ 批号与效期 */
+
+function batchId() { return 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+function dayText(d) {
+  const x = new Date(d);
+  if (Number.isNaN(x.getTime())) return '';
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+}
+function daysToExpire(expireDate) {
+  if (!expireDate) return null;
+  const s = String(expireDate).slice(0, 10);
+  const d = new Date(s + 'T23:59:59');
+  if (Number.isNaN(d.getTime())) return null;
+  return Math.floor((d.getTime() - Date.now()) / DAY_MS);
+}
+function batchStatus(batch) {
+  const days = daysToExpire(batch && batch.expireDate);
+  if (days === null) return 'unknown';
+  if (days < 0) return 'expired';
+  if (days <= EXPIRY_DANGER_DAYS) return 'danger';
+  if (days <= EXPIRY_WARN_DAYS) return 'warn';
+  return 'ok';
+}
+function specSellable(spec) {
+  return (spec.batches || []).reduce((s, b) => (b.qty > 0 && batchStatus(b) !== 'expired' ? s + b.qty : s), 0);
+}
+function specExpiredQty(spec) {
+  return (spec.batches || []).reduce((s, b) => (b.qty > 0 && batchStatus(b) === 'expired' ? s + b.qty : s), 0);
+}
+function specExpiringQty(spec) {
+  return (spec.batches || []).reduce((s, b) => (b.qty > 0 && ['warn', 'danger'].includes(batchStatus(b)) ? s + b.qty : s), 0);
+}
+function recalcSpecStock(spec) { spec.stock = specSellable(spec); }
+function recalcProductStock(product) {
+  product.specs.forEach(recalcSpecStock);
+  product.stock = product.specs.reduce((s, sp) => s + Number(sp.stock || 0), 0);
+}
+function newBatch(productId) {
+  return { id: batchId(), productId, batchNo: '', prodDate: dayText(Date.now() - 180 * DAY_MS), expireDate: dayText(Date.now() + 540 * DAY_MS), qty: 0, createdAt: new Date().toISOString(), source: 'manual' };
+}
+/**
+ * 按“最早到期优先”扣减批次。返回占用明细；库存不足返回 null。
+ * 只用未过期批次，过期批次留在台账里等报损。
+ */
+function deductBatches(product, spec, qty) {
+  const pool = (spec.batches || [])
+    .filter(b => b.qty > 0 && batchStatus(b) !== 'expired')
+    .sort((a, b) => String(a.expireDate).localeCompare(String(b.expireDate)));
+  const allocs = [];
+  let need = qty;
+  for (const b of pool) {
+    if (need <= 0) break;
+    const take = Math.min(b.qty, need);
+    b.qty -= take;
+    need -= take;
+    allocs.push({ batchId: b.id, batchNo: b.batchNo, expireDate: b.expireDate, qty: take });
+  }
+  if (need > 0) {
+    allocs.forEach(a => { const b = (spec.batches || []).find(x => x.id === a.batchId); if (b) b.qty += a.qty; });
+    return null;
+  }
+  recalcSpecStock(spec);
+  recalcProductStock(product);
+  return allocs;
+}
+/** 退单：按占用明细原批次归还 */
+function restoreBatches(product, spec, allocs) {
+  (allocs || []).forEach(a => {
+    let b = (spec.batches || []).find(x => x.id === a.batchId);
+    if (b) b.qty += a.qty;
+    else {
+      spec.batches = spec.batches || [];
+      spec.batches.push({ id: a.batchId || batchId(), batchNo: a.batchNo || '退货', prodDate: dayText(Date.now() - 180 * DAY_MS), expireDate: a.expireDate || dayText(Date.now() + 360 * DAY_MS), qty: a.qty, source: 'return' });
+    }
+  });
+  recalcSpecStock(spec);
+  recalcProductStock(product);
+}
+function batchRow(product, spec, specIndex, b) {
+  const days = daysToExpire(b.expireDate);
+  return {
+    batchId: b.id, id: b.id, productId: product.id, productName: product.name, img: product.img,
+    spec: spec.name, specIndex, currentPrice: spec.price,
+    batchNo: b.batchNo, prodDate: b.prodDate || '', expireDate: b.expireDate || '', qty: b.qty,
+    days, status: batchStatus(b), expireText: days == null ? '-' : (days < 0 ? `已过期 ${-days} 天` : `剩 ${days} 天`)
+  };
+}
+/** 老数据补齐批次：没有批次的规格按现有库存生成期初批次 */
+function migrateBatches() {
+  let changed = false;
+  db.products.forEach(product => {
+    product.specs.forEach(spec => {
+      if (!Array.isArray(spec.batches)) {
+        spec.batches = [];
+        const qty = Number(spec.stock || 0);
+        if (qty > 0) {
+          spec.batches.push({
+            id: batchId(), batchNo: 'QC' + dayText(Date.now()).replace(/-/g, '').slice(2),
+            prodDate: dayText(Date.now() - 180 * DAY_MS), expireDate: dayText(Date.now() + 540 * DAY_MS),
+            qty, createdAt: new Date().toISOString(), source: 'migrate'
+          });
+        }
+        changed = true;
+      }
+    });
+    const before = product.stock;
+    recalcProductStock(product);
+    if (before !== product.stock) changed = true;
+  });
+  return changed;
+}
+
 function settleMonthlyOrder(order, timelineText, now = new Date().toISOString()) {
   order.paymentStatus = 'settled';
   order.settledAt = now;
@@ -720,11 +865,23 @@ route('POST', '/api/orders', async (req, res) => {
     salesId: user.salesId || '', salesName: (salesById(user.salesId) || {}).name || '', createdBy: 'customer',
     express: null, timeline: [{ time: new Date().toISOString(), text: paymentMethod === 'monthly' ? `月结订单提交（账期 ${creditInfo(user).creditDays} 天）` : '订单提交成功' }]
   };
-  // 扣库存
-  for (const it of items) {
+  // 扣库存（按最早到期批次先进先出，过期批次不参与）
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
     const p = db.products.find(x => x.id === it.productId);
     const spec = p.specs.find(s => s.name === it.spec);
-    spec.stock -= it.qty; p.stock -= it.qty; p.sales += it.qty;
+    const allocs = deductBatches(p, spec, it.qty);
+    if (!allocs) {
+      for (let j = 0; j < i; j++) {
+        const done = items[j];
+        if (!done.allocs) continue;
+        const dp = db.products.find(x => x.id === done.productId);
+        restoreBatches(dp, dp.specs.find(s => s.name === done.spec), done.allocs);
+      }
+      return fail(res, `库存不足：${p.name}`, 400);
+    }
+    it.allocs = allocs;
+    p.sales += it.qty;
   }
   if (coupon) {
     const mine = db.userCoupons[user.id];
@@ -773,7 +930,7 @@ route('POST', '/api/orders/:id/cancel', (req, res, p) => {
   for (const it of order.items) {
     const pr = db.products.find(x => x.id === it.productId);
     const spec = pr && pr.specs.find(s => s.name === it.spec);
-    if (spec) { spec.stock += it.qty; pr.stock += it.qty; pr.sales -= it.qty; }
+    if (pr && spec) { restoreBatches(pr, spec, it.allocs); pr.sales -= it.qty; }
   }
   save(); ok(res, { order });
 });
@@ -833,6 +990,8 @@ route('GET', '/api/admin/overview', (req, res) => {
       pendingShip: db.orders.filter(o => o.status === 'paid').length,
       monthlyUnpaid: db.orders.filter(isMonthlyUnsettled).length,
       monthlyUnpaidAmount: round(db.orders.filter(isMonthlyUnsettled).reduce((s, o) => s + o.pay, 0)),
+      expiringBatches: db.products.reduce((s, p) => s + p.specs.reduce((t, sp) => t + (sp.batches || []).filter(b => b.qty > 0 && ['warn', 'danger'].includes(batchStatus(b))).length, 0), 0),
+      expiredQty: db.products.reduce((s, p) => s + p.specs.reduce((t, sp) => t + specExpiredQty(sp), 0), 0),
       customers: db.users.filter(u => u.role === 'user').length,
       lowStock: db.products.filter(p => p.stock < 100).length,
       products: db.products.length
@@ -851,14 +1010,32 @@ route('GET', '/api/admin/products', (req, res, p, query) => {
 });
 
 function productFromBody(b) {
+  const specs = b.specs && b.specs.length
+    ? b.specs.map(s => ({ name: s.name, price: Number(s.price), stock: Number(s.stock), batches: Array.isArray(s.batches) ? s.batches : undefined }))
+    : [{ name: '默认规格', price: Number(b.price || 0), stock: Number(b.stock || 0) }];
   return {
     name: b.name, sub: b.sub || '', catId: b.catId, brand: b.brand || '华阳严选',
     price: Number(b.price || 0), marketPrice: Number(b.marketPrice || b.price || 0),
     stock: Number(b.stock || 0), sales: Number(b.sales || 0), img: b.img || '/images/p1.jpg',
     tags: (b.tags || []).filter(Boolean), status: b.status || 'on',
-    specs: b.specs && b.specs.length ? b.specs.map(s => ({ name: s.name, price: Number(s.price), stock: Number(s.stock) })) : [{ name: '默认规格', price: Number(b.price || 0), stock: Number(b.stock || 0) }],
+    specs,
     params: b.params || [], detail: b.detail || []
   };
+}
+/** 规格没有批次时，按现有库存建一个期初批次 */
+function ensureSpecBatches(product) {
+  product.specs.forEach(spec => {
+    if (Array.isArray(spec.batches)) return;
+    spec.batches = [];
+    const qty = Number(spec.stock || 0);
+    if (qty > 0) {
+      spec.batches.push({
+        id: batchId(), batchNo: 'QC' + dayText(Date.now()).replace(/-/g, '').slice(2),
+        prodDate: dayText(Date.now() - 180 * DAY_MS), expireDate: dayText(Date.now() + 540 * DAY_MS),
+        qty, createdAt: new Date().toISOString(), source: 'init'
+      });
+    }
+  });
 }
 
 route('POST', '/api/admin/products', async (req, res) => {
@@ -866,6 +1043,8 @@ route('POST', '/api/admin/products', async (req, res) => {
   const b = await readBody(req);
   if (!b.name || !b.catId || !b.price) return fail(res, '商品名称、分类、价格为必填');
   const product = Object.assign({ id: 'p' + Date.now().toString(36), createdAt: new Date().toISOString() }, productFromBody(b));
+  ensureSpecBatches(product);
+  recalcProductStock(product);
   db.products.push(product); save(); ok(res, { product });
 });
 
@@ -874,7 +1053,27 @@ route('PUT', '/api/admin/products/:id', async (req, res, p) => {
   const product = db.products.find(x => x.id === p.id);
   if (!product) return fail(res, '商品不存在', 404);
   const b = await readBody(req);
-  Object.assign(product, productFromBody(Object.assign({}, product, b)));
+  const oldSpecs = product.specs.map(s => ({ ...s }));
+  const body = Object.assign({}, product, b);
+  if (Array.isArray(b.specs)) {
+    body.specs = b.specs.map(s => {
+      const old = oldSpecs.find(o => o.name === s.name);
+      return { name: s.name, price: Number(s.price), stock: Number(s.stock), batches: Array.isArray(s.batches) ? s.batches : (old ? old.batches : undefined) };
+    });
+  } else {
+    body.specs = oldSpecs;
+  }
+  Object.assign(product, productFromBody(body));
+  ensureSpecBatches(product);
+  // 编辑里改了库存数量时，同步调整批次
+  product.specs.forEach((spec, i) => {
+    const old = oldSpecs[i];
+    if (old && old.name === spec.name && Number(old.stock) !== Number(spec.stock) && Array.isArray(old.batches)) {
+      spec.batches = old.batches;
+      setSpecStock(spec, Number(spec.stock));
+    }
+  });
+  recalcProductStock(product);
   save(); ok(res, { product });
 });
 
@@ -901,7 +1100,13 @@ route('GET', '/api/admin/orders', (req, res, p, query) => {
   else if (query.status && query.status !== 'all') list = list.filter(o => o.status === query.status);
   if (query.keyword) list = list.filter(o => o.orderNo.includes(query.keyword) || (o.address && o.address.name.includes(query.keyword)));
   if (query.salesId) list = list.filter(o => orderSalesId(o) === query.salesId);
-  ok(res, { list: list.map(o => ({ ...o, salesId: orderSalesId(o), salesName: o.salesName || orderSalesName(o) })) });
+  ok(res, { list: list.map(o => {
+    const u = db.users.find(x => x.id === o.userId) || {};
+    return {
+      ...o, salesId: orderSalesId(o), salesName: o.salesName || orderSalesName(o),
+      customer: { company: u.company || '', licenseNo: u.licenseNo || '', phone: u.phone || '', name: u.name || '' }
+    };
+  }) });
 });
 
 route('POST', '/api/admin/orders/:id/ship', async (req, res, p) => {
@@ -933,6 +1138,13 @@ route('POST', '/api/admin/orders/:id/status', async (req, res, p) => {
   const b = await readBody(req);
   const allow = ['pending', 'paid', 'shipped', 'completed', 'cancelled'];
   if (!allow.includes(b.status)) return fail(res, '状态不合法');
+  if (b.status === 'cancelled' && order.status !== 'cancelled') {
+    for (const it of order.items) {
+      const pr = db.products.find(x => x.id === it.productId);
+      const spec = pr && pr.specs.find(s => s.name === it.spec);
+      if (pr && spec) { restoreBatches(pr, spec, it.allocs); pr.sales -= it.qty; }
+    }
+  }
   order.status = b.status;
   order.timeline.push({ time: new Date().toISOString(), text: '后台修改状态为 ' + b.status });
   save(); ok(res, { order });
@@ -940,19 +1152,207 @@ route('POST', '/api/admin/orders/:id/status', async (req, res, p) => {
 
 route('GET', '/api/admin/inventory', (req, res) => {
   if (!adminGuard(req, res)) return;
-  const list = db.products.map(p => ({ id: p.id, name: p.name, img: p.img, stock: p.stock, sales: p.sales, status: p.status, specs: p.specs, warn: p.stock < 100 }))
-    .sort((a, b) => a.stock - b.stock);
-  ok(res, { list });
+  const list = db.products.map(p => {
+    const specs = p.specs.map((s, si) => ({
+      name: s.name, price: s.price, stock: s.stock,
+      expiredQty: specExpiredQty(s), expiringQty: specExpiringQty(s),
+      batches: (s.batches || []).slice()
+        .sort((a, b) => String(a.expireDate).localeCompare(String(b.expireDate)))
+        .map(b => batchRow(p, s, si, b))
+    }));
+    return {
+      id: p.id, name: p.name, img: p.img, stock: p.stock, sales: p.sales, status: p.status,
+      warn: p.stock < 100,
+      expiredQty: specs.reduce((s, x) => s + x.expiredQty, 0),
+      expiringQty: specs.reduce((s, x) => s + x.expiringQty, 0),
+      specs
+    };
+  }).sort((a, b) => a.stock - b.stock);
+  const summary = {
+    products: list.length,
+    low: list.filter(x => x.warn).length,
+    expiredQty: list.reduce((s, x) => s + x.expiredQty, 0),
+    expiringQty: list.reduce((s, x) => s + x.expiringQty, 0),
+    expiringBatches: list.reduce((s, x) => s + x.specs.reduce((t, sp) => t + sp.batches.filter(b => b.qty > 0 && ['warn', 'danger'].includes(b.status)).length, 0), 0)
+  };
+  ok(res, { list, summary });
 });
+
+/** 把某规格的可售库存调整到指定数量，差额记到最晚到期批次（不足则从最早到期批次扣） */
+function setSpecStock(spec, target) {
+  const sellable = (spec.batches || []).filter(b => b.qty > 0 && batchStatus(b) !== 'expired');
+  const cur = sellable.reduce((s, b) => s + b.qty, 0);
+  let diff = Math.round(Number(target) || 0) - cur;
+  if (diff === 0) { recalcSpecStock(spec); return; }
+  if (diff > 0) {
+    const dest = sellable.slice().sort((a, b) => String(b.expireDate).localeCompare(String(a.expireDate)))[0];
+    if (dest) dest.qty += diff;
+    else {
+      spec.batches = spec.batches || [];
+      spec.batches.push({
+        id: batchId(), batchNo: 'QC' + dayText(Date.now()).replace(/-/g, '').slice(2),
+        prodDate: dayText(Date.now() - 180 * DAY_MS), expireDate: dayText(Date.now() + 540 * DAY_MS),
+        qty: diff, createdAt: new Date().toISOString(), source: 'adjust'
+      });
+    }
+  } else {
+    let need = -diff;
+    for (const b of sellable.slice().sort((a, b) => String(a.expireDate).localeCompare(String(b.expireDate)))) {
+      if (need <= 0) break;
+      const take = Math.min(b.qty, need);
+      b.qty -= take; need -= take;
+    }
+  }
+  recalcSpecStock(spec);
+}
 
 route('POST', '/api/admin/inventory/:id', async (req, res, p) => {
   if (!adminGuard(req, res)) return;
   const product = db.products.find(x => x.id === p.id);
   if (!product) return fail(res, '商品不存在', 404);
   const b = await readBody(req);
-  product.stock = Number(b.stock || 0);
-  if (Array.isArray(b.specs)) product.specs = b.specs.map(s => ({ name: s.name, price: Number(s.price), stock: Number(s.stock) }));
-  save(); ok(res, { product });
+  if (Array.isArray(b.specs) && b.specs.length) {
+    b.specs.forEach(s => {
+      const spec = product.specs.find(x => x.name === s.name);
+      if (spec) setSpecStock(spec, Math.max(0, Math.round(Number(s.stock) || 0)));
+    });
+  }
+  if (b.stock !== undefined && b.stock !== null && b.stock !== '') {
+    const target = Math.max(0, Math.round(Number(b.stock) || 0));
+    const cur = product.stock || 0;
+    if (!Array.isArray(b.specs) || !b.specs.length) {
+      // 只给总库存：按现有占比分摊到各规格，最后一个规格吃掉余数
+      const specs = product.specs;
+      let assigned = 0;
+      specs.forEach((sp, i) => {
+        let val = i === specs.length - 1
+          ? target - assigned
+          : (cur > 0 ? Math.round(target * (sp.stock / cur)) : Math.round(target / specs.length));
+        val = Math.max(0, val);
+        setSpecStock(sp, val);
+        assigned += sp.stock;
+      });
+    }
+  }
+  recalcProductStock(product);
+  save(); ok(res, { product, stock: product.stock });
+});
+
+/* ---- 效期台账 ---- */
+function findBatchById(id) {
+  for (const product of db.products) {
+    for (let si = 0; si < product.specs.length; si++) {
+      const spec = product.specs[si];
+      const batch = (spec.batches || []).find(x => x.id === id);
+      if (batch) return { product, spec, specIndex: si, batch };
+    }
+  }
+  return null;
+}
+
+route('GET', '/api/admin/batches', (req, res, p, query) => {
+  if (!adminGuard(req, res)) return;
+  const all = [];
+  db.products.forEach(product => product.specs.forEach((spec, si) => {
+    (spec.batches || []).forEach(b => { if (b.qty > 0) all.push(batchRow(product, spec, si, b)); });
+  }));
+  const summary = {
+    total: all.length,
+    expired: all.filter(x => x.status === 'expired').length,
+    danger: all.filter(x => x.status === 'danger').length,
+    warn: all.filter(x => x.status === 'warn').length,
+    expiringQty: all.filter(x => ['warn', 'danger'].includes(x.status)).reduce((s, x) => s + x.qty, 0),
+    expiredQty: all.filter(x => x.status === 'expired').reduce((s, x) => s + x.qty, 0)
+  };
+  let list = all;
+  if (query.status === 'expiring') list = all.filter(x => ['warn', 'danger'].includes(x.status));
+  else if (query.status === 'expired') list = all.filter(x => x.status === 'expired');
+  else if (query.status === 'attention') list = all.filter(x => ['warn', 'danger', 'expired'].includes(x.status));
+  list.sort((a, b) => String(a.expireDate).localeCompare(String(b.expireDate)));
+  ok(res, { list, summary });
+});
+
+route('POST', '/api/admin/batches', async (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const b = await readBody(req);
+  const product = db.products.find(x => x.id === b.productId);
+  if (!product) return fail(res, '商品不存在', 404);
+  const spec = product.specs[Number(b.specIndex)];
+  if (!spec) return fail(res, '商品规格不存在', 404);
+  const batchNo = String(b.batchNo || '').trim();
+  if (!batchNo) return fail(res, '请填写批号', 400);
+  if (batchNo.length > 40) return fail(res, '批号过长', 400);
+  if ((spec.batches || []).some(x => x.batchNo === batchNo && x.qty > 0)) return fail(res, '该规格下批号已存在', 400);
+  const prodDate = String(b.prodDate || '').trim();
+  const expireDate = String(b.expireDate || '').trim();
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  if (!dateRe.test(expireDate)) return fail(res, '有效期格式应为 YYYY-MM-DD', 400);
+  if (prodDate && !dateRe.test(prodDate)) return fail(res, '生产日期格式应为 YYYY-MM-DD', 400);
+  const qty = parsePositiveQty(b.qty);
+  if (qty === null) return fail(res, '入库数量必须为大于 0 的整数', 400);
+  if (prodDate && new Date(prodDate) > new Date(expireDate)) return fail(res, '生产日期不能晚于有效期', 400);
+  const batch = {
+    id: batchId(), batchNo, prodDate, expireDate, qty,
+    createdAt: new Date().toISOString(), source: 'manual'
+  };
+  spec.batches = spec.batches || [];
+  spec.batches.push(batch);
+  recalcSpecStock(spec); recalcProductStock(product);
+  save(); ok(res, { batch: batchRow(product, spec, Number(b.specIndex), batch), stock: spec.stock });
+});
+
+route('PUT', '/api/admin/batches/:id', async (req, res, p) => {
+  if (!adminGuard(req, res)) return;
+  const found = findBatchById(p.id);
+  if (!found) return fail(res, '批次不存在', 404);
+  const b = await readBody(req);
+  const { product, spec, specIndex, batch } = found;
+  if (b.batchNo !== undefined) {
+    const no = String(b.batchNo).trim();
+    if (!no) return fail(res, '批号不能为空', 400);
+    if ((spec.batches || []).some(x => x.id !== batch.id && x.batchNo === no && x.qty > 0)) return fail(res, '该规格下批号已存在', 400);
+    batch.batchNo = no;
+  }
+  if (b.expireDate !== undefined) {
+    const v = String(b.expireDate).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return fail(res, '有效期格式应为 YYYY-MM-DD', 400);
+    batch.expireDate = v;
+  }
+  if (b.prodDate !== undefined) {
+    const v = String(b.prodDate).trim();
+    if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return fail(res, '生产日期格式应为 YYYY-MM-DD', 400);
+    batch.prodDate = v;
+  }
+  if (b.qty !== undefined) {
+    const q = Math.round(Number(b.qty));
+    if (!Number.isFinite(q) || q < 0) return fail(res, '数量不能为负数', 400);
+    batch.qty = q;
+  }
+  recalcSpecStock(spec); recalcProductStock(product);
+  save(); ok(res, { batch: batchRow(product, spec, specIndex, batch) });
+});
+
+route('POST', '/api/admin/batches/:id/scrap', async (req, res, p) => {
+  if (!adminGuard(req, res)) return;
+  const found = findBatchById(p.id);
+  if (!found) return fail(res, '批次不存在', 404);
+  const b = await readBody(req);
+  const { product, spec, specIndex, batch } = found;
+  const qty = Math.min(batch.qty, Math.max(0, Math.round(Number(b.qty == null ? batch.qty : b.qty))));
+  if (qty <= 0) return fail(res, '报损数量必须大于 0', 400);
+  batch.qty -= qty;
+  db.losses.unshift({
+    id: 'l' + Date.now().toString(36), batchId: batch.id, batchNo: batch.batchNo,
+    productId: product.id, productName: product.name, spec: spec.name,
+    expireDate: batch.expireDate, qty, reason: String(b.reason || '效期报损'), createdAt: new Date().toISOString()
+  });
+  recalcSpecStock(spec); recalcProductStock(product);
+  save(); ok(res, { batch: batchRow(product, spec, specIndex, batch), stock: spec.stock });
+});
+
+route('GET', '/api/admin/losses', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  ok(res, { list: db.losses.slice(0, 100) });
 });
 
 route('GET', '/api/admin/coupons', (req, res) => {
@@ -1190,10 +1590,22 @@ route('POST', '/api/sales/orders', async (req, res) => {
     salesId: s.id, salesName: s.name, createdBy: 'sales',
     express: null, timeline: [{ time: now, text: paymentMethod === 'monthly' ? `业务员 ${s.name} 代客下单（月结 ${creditInfo(customer).creditDays} 天）` : `业务员 ${s.name} 代客下单` }]
   };
-  for (const it of items) {
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
     const product = db.products.find(x => x.id === it.productId);
     const spec = product.specs.find(x => x.name === it.spec);
-    spec.stock -= it.qty; product.stock -= it.qty; product.sales += it.qty;
+    const allocs = deductBatches(product, spec, it.qty);
+    if (!allocs) {
+      for (let j = 0; j < i; j++) {
+        const done = items[j];
+        if (!done.allocs) continue;
+        const dp = db.products.find(x => x.id === done.productId);
+        restoreBatches(dp, dp.specs.find(s => s.name === done.spec), done.allocs);
+      }
+      return fail(res, `库存不足：${product.name}`, 400);
+    }
+    it.allocs = allocs;
+    product.sales += it.qty;
   }
   db.orders.unshift(order); save();
   ok(res, { order: salesOrderView(order) });
@@ -1252,7 +1664,7 @@ route('POST', '/api/sales/orders/:id/cancel', (req, res, p) => {
   for (const it of order.items) {
     const product = db.products.find(x => x.id === it.productId);
     const spec = product && product.specs.find(x => x.name === it.spec);
-    if (spec) { spec.stock += it.qty; product.stock += it.qty; product.sales -= it.qty; }
+    if (product && spec) { restoreBatches(product, spec, it.allocs); product.sales -= it.qty; }
   }
   save(); ok(res, { order: salesOrderView(order) });
 });

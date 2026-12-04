@@ -125,7 +125,7 @@ async function renderDashboard(page) {
       <div class="kpi"><div class="label"><i>💰</i>今日销售额</div><b>${money(c.todaySales)}</b><small>累计 ${money(c.totalSales)}</small></div>
       <div class="kpi"><div class="label"><i>🧾</i>今日订单</div><b>${c.todayOrders}</b><small>累计 ${c.totalOrders} 笔订单</small></div>
       <div class="kpi"><div class="label"><i>🚚</i>待发货</div><b>${c.pendingShip}</b><small>待付款 ${c.pendingPay} 笔</small></div>
-      <div class="kpi"><div class="label"><i>📦</i>库存预警</div><b>${c.lowStock}</b><small>共 ${c.products} 个在售商品</small></div>
+      <div class="kpi"><div class="label"><i>⚠️</i>库存预警</div><b>${c.lowStock}</b><small>近效期 ${c.expiringBatches || 0} 批 · 过期 ${c.expiredQty || 0} 件</small></div>
     </div>
     <div class="grid-2">
       <div class="panel">
@@ -345,7 +345,67 @@ window.viewOrder = id => {
       <p style="margin-top:14px;font-size:12.5px"><b>收货：</b>${esc((o.address || {}).name || '')} ${esc((o.address || {}).phone || '')}<br><span class="muted">${esc((o.address || {}).region || '')} ${esc((o.address || {}).detail || '')}</span></p>
       ${o.express ? `<p style="font-size:12.5px;margin-top:8px"><b>物流：</b>${esc(o.express.company)} ${esc(o.express.no)}</p>` : ''}
       ${o.remark ? `<p style="font-size:12.5px;margin-top:8px"><b>备注：</b>${esc(o.remark)}</p>` : ''}
-      ${o.paymentMethod === 'monthly' && o.paymentStatus !== 'settled' && o.status !== 'cancelled' ? `<button class="btn btn-primary" style="width:100%;margin-top:14px" onclick="settleOrder(${o.id})">登记月结回款</button>` : ''}`);
+      ${o.paymentMethod === 'monthly' && o.paymentStatus !== 'settled' && o.status !== 'cancelled' ? `<button class="btn btn-primary" style="width:100%;margin-top:14px" onclick="settleOrder(${o.id})">登记月结回款</button>` : ''}
+      <button class="btn btn-ghost" style="width:100%;margin-top:8px" onclick="printDelivery(${o.id})">打印随货同行单</button>`);
+  });
+};
+
+/* 随货同行单：按发货批次打印，供随车交接与客户签收 */
+window.printDelivery = id => {
+  api('/api/admin/orders?status=all').then(({ list }) => {
+    const o = list.find(x => x.id === id);
+    if (!o) return;
+    const addr = o.address || {};
+    const cust = o.customer || {};
+    const rows = [];
+    o.items.forEach(i => {
+      const allocs = (i.allocs && i.allocs.length) ? i.allocs : [{ batchNo: '-', expireDate: '-', qty: i.qty }];
+      allocs.forEach((a, ai) => rows.push(`<tr>
+        <td>${ai === 0 ? esc(i.name) : ''}</td><td>${esc(i.spec)}</td>
+        <td>${esc(a.batchNo || '-')}</td><td>${a.expireDate || '-'}</td>
+        <td class="c">${a.qty}</td><td class="r">${ai === 0 ? i.price.toFixed(2) : ''}</td>
+        <td class="r">${(i.price * a.qty).toFixed(2)}</td></tr>`));
+    });
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>随货同行单 ${o.orderNo}</title>
+<style>
+@page{size:A4;margin:14mm}
+body{font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#222;font-size:12.5px}
+h1{font-size:20px;text-align:center;letter-spacing:6px;margin:0 0 4px}
+.sub{text-align:center;color:#666;font-size:12px;margin-bottom:14px}
+table{width:100%;border-collapse:collapse}
+table.info td{border:1px solid #bbb;padding:7px 9px}
+table.info td.k{background:#f5f7f6;width:110px;color:#444}
+table.items th,table.items td{border:1px solid #bbb;padding:6px 8px}
+table.items th{background:#f5f7f6;font-weight:600}
+.c{text-align:center}.r{text-align:right}
+.sum{margin-top:10px;text-align:right;font-size:13px}
+.sum b{font-size:15px}
+.sign{margin-top:34px;display:flex;gap:40px;font-size:12.5px}
+.sign div{flex:1;border-top:1px solid #999;padding-top:6px;color:#555}
+.tip{margin-top:22px;font-size:11.5px;color:#777;line-height:1.7;border-top:1px dashed #ccc;padding-top:10px}
+</style></head><body>
+<h1>随货同行单</h1>
+<div class="sub">华阳医药 · 自营配送 · 单据号 ${o.orderNo}</div>
+<table class="info">
+  <tr><td class="k">购货单位</td><td>${esc(cust.company || addr.name || '')}</td><td class="k">订单号</td><td>${o.orderNo}</td></tr>
+  <tr><td class="k">许可证号</td><td>${esc(cust.licenseNo || '—')}</td><td class="k">下单日期</td><td>${new Date(o.createdAt).toLocaleDateString('zh-CN')}</td></tr>
+  <tr><td class="k">收货人</td><td>${esc(addr.name || '')} ${esc(addr.phone || '')}</td><td class="k">业务员</td><td>${esc(o.salesName || '—')}</td></tr>
+  <tr><td class="k">收货地址</td><td colspan="3">${esc(addr.region || '')} ${esc(addr.detail || '')}</td></tr>
+</table>
+<table class="items" style="margin-top:12px">
+  <thead><tr><th style="width:26%">品名</th><th style="width:16%">规格</th><th style="width:16%">批号</th><th style="width:14%">有效期至</th><th style="width:8%">数量</th><th style="width:9%">单价</th><th style="width:11%">金额</th></tr></thead>
+  <tbody>${rows.join('')}</tbody>
+</table>
+<div class="sum">商品金额 ¥${o.total.toFixed(2)} ｜ 运费 ¥${o.freight.toFixed(2)} ｜ 优惠 -¥${o.discount.toFixed(2)} ｜ <b>合计 ¥${o.pay.toFixed(2)}</b>（${o.paymentMethod === 'monthly' ? '月结' : '已付款'}）</div>
+<div class="sign"><div>发货人（签字）</div><div>收货人（签字）</div><div>签收日期</div></div>
+<div class="tip">1. 请核对品名、规格、批号、数量与效期，确认无误后签字；<br>2. 冷链及特殊管理药品按相关规定交接；<br>3. 如发现包装破损、数量不符，请当场提出并联系业务员。</div>
+</body></html>`;
+    const w = window.open('', '_blank');
+    if (!w) return toast('浏览器拦截了打印窗口，请允许弹出窗口');
+    w.document.write(html);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 350);
   });
 };
 
@@ -365,24 +425,47 @@ window.settleOrder = async id => {
   catch (e) { toast(e.message); }
 };
 
-/* ---------------- 库存管理 ---------------- */
+/* ---------------- 库存管理（批号与效期） ---------------- */
+const BATCH_STATUS = {
+  ok: ['b-green', '正常'], warn: ['b-gold', '近效期'], danger: ['b-red', '临近过期'],
+  expired: ['b-red', '已过期'], unknown: ['b-gray', '未登记']
+};
+function batchTag(b) {
+  const s = BATCH_STATUS[b.status] || BATCH_STATUS.unknown;
+  return `<span class="badge ${s[0]}">${s[1]}</span>`;
+}
+
 async function renderInventory(page) {
+  const tab = S.tab.inventory || 'stock';
+  page.innerHTML = setTabs('inventory', [['stock', '库存明细'], ['ledger', '效期台账'], ['loss', '报损记录']], tab) + '<div id="invBody"></div>';
+  const body = page.querySelector('#invBody');
+  if (tab === 'ledger') return renderLedger(body);
+  if (tab === 'loss') return renderLosses(body);
+  return renderStockTable(body);
+}
+
+async function renderStockTable(body) {
   const d = await api('/api/admin/inventory');
-  page.innerHTML = `
-    <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">
+  const sum = d.summary || {};
+  body.innerHTML = `
+    <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
       <div class="kpi"><div class="label"><i>📦</i>商品总数</div><b>${d.list.length}</b><small>含下架商品</small></div>
-      <div class="kpi"><div class="label"><i>⚠️</i>库存预警</div><b>${d.list.filter(x => x.warn).length}</b><small>库存低于 100 件</small></div>
-      <div class="kpi"><div class="label"><i>💤</i>滞销商品</div><b>${d.list.filter(x => x.sales < 500).length}</b><small>累计销量低于 500</small></div>
+      <div class="kpi"><div class="label"><i>⚠️</i>库存预警</div><b>${sum.low || 0}</b><small>库存低于 100 件</small></div>
+      <div class="kpi"><div class="label"><i>⏳</i>近效期批次</div><b>${sum.expiringBatches || 0}</b><small>180 天内到期 · ${sum.expiringQty || 0} 件</small></div>
+      <div class="kpi"><div class="label"><i>🚫</i>过期库存</div><b>${sum.expiredQty || 0}</b><small>已锁定不可售</small></div>
     </div>
     <div class="panel mt16" style="padding:0;overflow:hidden">
-      <div style="padding:18px 22px" class="panel-head"><h3>库存明细</h3><span class="sub">可直接修改总库存，保存后商城实时生效</span></div>
-      <table><thead><tr><th>商品</th><th>规格库存</th><th>总库存</th><th>累计销量</th><th style="text-align:right">操作</th></tr></thead>
+      <div style="padding:18px 22px" class="panel-head"><h3>库存明细</h3><span class="sub">出库按有效期先进先出，过期批次自动不计入可售</span></div>
+      <table><thead><tr><th>商品</th><th>规格库存</th><th>批次</th><th>总库存</th><th>累计销量</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${d.list.map(p => `<tr>
         <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b><br><small class="muted">${p.status === 'on' ? '在售' : '已下架'}</small></div></div></td>
         <td>${p.specs.map(s => `<small class="muted">${esc(s.name)}：${s.stock}</small>`).join('<br>')}</td>
+        <td><small class="muted">${p.specs.reduce((n, s) => n + (s.batches || []).length, 0)} 个批次</small>
+          ${p.expiringQty ? `<br><span class="badge b-gold">近效期 ${p.expiringQty}</span>` : ''}
+          ${p.expiredQty ? `<br><span class="badge b-red">过期 ${p.expiredQty}</span>` : ''}</td>
         <td><input id="st-${p.id}" type="number" value="${p.stock}" style="width:90px;height:32px;border:1px solid #e6eae7;border-radius:7px;padding:0 8px"> ${p.warn ? '<span class="badge b-red">预警</span>' : ''}</td>
         <td>${p.sales}</td>
-        <td style="text-align:right"><button class="btn btn-sm btn-primary" onclick="saveStock('${p.id}')">保存</button></td>
+        <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="showBatches('${p.id}')">批次</button><button class="btn btn-sm btn-primary" onclick="saveStock('${p.id}')">保存</button></td>
       </tr>`).join('')}</tbody></table>
     </div>`;
 }
@@ -394,6 +477,96 @@ window.saveStock = async id => {
     toast('库存已更新'); renderPage();
   } catch (e) { toast(e.message); }
 };
+
+window.showBatches = async id => {
+  const p = (await api('/api/admin/inventory')).list.find(x => x.id === id);
+  const blocks = p.specs.map((s, si) => `
+    <div style="margin-top:16px">
+      <div style="display:flex;align-items:center;gap:10px"><b>${esc(s.name)}</b><small class="muted">可售 ${s.stock}</small></div>
+      <table style="font-size:12.5px;margin-top:6px"><thead><tr><th>批号</th><th>生产日期</th><th>有效期至</th><th>剩余</th><th>数量</th><th>状态</th><th></th></tr></thead>
+      <tbody>${(s.batches || []).map(b => `<tr>
+        <td>${esc(b.batchNo)}</td><td class="muted">${b.prodDate || '-'}</td><td>${b.expireDate || '-'}</td>
+        <td>${b.days == null ? '-' : (b.days < 0 ? '已过期 ' + (-b.days) + ' 天' : b.days + ' 天')}</td>
+        <td>${b.qty}</td><td>${batchTag(b)}</td>
+        <td style="text-align:right">${b.qty > 0 ? `<button class="btn btn-sm btn-danger" onclick="scrapBatch('${b.id}','${esc(b.batchNo)}',${b.qty})">报损</button>` : ''}</td>
+      </tr>`).join('') || '<tr><td colspan="7" class="muted">暂无批次，可新增入库</td></tr>'}</tbody></table>
+      <button class="btn btn-sm btn-ghost" style="margin-top:8px" onclick="newBatch('${p.id}',${si},'${esc(s.name)}')">＋ 新增批次入库</button>
+    </div>`).join('');
+  openModal(`<h3>${esc(p.name)} · 批次明细</h3><p class="muted" style="font-size:12.5px">总库存 ${p.stock} 件，其中近效期 ${p.expiringQty || 0} 件、过期 ${p.expiredQty || 0} 件</p><div class="batch-tables">${blocks}</div>`);
+};
+
+window.newBatch = (pid, si, specName) => {
+  const y = new Date().getFullYear();
+  openModal(`<h3>新增批次 · ${esc(specName)}</h3>
+    <div class="field"><label>批号</label><input id="nbNo" placeholder="如 HY260512"></div>
+    <div class="row2"><div class="field"><label>生产日期</label><input id="nbProd" type="date" value="${y}-06-01"></div>
+      <div class="field"><label>有效期至</label><input id="nbExp" type="date" value="${y + 2}-05-31"></div></div>
+    <div class="field"><label>入库数量</label><input id="nbQty" type="number" value="100" min="1"></div>
+    <button class="btn btn-primary" onclick="doNewBatch('${pid}',${si})">确认入库</button>`);
+};
+window.doNewBatch = async (pid, si) => {
+  try {
+    await api('/api/admin/batches', { method: 'POST', body: { productId: pid, specIndex: si, batchNo: $('#nbNo').value.trim(), prodDate: $('#nbProd').value, expireDate: $('#nbExp').value, qty: Number($('#nbQty').value) } });
+    closeModal(); toast('批次已入库'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.scrapBatch = (id, no, max) => {
+  openModal(`<h3>报损出库</h3>
+    <p class="muted" style="font-size:12.5px">批号 ${esc(no)} · 当前批次库存 ${max}</p>
+    <div class="field"><label>报损数量</label><input id="scQty" type="number" value="${max}" min="1" max="${max}"></div>
+    <div class="field"><label>报损原因</label><select id="scReason"><option>过期报损</option><option>破损污染</option><option>召回退货</option><option>其他</option></select></div>
+    <button class="btn btn-danger" onclick="doScrap('${id}')">确认报损</button>`);
+};
+window.doScrap = async id => {
+  try {
+    await api('/api/admin/batches/' + id + '/scrap', { method: 'POST', body: { qty: Number($('#scQty').value), reason: $('#scReason').value } });
+    closeModal(); toast('已报损出库'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.setLedger = k => { S.cache.ledgerFilter = k; renderPage(); };
+
+async function renderLedger(body) {
+  const f = S.cache.ledgerFilter || 'attention';
+  const d = await api('/api/admin/batches?status=' + f);
+  const sum = d.summary || {};
+  body.innerHTML = `
+    <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
+      <div class="kpi"><div class="label"><i>🧾</i>在库批次</div><b>${sum.total || 0}</b><small>有效批次总数</small></div>
+      <div class="kpi"><div class="label"><i>⏳</i>近效期</div><b>${(sum.warn || 0) + (sum.danger || 0)}</b><small>${sum.expiringQty || 0} 件，180 天内</small></div>
+      <div class="kpi"><div class="label"><i>🚫</i>已过期</div><b>${sum.expired || 0}</b><small>${sum.expiredQty || 0} 件待报损</small></div>
+      <div class="kpi"><div class="label"><i>📊</i>需关注合计</div><b>${(sum.warn || 0) + (sum.danger || 0) + (sum.expired || 0)}</b><small>按有效期升序</small></div>
+    </div>
+    <div class="panel mt16" style="padding:0;overflow:hidden">
+      <div style="padding:16px 22px;display:flex;align-items:center;gap:8px">
+        ${[['all', '全部'], ['attention', '需关注'], ['expiring', '近效期'], ['expired', '已过期']].map(x => `<button class="btn btn-sm ${f === x[0] ? 'btn-primary' : 'btn-ghost'}" onclick="setLedger('${x[0]}')">${x[1]}</button>`).join('')}
+        <span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.list.length} 个批次</span>
+      </div>
+      <table><thead><tr><th>商品 / 规格</th><th>批号</th><th>生产日期</th><th>有效期至</th><th>剩余</th><th>数量</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${d.list.map(b => `<tr>
+        <td><b>${esc(b.productName)}</b><br><small class="muted">${esc(b.spec)}</small></td>
+        <td>${esc(b.batchNo)}</td>
+        <td class="muted">${b.prodDate || '-'}</td><td>${b.expireDate || '-'}</td>
+        <td>${b.days == null ? '-' : (b.days < 0 ? `<span class="badge b-red">过期 ${-b.days} 天</span>` : b.days + ' 天')}</td>
+        <td>${b.qty}</td><td>${batchTag(b)}</td>
+        <td style="text-align:right"><button class="btn btn-sm btn-danger" onclick="scrapBatch('${b.id}','${esc(b.batchNo)}',${b.qty})">报损</button></td>
+      </tr>`).join('') || '<tr><td colspan="8"><div class="empty">暂无需要关注的批次</div></td></tr>'}</tbody></table>
+    </div>`;
+}
+
+async function renderLosses(body) {
+  const d = await api('/api/admin/losses');
+  body.innerHTML = `
+    <div class="panel" style="padding:0;overflow:hidden">
+      <div style="padding:18px 22px" class="panel-head"><h3>报损记录</h3><span class="sub">最近 100 条，含过期、破损与召回</span></div>
+      <table><thead><tr><th>时间</th><th>商品 / 规格</th><th>批号</th><th>有效期</th><th>数量</th><th>原因</th></tr></thead>
+      <tbody>${d.list.map(l => `<tr>
+        <td class="muted">${new Date(l.createdAt).toLocaleString('zh-CN', { hour12: false })}</td>
+        <td><b>${esc(l.productName)}</b><br><small class="muted">${esc(l.spec)}</small></td>
+        <td>${esc(l.batchNo)}</td><td class="muted">${l.expireDate || '-'}</td>
+        <td class="price">-${l.qty}</td><td>${esc(l.reason)}</td>
+      </tr>`).join('') || '<tr><td colspan="6"><div class="empty">暂无报损记录</div></td></tr>'}</tbody></table>
+    </div>`;
+}
 
 /* ---------------- 营销中心 ---------------- */
 async function renderMarketing(page) {
