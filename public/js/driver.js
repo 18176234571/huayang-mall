@@ -55,7 +55,19 @@ function enter() {
   $('#driverName').textContent = (S.user && S.user.name) || '司机';
   $('#driverVehicle').textContent = (S.user && S.user.vehicle) || '未绑定车辆';
   $('#todayText').textContent = todayText();
+  renderShift();
   loadTasks();
+  if (!S.schedule) {
+    api('/api/driver/profile').then(d => { S.schedule = d.schedule || {}; renderShift(); }).catch(() => { });
+  }
+}
+
+function renderShift() {
+  const s = S.schedule || {};
+  const pick = x => x
+    ? (x.shift === 'off' ? '<b class="off">休息</b>' : `<b>${esc(x.text)}</b>${x.note ? `<small>${esc(x.note)}</small>` : ''}`)
+    : '<b class="none">未排班</b>';
+  $('#shiftBar').innerHTML = `<span><i>今天</i>${pick(s.today)}</span><span><i>明天</i>${pick(s.tomorrow)}</span>`;
 }
 
 async function boot() {
@@ -64,6 +76,7 @@ async function boot() {
     const d = await api('/api/driver/profile');
     S.user = d.profile;
     S.audit = d.stats || {};
+    S.schedule = d.schedule || {};
     enter();
   } catch {
     S.token = ''; localStorage.removeItem('hy_driver_token');
@@ -108,6 +121,7 @@ function taskCard(t) {
   return `<div class="card">
     <div class="card-head">
       <span class="card-no">${esc(t.orderNo)}</span>
+      ${t.stop && t.stop.seq ? `<span class="stop-chip">第 ${t.stop.seq} 站${t.stop.total ? `<i>/${t.stop.total}</i>` : ''}</span>` : ''}
       <span class="pill ${st[1]}">${st[0]}</span>
     </div>
     <div class="cust">${esc(t.customer.company || t.customer.name || '客户')}</div>
@@ -229,7 +243,7 @@ window.openTask = async id => {
       <h3>${esc(t.customer.company || t.customer.name || '客户')}</h3>
       <div class="sub">${esc(t.orderNo)} · <span class="pill ${st[1]}">${st[0]}</span></div>
       <div class="sec">
-        <div class="sec-t">收货信息</div>
+        <div class="sec-t">收货信息${t.stop && t.stop.seq ? `（第 ${t.stop.seq} 站${t.stop.total ? ' / 共 ' + t.stop.total + ' 站' : ''}）` : ''}</div>
         <div class="kv">
           ${esc(addr.name || '')} ${esc(addr.phone || '')}<br>
           <span class="muted">${esc(addr.region || '')} ${esc(addr.detail || '')}</span>

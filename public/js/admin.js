@@ -348,7 +348,8 @@ window.viewOrder = id => {
       ${o.paymentMethod === 'monthly' ? `<p class="credit-note">${o.paymentStatus === 'settled' ? `月结已回款（${new Date(o.settledAt).toLocaleDateString('zh-CN')}）` : `月结未结 · 应结日期 ${o.settlementDueAt ? new Date(o.settlementDueAt).toLocaleDateString('zh-CN') : '-'}`}</p>` : ''}
       <p style="margin-top:14px;font-size:12.5px"><b>收货：</b>${esc((o.address || {}).name || '')} ${esc((o.address || {}).phone || '')}<br><span class="muted">${esc((o.address || {}).region || '')} ${esc((o.address || {}).detail || '')}</span></p>
       ${o.delivery ? `<p style="font-size:12.5px;margin-top:8px"><b>配送：</b>${deliveryPill(o.delivery.status)} ${esc(o.delivery.driverName || '')}${o.delivery.signedAt ? ` · ${new Date(o.delivery.signedAt).toLocaleString('zh-CN', { hour12: false })} ${esc(o.delivery.signName)} 签收` : ''}
-        ${o.delivery.status === 'signed' || o.delivery.status === 'exception' ? `<button class="btn btn-sm btn-ghost" style="margin-left:8px" onclick="closeModal();viewSigning(${o.id})">查看配送记录</button>` : ''}</p>`
+        ${o.delivery.status === 'signed' || o.delivery.status === 'exception' ? `<button class="btn btn-sm btn-ghost" style="margin-left:8px" onclick="closeModal();viewSigning(${o.id})">查看配送记录</button>` : ''}
+        ${o.delivery.status === 'signed' ? `<button class="btn btn-sm btn-ghost" onclick="printReceipt(${o.id})">打印回单</button>` : ''}</p>`
         : (o.status === 'paid' || o.status === 'shipped' ? `<button class="btn btn-primary" style="width:100%;margin-top:14px" onclick="closeModal();openAssign([${o.id}])">派单给司机</button>` : '')}
       ${o.express ? `<p style="font-size:12.5px;margin-top:8px"><b>物流：</b>${esc(o.express.company)} ${esc(o.express.no)}</p>` : ''}
       ${o.remark ? `<p style="font-size:12.5px;margin-top:8px"><b>备注：</b>${esc(o.remark)}</p>` : ''}
@@ -958,13 +959,14 @@ function todayStr() {
 async function renderDispatch(page) {
   const tab = S.tab.dispatch || 'board';
   if (tab === 'drivers') return renderDrivers(page);
+  if (tab === 'plan') return renderPlan(page);
   const day = S.cache.dDay || todayStr();
   const qs = new URLSearchParams({ date: day });
   if (S.cache.dDriver) qs.set('driverId', S.cache.dDriver);
   const d = await api('/api/admin/dispatch?' + qs.toString());
   const st = d.stats;
   const sel = S.cache.dSel || [];
-  page.innerHTML = setTabs('dispatch', [['board', '今日调度'], ['drivers', '司机管理']], 'board') + `
+  page.innerHTML = setTabs('dispatch', [['board', '今日调度'], ['plan', '排班'], ['drivers', '司机管理']], 'board') + `
     <div class="toolbar">
       <input id="dDay" type="date" value="${day}" style="width:158px" onchange="dispatchDayChange(this.value)">
       <select id="dDriver" onchange="dispatchDriverChange(this.value)">
@@ -973,6 +975,7 @@ async function renderDispatch(page) {
       </select>
       <button class="btn btn-sm btn-ghost" onclick="renderPage()">刷新</button>
       <span class="grow"></span>
+      <button class="btn btn-sm btn-ghost" onclick="autoRoute()">🧭 自动排线</button>
       <button class="btn btn-sm btn-primary" onclick="openAssign(${JSON.stringify(sel).replace(/"/g, '&quot;')})">批量派单${sel.length ? `（${sel.length}）` : ''}</button>
     </div>
     <div class="kpi-grid k5">
@@ -986,7 +989,7 @@ async function renderDispatch(page) {
       <div class="panel-head" style="padding:16px 18px 0"><h3>配送任务</h3><span class="sub">${day} · 共 ${d.list.length} 单</span></div>
       <div style="overflow-x:auto"><table class="dp-list"><thead><tr>
         <th style="width:34px"><input type="checkbox" onclick="toggleAllDispatch(this.checked)"></th>
-        <th>订单</th><th>客户</th><th>收货地址</th><th>件数 / 金额</th><th>司机</th><th>配送状态</th><th style="text-align:right">操作</th>
+        <th>订单</th><th>客户</th><th>收货地址</th><th>件数 / 金额</th><th>司机</th><th style="width:66px">站序</th><th>配送状态</th><th style="text-align:right">操作</th>
       </tr></thead>
       <tbody>${d.list.map(o => {
         const stt = o.delivery.status;
@@ -1001,18 +1004,19 @@ async function renderDispatch(page) {
           <td style="min-width:180px"><small class="muted">${esc(addr.region || '')} ${esc(addr.detail || '')}</small></td>
           <td>${o.qty} 件<br><small class="muted">${money(o.pay)}</small></td>
           <td>${dv.driverName ? esc(dv.driverName) : '<span class="muted">未派</span>'}${dv.assignedAt ? `<br><small class="muted">${new Date(dv.assignedAt).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>` : ''}</td>
+          <td>${dv.seq ? `<span class="seq-chip">${dv.seq}</span>${o.stop && o.stop.total ? `<small class="muted">/${o.stop.total}</small>` : ''}<br><span class="seq-acts"><button title="上移" onclick="moveStop(${o.id},-1)">↑</button><button title="下移" onclick="moveStop(${o.id},1)">↓</button></span>` : '<span class="muted">—</span>'}</td>
           <td>${deliveryPill(stt)}${dv.exception && stt === 'exception' ? `<br><small class="muted" style="color:#c0392b">${esc(dv.exception.typeText)}</small>` : ''}${stt === 'signed' ? `<br><small class="muted">${esc(dv.signName)} · ${new Date(dv.signedAt).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>` : ''}</td>
           <td style="text-align:right">
             ${stt === 'unassigned' ? `<button class="btn btn-sm btn-primary" onclick="openAssign([${o.id}])">派单</button>` : ''}
             ${stt === 'assigned' || stt === 'delivering' ? `<button class="btn btn-sm btn-ghost" onclick="openAssign([${o.id}])">改派</button>` : ''}
-            ${stt === 'signed' ? `<button class="btn btn-sm btn-ghost" onclick="viewSigning(${o.id})">签收单</button>` : ''}
+            ${stt === 'signed' ? `<button class="btn btn-sm btn-ghost" onclick="viewSigning(${o.id})">签收单</button><button class="btn btn-sm btn-ghost" onclick="printReceipt(${o.id})">回单</button>` : ''}
             ${stt === 'exception' ? `<button class="btn btn-sm btn-ghost" onclick="viewSigning(${o.id})">处理</button>` : ''}
             <button class="btn btn-sm btn-ghost" onclick="viewOrder(${o.id})">详情</button>
           </td>
         </tr>`;
-      }).join('') || '<tr><td colspan="8"><div class="empty">今日没有配送任务</div></td></tr>'}</tbody></table></div>
+      }).join('') || '<tr><td colspan="9"><div class="empty">今日没有配送任务</div></td></tr>'}</tbody></table></div>
     </div>
-    <p class="muted" style="font-size:12.5px;margin-top:12px">派单口径：已付款（或月结待发货）订单可派车；司机在手机端「装车出发」后进入配送中，签收后订单自动转为已完成。</p>`;
+    <p class="muted" style="font-size:12.5px;margin-top:12px">派单口径：已付款（或月结待发货）订单可派车；司机在手机端「装车出发」后进入配送中，签收后订单自动转为已完成。站序可用 ↑↓ 手工微调，司机端会按站序依次配送。</p>`;
   S.cache.dispatchList = d.list;
 }
 window.dispatchDayChange = v => { S.cache.dDay = v; renderPage(); };
@@ -1086,7 +1090,8 @@ window.viewSigning = async id => {
     ${(photos.length || (ex && (ex.photos || []).length)) ? `<div class="ph-grid">${[].concat(photos, (ex && ex.photos) || []).map(p => `<img src="${esc(p)}" onclick="window.open(this.src)">`).join('')}</div>` : '<p class="muted" style="font-size:12.5px;margin-top:12px">没有留证照片</p>'}
     ${dv.status === 'exception' ? `<div style="display:flex;gap:8px;margin-top:14px">
       <button class="btn btn-ghost" style="flex:1" onclick="resolveDispatch(${o.id},'resend')">重新安排配送</button>
-      <button class="btn btn-danger" style="flex:1" onclick="resolveDispatch(${o.id},'cancel')">取消订单</button></div>` : ''}`);
+      <button class="btn btn-danger" style="flex:1" onclick="resolveDispatch(${o.id},'cancel')">取消订单</button></div>` : ''}
+    ${dv.status === 'signed' ? `<button class="btn btn-primary" style="width:100%;margin-top:12px" onclick="printReceipt(${o.id})">打印签收回单（A4）</button>` : ''}`);
 };
 window.resolveDispatch = async (id, action) => {
   if (action === 'cancel') {
@@ -1108,6 +1113,175 @@ window.doDispatchCancel = async id => {
     await api('/api/admin/orders/' + id + '/dispatch', { method: 'POST', body: { action: 'cancel' } });
     closeModal(); toast('订单已取消'); renderPage();
   } catch (e) { toast(e.message); }
+};
+
+/* ---- 线路规划：自动排线 + 手工调站序 ---- */
+window.autoRoute = async () => {
+  try {
+    const body = { date: S.cache.dDay || todayStr() };
+    if (S.cache.dDriver) body.driverId = S.cache.dDriver;
+    const r = await api('/api/admin/dispatch/route/auto', { method: 'POST', body });
+    const n = r.routes.reduce((s, x) => s + x.count, 0);
+    toast(`已为 ${r.routes.length} 位司机排出 ${n} 个站点`);
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.moveStop = async (id, dir) => {
+  const list = (S.cache.dispatchList || []).filter(o => o.delivery && o.delivery.driverId && ['assigned', 'delivering', 'exception'].includes(o.delivery.status));
+  const cur = list.find(o => o.id === id);
+  if (!cur) return;
+  const same = list.filter(o => o.delivery.driverId === cur.delivery.driverId)
+    .sort((a, b) => (a.delivery.seq || 999) - (b.delivery.seq || 999));
+  const i = same.findIndex(o => o.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= same.length) return toast('已经是首站/末站');
+  const t = same[i]; same[i] = same[j]; same[j] = t;
+  try {
+    await api('/api/admin/dispatch/route/save', { method: 'POST', body: { orderIds: same.map(o => o.id), date: S.cache.dDay || todayStr() } });
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+/* ---- 排班 ---- */
+async function renderPlan(page) {
+  const from = S.cache.pFrom || todayStr();
+  const d = await api('/api/admin/schedules?from=' + from + '&days=7');
+  const today = d.today;
+  page.innerHTML = setTabs('dispatch', [['board', '今日调度'], ['plan', '排班'], ['drivers', '司机管理']], 'plan') + `
+    <div class="toolbar">
+      <button class="btn btn-sm btn-ghost" onclick="planWeek(-7)">← 上一周</button>
+      <input type="date" value="${from}" style="width:158px" onchange="planFromChange(this.value)">
+      <button class="btn btn-sm btn-ghost" onclick="planWeek(7)">下一周 →</button>
+      <button class="btn btn-sm btn-ghost" onclick="planToday()">回到本周</button>
+      <span class="grow"></span>
+      <span class="muted" style="font-size:12.5px">点格子改班次，休息日会拦截派单</span>
+    </div>
+    <div class="panel" style="padding:0;overflow:auto">
+      <table class="sc-grid"><thead><tr>
+        <th style="width:150px;text-align:left;padding-left:14px">司机</th>
+        ${d.dates.map(x => `<th class="${x === today ? 'sc-today' : ''}">${x.slice(5)}<br><small class="muted">${'日一二三四五六'[new Date(x + 'T00:00:00').getDay()]}</small></th>`).join('')}
+      </tr></thead>
+      <tbody>${d.drivers.map(dr => `<tr>
+        <td style="text-align:left;padding-left:14px"><b>${esc(dr.name)}</b><br><small class="muted">${esc(dr.driverCode || '')} · ${esc(dr.vehicle || '未登记车辆')}</small></td>
+        ${d.dates.map(x => {
+          const c = d.cells[dr.id + '|' + x] || { shift: '', text: '', note: '', load: 0 };
+          const cls = c.shift === 'off' ? 'sc-off' : c.shift ? 'sc-on' : 'sc-none';
+          return `<td class="sc-cell ${cls}${x === today ? ' sc-today' : ''}" onclick="openShift(${dr.id},'${x}')">
+            <b>${c.text || '未排'}</b>
+            ${c.note ? `<br><small class="muted">${esc(c.note)}</small>` : ''}
+            ${c.load ? `<br><small class="sc-load">${c.load} 单</small>` : ''}
+          </td>`;
+        }).join('')}
+      </tr>`).join('') || '<tr><td colspan="8"><div class="empty">还没有司机，先到「司机管理」新增</div></td></tr>'}</tbody></table>
+    </div>
+    <p class="muted" style="font-size:12.5px;margin-top:12px">排班按「日期 + 司机」唯一；休息（off）当天无法派单，司机端首页会显示今明两天的班次。格子下方的小字是当天已派单量，便于看负载。</p>`;
+  S.cache.planData = d;
+}
+window.planFromChange = v => { S.cache.pFrom = v; renderPage(); };
+window.planWeek = n => {
+  const base = new Date((S.cache.pFrom || todayStr()) + 'T00:00:00');
+  base.setDate(base.getDate() + n);
+  S.cache.pFrom = base.getFullYear() + '-' + String(base.getMonth() + 1).padStart(2, '0') + '-' + String(base.getDate()).padStart(2, '0');
+  renderPage();
+};
+window.planToday = () => { S.cache.pFrom = ''; renderPage(); };
+window.openShift = (driverId, date) => {
+  const d = S.cache.planData || { cells: {} };
+  const c = d.cells[driverId + '|' + date] || { shift: '', note: '' };
+  const drv = (d.drivers || []).find(x => x.id === driverId) || {};
+  const opts = [['full', '全天'], ['am', '上午班'], ['pm', '下午班'], ['off', '休息'], ['', '清除排班']];
+  openModal(`<h3>${esc(drv.name || '')} · ${date}</h3>
+    <p class="muted">${esc((drv.driverCode || '') + ' ' + (drv.vehicle || ''))}，选择当天班次</p>
+    <div class="shift-pick" id="shiftPick">
+      ${opts.map(o => `<label class="shift-item${o[0] === 'off' ? ' is-off' : ''}"><input type="radio" name="scShift" value="${o[0]}" ${c.shift === o[0] ? 'checked' : ''}> ${o[1]}</label>`).join('')}
+    </div>
+    <div class="field"><label>备注（选填，如「上午送霞山」）</label><input id="scNote" maxlength="50" value="${esc(c.note || '')}"></div>
+    <button class="btn btn-primary" style="width:100%" onclick="saveShift(${driverId},'${date}')">保存排班</button>`);
+};
+window.saveShift = async (driverId, date) => {
+  const el = document.querySelector('#shiftPick input[name="scShift"]:checked');
+  if (!el) return toast('请选择班次');
+  try {
+    await api('/api/admin/schedules', { method: 'POST', body: { driverId, date, shift: el.value, note: ($('#scNote') || {}).value || '' } });
+    closeModal(); toast(el.value ? '排班已保存' : '已清除排班'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+/* ---- 签收回单（A4 打印 / 另存 PDF） ---- */
+window.printReceipt = id => {
+  api('/api/admin/orders?status=all').then(({ list }) => {
+    const o = list.find(x => x.id === id);
+    if (!o || !o.delivery) return toast('该订单还没有配送记录');
+    const dv = o.delivery;
+    const addr = o.address || {};
+    const cust = o.customer || {};
+    const rows = [];
+    o.items.forEach(i => {
+      const allocs = (i.allocs && i.allocs.length) ? i.allocs : [{ batchNo: '-', expireDate: '-', qty: i.qty }];
+      allocs.forEach((a, ai) => rows.push(`<tr>
+        <td>${ai === 0 ? esc(i.name) : ''}</td><td>${esc(i.spec)}</td>
+        <td>${esc(a.batchNo || '-')}</td><td>${a.expireDate || '-'}</td>
+        <td class="c">${a.qty}</td><td class="r">${ai === 0 ? i.price.toFixed(2) : ''}</td>
+        <td class="r">${(i.price * a.qty).toFixed(2)}</td></tr>`));
+    });
+    const t = x => x ? new Date(x).toLocaleString('zh-CN', { hour12: false }) : '—';
+    const photos = (dv.photos || []).slice(0, 4);
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>配送签收回单 ${o.orderNo}</title>
+<style>
+@page{size:A4;margin:14mm}
+body{font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#222;font-size:12.5px}
+h1{font-size:20px;text-align:center;letter-spacing:6px;margin:0 0 4px}
+.sub{text-align:center;color:#666;font-size:12px;margin-bottom:14px}
+table{width:100%;border-collapse:collapse}
+table.info td{border:1px solid #bbb;padding:7px 9px}
+table.info td.k{background:#f5f7f6;width:96px;color:#444}
+table.items th,table.items td{border:1px solid #bbb;padding:6px 8px}
+table.items th{background:#f5f7f6;font-weight:600}
+.c{text-align:center}.r{text-align:right}
+h2{font-size:13px;margin:16px 0 6px;padding-left:8px;border-left:3px solid #2e7d5b}
+.sum{margin-top:10px;text-align:right;font-size:13px}
+.sum b{font-size:15px}
+.ph{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+.ph img{width:150px;height:150px;object-fit:cover;border:1px solid #ccc;border-radius:4px}
+.sign{margin-top:32px;display:flex;gap:36px;font-size:12.5px}
+.sign div{flex:1;border-top:1px solid #999;padding-top:6px;color:#555}
+.stamp{margin-top:26px;text-align:right;color:#555;font-size:12.5px}
+.tip{margin-top:20px;font-size:11.5px;color:#777;line-height:1.7;border-top:1px dashed #ccc;padding-top:10px}
+</style></head><body>
+<h1>配送签收回单</h1>
+<div class="sub">华阳医药 · 自营配送 · 回单号 HK·${o.orderNo}</div>
+<table class="info">
+  <tr><td class="k">购货单位</td><td>${esc(cust.company || addr.name || '')}</td><td class="k">订单号</td><td>${o.orderNo}</td></tr>
+  <tr><td class="k">许可证号</td><td>${esc(cust.licenseNo || '—')}</td><td class="k">下单日期</td><td>${new Date(o.createdAt).toLocaleDateString('zh-CN')}</td></tr>
+  <tr><td class="k">收货人</td><td>${esc(addr.name || '')} ${esc(addr.phone || '')}</td><td class="k">业务员</td><td>${esc(o.salesName || '—')}</td></tr>
+  <tr><td class="k">收货地址</td><td colspan="3">${esc(addr.region || '')} ${esc(addr.detail || '')}</td></tr>
+</table>
+<h2>配送与签收</h2>
+<table class="info">
+  <tr><td class="k">配送司机</td><td>${esc(dv.driverName || '—')}</td><td class="k">配送方式</td><td>自营配送${dv.seq ? ` · 第 ${dv.seq} 站` : ''}</td></tr>
+  <tr><td class="k">派单时间</td><td>${t(dv.assignedAt)}</td><td class="k">装车出发</td><td>${t(dv.loadedAt)}</td></tr>
+  <tr><td class="k">签收时间</td><td>${t(dv.signedAt)}</td><td class="k">签收人</td><td><b>${esc(dv.signName || '—')}</b></td></tr>
+  ${dv.signNote ? `<tr><td class="k">签收备注</td><td colspan="3">${esc(dv.signNote)}</td></tr>` : ''}
+  ${dv.exception && dv.exception.handled ? `<tr><td class="k">异常处理</td><td colspan="3">${esc(dv.exception.typeText || '')} · ${esc(dv.exception.note || '')}</td></tr>` : ''}
+</table>
+<h2>商品明细</h2>
+<table class="items">
+  <thead><tr><th style="width:26%">品名</th><th style="width:16%">规格</th><th style="width:16%">批号</th><th style="width:14%">有效期至</th><th style="width:8%">数量</th><th style="width:9%">单价</th><th style="width:11%">金额</th></tr></thead>
+  <tbody>${rows.join('')}</tbody>
+</table>
+<div class="sum">商品金额 ¥${o.total.toFixed(2)} ｜ 运费 ¥${o.freight.toFixed(2)} ｜ 优惠 -¥${o.discount.toFixed(2)} ｜ <b>合计 ¥${o.pay.toFixed(2)}</b>（${o.paymentMethod === 'monthly' ? '月结' : '已付款'}）</div>
+${photos.length ? `<h2>签收留证</h2><div class="ph">${photos.map(p => `<img src="${esc(p)}">`).join('')}</div>` : ''}
+<div class="sign"><div>送货人（签字）</div><div>收货人（签字）</div><div>签收日期</div></div>
+<div class="stamp">供货单位（盖章）：华阳医药　　　　　　　　　</div>
+<div class="tip">1. 本回单为货物已送达并由收货人签收的凭证，与随货同行单配套归档；<br>2. 签收留证照片由司机在现场拍摄上传，可在后台「配送调度」中查看原图；<br>3. 如对数量、批号、效期有异议，请在签收后 24 小时内联系业务员。</div>
+</body></html>`;
+    const w = window.open('', '_blank');
+    if (!w) return toast('浏览器拦截了打印窗口，请允许弹出窗口');
+    w.document.write(html);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 350);
+  });
 };
 
 /* ---- 司机管理 ---- */

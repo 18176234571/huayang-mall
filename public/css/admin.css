@@ -202,3 +202,30 @@ td.table-ops .btn{margin-left:6px}
 .dp-list td:last-child .btn{margin-left:4px}
 .dp-list td:last-child .btn:first-child{margin-left:0}
 .dp-pick{margin:10px 0 4px;background:#f7faf8;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.9;max-height:150px;overflow:auto;color:#41524a}
+
+/* 站序 */
+.seq-chip{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 5px;border-radius:6px;background:#e8f4ee;color:#0f6b57;font-weight:700;font-size:12.5px}
+.seq-acts{display:inline-flex;gap:4px;margin-top:4px}
+.seq-acts button{width:20px;height:20px;line-height:1;border:1px solid var(--line);background:#fff;border-radius:5px;color:#5a6b62;cursor:pointer;font-size:11px;padding:0}
+.seq-acts button:hover{border-color:#0f6b57;color:#0f6b57}
+
+/* 排班网格 */
+.sc-grid{width:100%;border-collapse:separate;border-spacing:0;min-width:820px}
+.sc-grid th{font-size:12px;color:#5a6b62;font-weight:600;padding:11px 8px;border-bottom:1px solid var(--line);background:#fafcfb;text-align:center;white-space:nowrap}
+.sc-grid td{border-bottom:1px solid #f1f4f2;padding:9px 8px;font-size:13px;text-align:center}
+.sc-grid tr:hover td{background:#fbfdfc}
+.sc-today{background:#f2f9f5 !important;box-shadow:inset 0 -2px 0 #0f6b57}
+.sc-cell{cursor:pointer;transition:background .15s}
+.sc-cell b{font-size:12.5px}
+.sc-none b{color:#b9c4be;font-weight:500}
+.sc-on b{color:#0f6b57}
+.sc-off{background:#fdf3f2}
+.sc-off b{color:#c0392b}
+.sc-load{color:#8a9a92;font-size:11px}
+
+/* 班次选择 */
+.shift-pick{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:12px 0}
+.shift-item{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;font-size:13px;background:#fbfcfb}
+.shift-item:hover{border-color:#bcd8cd}
+.shift-item input{accent-color:#0f6b57}
+.shift-item.is-off{color:#c0392b}
