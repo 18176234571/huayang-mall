@@ -49,7 +49,7 @@ const TITLES = {
   orders: ['订单管理', '处理待发货订单、查看交易明细'],
   dispatch: ['配送调度', '派单给司机、跟踪配送与签收留证'],
   inventory: ['库存管理', '监控可售库存，及时补货'],
-  marketing: ['营销中心', '优惠券与包邮规则配置'],
+  marketing: ['营销中心', '七套促销工具：返货款金、满额赠品、组合套餐、临期特惠、等级价、现结立减、复购券'],
   members: ['会员管理', '查看会员消费与订单情况'],
   sales: ['业务员管理', '业务团队、客户归属与业绩'],
   settings: ['店铺设置', '店铺基础信息与首页轮播']
@@ -744,31 +744,281 @@ async function renderLosses(body) {
 }
 
 /* ---------------- 营销中心 ---------------- */
+const MK_TABS = [['coupons', '优惠券'], ['rebate', '返货款金'], ['gifts', '满额赠品'], ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['tiers', '客户等级价'], ['cash', '现结与复购'], ['freight', '包邮与运费']];
+const mkPct = x => (Number(x || 0) * 100).toFixed(1).replace(/\.0$/, '') + '%';
+
 async function renderMarketing(page) {
   const tab = S.tab.marketing || 'coupons';
+  const tabs = setTabs('marketing', MK_TABS, tab);
   if (tab === 'coupons') {
     const d = await api('/api/admin/coupons');
-    page.innerHTML = setTabs('marketing', [['coupons', '优惠券'], ['freight', '包邮与运费']], tab) + `
+    page.innerHTML = tabs + `
       <div class="toolbar"><button class="btn btn-sm btn-primary" onclick="newCoupon()">＋ 新建优惠券</button><span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.list.length} 种优惠券</span></div>
       <div class="panel" style="padding:0;overflow:hidden">
         <table><thead><tr><th>券名称</th><th>面额</th><th>使用门槛</th><th>发放/领取</th><th>有效期</th><th style="text-align:right">操作</th></tr></thead>
         <tbody>${d.list.map(c => `<tr>
-          <td><b>${esc(c.name)}</b></td><td class="price">¥${c.amount}</td><td>满 ${c.min} 元可用</td>
+          <td><b>${esc(c.name)}</b>${c.userId ? ' <span class="tag">定向</span>' : ''}</td><td class="price">¥${c.amount}</td><td>满 ${c.min} 元可用</td>
           <td>${c.used} / ${c.total}</td><td class="muted">${new Date(c.start).toLocaleDateString('zh-CN')} 至 ${new Date(c.end).toLocaleDateString('zh-CN')}</td>
           <td style="text-align:right"><button class="btn btn-sm btn-danger" onclick="delCoupon('${c.id}')">删除</button></td></tr>`).join('')}</tbody></table>
       </div>`;
     return;
   }
-  const d = await api('/api/admin/settings');
-  page.innerHTML = setTabs('marketing', [['coupons', '优惠券'], ['freight', '包邮与运费']], 'freight') + `
-    <div class="panel" style="max-width:560px">
-      <div class="panel-head"><h3>配送规则</h3></div>
-      <div class="field"><label>包邮门槛（元）</label><input id="fFree" type="number" value="${d.settings.freeFreight}"></div>
-      <div class="field"><label>基础运费（元）</label><input id="fFreight" type="number" value="${d.settings.freight}"></div>
-      <div class="field"><label>店铺公告</label><textarea id="fNotice">${esc(d.settings.notice)}</textarea></div>
-      <button class="btn btn-primary" onclick="saveFreight()">保存配送规则</button>
+  if (tab === 'freight') {
+    const s = await api('/api/admin/settings');
+    page.innerHTML = tabs + `
+      <div class="panel" style="max-width:560px">
+        <div class="panel-head"><h3>配送规则</h3></div>
+        <div class="field"><label>包邮门槛（元）</label><input id="fFree" type="number" value="${s.settings.freeFreight}"></div>
+        <div class="field"><label>基础运费（元）</label><input id="fFreight" type="number" value="${s.settings.freight}"></div>
+        <div class="field"><label>店铺公告</label><textarea id="fNotice">${esc(s.settings.notice)}</textarea></div>
+        <button class="btn btn-primary" onclick="saveFreight()">保存配送规则</button>
+      </div>`;
+    return;
+  }
+
+  const d = await api('/api/admin/promotions');
+  const p = d.promotions;
+
+  if (tab === 'rebate') {
+    const rules = (p.rebate.rules || []).map(r => `${r.min}:${r.back}`).join('\n');
+    page.innerHTML = tabs + `
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><h3>满额返货款金</h3><span class="muted">付款后返到客户账户，只能抵下次货款，不当场让价</span></div>
+          <div class="field"><label>启停</label><select id="rbEn"><option value="1" ${p.rebate.enabled ? 'selected' : ''}>启用</option><option value="0" ${!p.rebate.enabled ? 'selected' : ''}>停用</option></select></div>
+          <div class="field"><label>阶梯规则（每行：门槛金额:返金额）</label><textarea id="rbRules" rows="5" placeholder="299:30">${rules}</textarea></div>
+          <div class="field"><label>单笔最多抵扣商品金额比例（%）</label><input id="rbRatio" type="number" step="1" value="${Math.round(Number(p.rebate.maxRatio) * 100)}"></div>
+          <button class="btn btn-primary" onclick="savePromoRebate()">保存返货款金规则</button>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>客户货款金余额</h3><span class="muted">合计 ${money(d.funds.reduce((s, f) => s + f.fund, 0))}</span></div>
+          <table><thead><tr><th>客户</th><th>余额</th><th style="text-align:right">操作</th></tr></thead><tbody>
+          ${d.funds.map(f => `<tr><td>${esc(f.company || f.name)}</td><td class="price">${money(f.fund)}</td>
+            <td style="text-align:right"><button class="btn btn-sm" onclick="adjustFund('${f.id}','${esc(f.company || f.name)}',${f.fund})">调整</button></td></tr>`).join('')}
+          </tbody></table>
+          <p class="muted" style="font-size:12.5px;margin-top:10px">当前阶梯：${(p.rebate.rules || []).map(r => `满${r.min}返${r.back}`).join('　') || '未设置'}</p>
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (tab === 'gifts') {
+    const prods = (S.cache.mkProducts || []).length ? S.cache.mkProducts : (await api('/api/admin/products')).list;
+    S.cache.mkProducts = prods;
+    const nameOf = id => (prods.find(x => x.id === id) || {}).name || id;
+    const rules = (p.gifts.rules || []).map(r => `${r.min}:${r.productId}:${r.spec}:${r.qty}`).join('\n');
+    page.innerHTML = tabs + `
+      <div class="panel" style="max-width:760px">
+        <div class="panel-head"><h3>满额赠品（按成本价赠送，不计销售额）</h3></div>
+        <div class="field"><label>启停</label><select id="gfEn"><option value="1" ${p.gifts.enabled ? 'selected' : ''}>启用</option><option value="0" ${!p.gifts.enabled ? 'selected' : ''}>停用</option></select></div>
+        <div class="field"><label>规则（每行：门槛金额:商品ID:规格:数量）</label><textarea id="gfRules" rows="4" placeholder="199:p6:50只/盒（蓝色）:1">${rules}</textarea></div>
+        <p class="muted" style="font-size:12.5px">可用商品：${prods.map(x => `${x.id} ${x.name}`).join('　')}</p>
+        <button class="btn btn-primary" onclick="savePromoGifts()">保存赠品规则</button>
+        <div style="margin-top:16px" class="muted">生效后下单将自动追加赠品行（价格 0，不参与金额与优惠计算，库存不足自动跳过）。</div>
+      </div>
+      <div class="panel" style="margin-top:14px">
+        <div class="panel-head"><h3>当前生效</h3></div>
+        ${(p.gifts.rules || []).length ? `<table><thead><tr><th>门槛</th><th>赠品</th><th>数量</th></tr></thead><tbody>${p.gifts.rules.map(r => `<tr><td>满 ¥${r.min}</td><td>${esc(nameOf(r.productId))}（${esc(r.spec)}）</td><td>×${r.qty}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">尚未配置赠品</div>'}
+      </div>`;
+    return;
+  }
+
+  if (tab === 'bundles') {
+    page.innerHTML = tabs + `
+      <div class="toolbar"><button class="btn btn-sm btn-primary" onclick="newBundle()">＋ 新建套餐</button><span class="grow"></span><span class="muted" style="font-size:12.5px">套餐价低于原价即为让利，建议控制在 5%–10%</span></div>
+      <div class="grid-2">
+      ${d.bundles.map(b => `<div class="panel">
+        <div class="panel-head"><h3>${esc(b.name)}</h3><span class="tag">${b.status === 'off' ? '已停用' : '在售'}</span></div>
+        <div class="muted" style="font-size:12.5px;margin-bottom:8px">${esc(b.desc || '')}</div>
+        <div style="display:flex;align-items:baseline;gap:10px"><b class="price" style="font-size:22px">${money(b.price)}</b><s class="muted">${money(b.origin)}</s><span class="tag">省 ${b.rate}%</span></div>
+        <table style="margin-top:10px"><tbody>${b.items.map(i => `<tr><td>${esc(i.name)}</td><td class="muted">${esc(i.spec)} ×${i.qty}</td><td style="text-align:right" class="muted">¥${i.price}</td></tr>`).join('')}</tbody></table>
+        <div class="muted" style="font-size:12.5px;margin-top:8px">可售 ${b.stock} 套</div>
+        <div style="margin-top:10px;display:flex;gap:8px">
+          <button class="btn btn-sm" onclick="editBundle('${b.id}')">编辑</button>
+          <button class="btn btn-sm" onclick="toggleBundle('${b.id}','${b.status === 'off' ? 'on' : 'off'}')">${b.status === 'off' ? '启用' : '停用'}</button>
+          <button class="btn btn-sm btn-danger" onclick="delBundle('${b.id}')">删除</button>
+        </div>
+      </div>`).join('') || '<div class="empty">还没有套餐，点右上角新建</div>'}
+      </div>`;
+    S.cache.bundles = d.bundles;
+    return;
+  }
+
+  if (tab === 'expiring') {
+    const ex = await api('/api/expiring');
+    page.innerHTML = tabs + `
+      <div class="panel" style="max-width:700px">
+        <div class="panel-head"><h3>临期特惠规则</h3></div>
+        <div class="row2">
+          <div class="field"><label>剩余保质期 ≤（天）</label><input id="exDays" type="number" value="${ex.cfg.days}"></div>
+          <div class="field"><label>折让比例（%，按原价打折）</label><input id="exRate" type="number" step="1" value="${Math.round(ex.cfg.discount * 100)}"></div>
+        </div>
+        <button class="btn btn-primary" onclick="savePromoExpiring()">保存临期规则</button>
+        <p class="muted" style="font-size:12.5px;margin-top:10px">折让价按原价重算，不与客户等级价叠加；下单时优先扣减对应批次，报损直接转销售。</p>
+      </div>
+      <div class="panel" style="margin-top:14px;padding:0;overflow:hidden">
+        <table><thead><tr><th>商品</th><th>规格</th><th>批号</th><th>到期日</th><th>剩余</th><th>可售</th><th>原价</th><th>临期价</th></tr></thead><tbody>
+        ${ex.list.map(x => `<tr><td>${esc(x.name)}</td><td class="muted">${esc(x.spec)}</td><td>${esc(x.batchNo)}</td><td>${x.expireDate}</td>
+          <td><b style="color:${x.days <= 30 ? '#c0392b' : '#b8924a'}">${x.days} 天</b></td><td>${x.stock}</td><td class="muted"><s>¥${x.price}</s></td><td class="price">¥${x.salePrice}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">当前没有落入窗口的批次</td></tr>'}
+        </tbody></table>
+      </div>`;
+    return;
+  }
+
+  if (tab === 'tiers') {
+    const users = (await api('/api/admin/users')).list.filter(u => u.role === 'user');
+    page.innerHTML = tabs + `
+      <div class="panel" style="max-width:820px">
+        <div class="panel-head"><h3>客户等级价（替代公开满减券）</h3></div>
+        <table><thead><tr><th>等级</th><th>名称</th><th>年采购额门槛（元）</th><th>折扣（%）</th></tr></thead><tbody>
+        ${d.tiers.map(t => `<tr><td><b>${t.level}</b></td>
+          <td><input data-tier="${t.level}" data-f="name" value="${esc(t.name)}" style="width:120px"></td>
+          <td><input data-tier="${t.level}" data-f="minAmount" type="number" value="${t.minAmount}" style="width:120px"></td>
+          <td><input data-tier="${t.level}" data-f="discount" type="number" step="1" value="${Math.round(t.discount * 100)}" style="width:80px"></td></tr>`).join('')}
+        </tbody></table>
+        <p class="muted" style="font-size:12.5px;margin:8px 0">折扣填 96 表示 9.6 折；等级价对全部商品生效，与优惠券可叠加，但不再叠加临期价以外的其他让价。</p>
+        <button class="btn btn-primary" onclick="saveTiers()">保存等级价</button>
+      </div>
+      <div class="panel" style="margin-top:14px;padding:0;overflow:hidden">
+        <table><thead><tr><th>客户</th><th>年采购额</th><th>当前等级</th><th>货款金</th></tr></thead><tbody>
+        ${users.map(u => `<tr><td>${esc(u.company || u.name)}</td><td>${money(u.amount)}</td>
+          <td><select onchange="setTier('${u.id}',this.value)">${['A', 'B', 'C'].map(l => `<option value="${l}" ${(u.tier || 'C') === l ? 'selected' : ''}>${l}（${(d.tiers.find(t => t.level === l) || {}).name || ''}）</option>`).join('')}</select></td>
+          <td class="price">${money(u.fund || 0)}</td></tr>`).join('')}
+        </tbody></table>
+      </div>`;
+    return;
+  }
+
+  // cash & repurchase & points
+  page.innerHTML = tabs + `
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head"><h3>现结立减</h3><span class="muted">用账期成本换现金流</span></div>
+        <div class="field"><label>启停</label><select id="csEn"><option value="1" ${p.cashDiscount.enabled ? 'selected' : ''}>启用</option><option value="0" ${!p.cashDiscount.enabled ? 'selected' : ''}>停用</option></select></div>
+        <div class="field"><label>立减比例（%）</label><input id="csRate" type="number" step="0.1" value="${(Number(p.cashDiscount.rate) * 100).toFixed(1)}"></div>
+        <p class="muted" style="font-size:12.5px">当前力度 ${mkPct(p.cashDiscount.rate)}，仅在线支付订单生效，月结订单不享受。</p>
+        <button class="btn btn-primary" onclick="savePromoCash()">保存现结规则</button>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>首单后复购券</h3></div>
+        <div class="field"><label>启停</label><select id="rpEn"><option value="1" ${p.repurchase.enabled ? 'selected' : ''}>启用</option><option value="0" ${!p.repurchase.enabled ? 'selected' : ''}>停用</option></select></div>
+        <div class="row2">
+          <div class="field"><label>有效天数</label><input id="rpDays" type="number" value="${p.repurchase.days}"></div>
+          <div class="field"><label>券面额（元）</label><input id="rpAmount" type="number" value="${p.repurchase.amount}"></div>
+        </div>
+        <div class="field"><label>使用门槛（元）</label><input id="rpMin" type="number" value="${p.repurchase.min}"></div>
+        <button class="btn btn-primary" onclick="savePromoRepurchase()">保存复购券规则</button>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:14px;max-width:700px">
+      <div class="panel-head"><h3>积分力度</h3><span class="muted">1% 抵现形同虚设，建议 3% 左右</span></div>
+      <div class="row2">
+        <div class="field"><label>每消费 1 元得积分</label><input id="ptEarn" type="number" step="1" value="${p.points.earn}"></div>
+        <div class="field"><label>每 100 积分抵（元）</label><input id="ptRedeem" type="number" step="0.5" value="${p.points.redeem}"></div>
+      </div>
+      <p class="muted" style="font-size:12.5px">折算返利 ${(Number(p.points.earn) * Number(p.points.redeem)).toFixed(2)} 元 / 100 元（即 ${(Number(p.points.earn) * Number(p.points.redeem)).toFixed(0)}%）；单笔最多抵商品金额 50%。</p>
+      <button class="btn btn-primary" onclick="savePromoPoints()">保存积分规则</button>
     </div>`;
 }
+
+function mkLines(v) {
+  return String(v || '').split('\n').map(s => s.trim()).filter(Boolean);
+}
+async function mkSavePromo(patch) {
+  try { await api('/api/admin/promotions', { method: 'PUT', body: { promotions: patch } }); toast('已保存'); renderPage(); }
+  catch (e) { toast(e.message); }
+}
+window.savePromoRebate = async () => {
+  const rules = mkLines($('#rbRules').value).map(l => { const a = l.split(':'); return { min: Number(a[0] || 0), back: Number(a[1] || 0) }; }).filter(r => r.min > 0 && r.back > 0);
+  if (!rules.length) return toast('至少配置一条阶梯');
+  mkSavePromo({ rebate: { enabled: $('#rbEn').value === '1', maxRatio: Number($('#rbRatio').value) / 100, rules } });
+};
+window.savePromoGifts = async () => {
+  const rules = mkLines($('#gfRules').value).map(l => { const a = l.split(':'); return { min: Number(a[0] || 0), productId: a[1], spec: a[2] || '', qty: Number(a[3] || 1) }; }).filter(r => r.min > 0 && r.productId);
+  mkSavePromo({ gifts: { enabled: $('#gfEn').value === '1', rules } });
+};
+window.savePromoExpiring = async () => {
+  mkSavePromo({ expiring: { enabled: true, days: Number($('#exDays').value), discount: Number($('#exRate').value) / 100 } });
+};
+window.savePromoCash = async () => {
+  mkSavePromo({ cashDiscount: { enabled: $('#csEn').value === '1', rate: Number($('#csRate').value) / 100 } });
+};
+window.savePromoRepurchase = async () => {
+  mkSavePromo({ repurchase: { enabled: $('#rpEn').value === '1', days: Number($('#rpDays').value), amount: Number($('#rpAmount').value), min: Number($('#rpMin').value) } });
+};
+window.savePromoPoints = async () => {
+  mkSavePromo({ points: { enabled: true, earn: Number($('#ptEarn').value), redeem: Number($('#ptRedeem').value) } });
+};
+window.saveTiers = async () => {
+  const tiers = ['A', 'B', 'C'].map(level => {
+    const g = f => { const el = document.querySelector(`[data-tier="${level}"][data-f="${f}"]`); return el ? el.value : ''; };
+    return { level, name: g('name'), minAmount: Number(g('minAmount')), discount: Number(g('discount')) / 100 };
+  });
+  try { await api('/api/admin/promotions', { method: 'PUT', body: { tiers } }); toast('等级价已保存'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+window.setTier = async (id, level) => {
+  try { await api('/api/admin/customers/' + id + '/tier', { method: 'PUT', body: { level } }); toast('等级已调整'); }
+  catch (e) { toast(e.message); renderPage(); }
+};
+window.toggleBundle = async (id, status) => {
+  try { await api('/api/admin/bundles/' + id, { method: 'PUT', body: { status } }); toast('已更新'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+window.delBundle = async id => {
+  if (!confirm('确定删除该套餐？')) return;
+  try { await api('/api/admin/bundles/' + id, { method: 'DELETE' }); toast('已删除'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+window.adjustFund = (userId, name, cur) => {
+  openModal(`<h3>调整货款金 · ${esc(name)}</h3>
+    <div class="muted" style="font-size:12.5px;margin-bottom:8px">当前余额 ${money(cur)}；正数增加，负数扣减</div>
+    <div class="field"><label>调整金额（元）</label><input id="fdAmount" type="number" value="0"></div>
+    <div class="field"><label>备注</label><input id="fdNote" placeholder="如：活动返利补录"></div>
+    <button class="btn btn-primary" onclick="doAdjustFund('${userId}')">确认调整</button>`);
+};
+window.doAdjustFund = async userId => {
+  try {
+    await api('/api/admin/funds/adjust', { method: 'POST', body: { userId, amount: Number($('#fdAmount').value), note: $('#fdNote').value.trim() } });
+    closeModal(); toast('已调整'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.newBundle = async () => {
+  const prods = (await api('/api/admin/products')).list;
+  S.cache.mkProducts = prods;
+  openModal(`<h3>新建组合套餐</h3>
+    <div class="field"><label>套餐名称</label><input id="bdName" placeholder="如 诊所感冒常备包"></div>
+    <div class="field"><label>一句话说明</label><input id="bdDesc" placeholder="布洛芬×2 + 感冒灵×3 + 口罩×1"></div>
+    <div class="row2"><div class="field"><label>套餐价（元）</label><input id="bdPrice" type="number" value="99"></div>
+      <div class="field"><label>状态</label><select id="bdStatus"><option value="on">在售</option><option value="off">停用</option></select></div></div>
+    <div class="field"><label>套餐内容（每行：商品ID:规格:数量）</label><textarea id="bdItems" rows="4" placeholder="p1:0.3g×20粒/盒:2"></textarea></div>
+    <div class="muted" style="font-size:12px;margin-bottom:10px">可用商品：${prods.map(x => `${x.id} ${x.name}`).join('　')}</div>
+    <button class="btn btn-primary" onclick="saveBundle()">创建套餐</button>`);
+};
+window.editBundle = async id => {
+  const b = (S.cache.bundles || []).find(x => x.id === id);
+  if (!b) return;
+  const prods = S.cache.mkProducts || (await api('/api/admin/products')).list;
+  S.cache.mkProducts = prods;
+  openModal(`<h3>编辑套餐</h3>
+    <div class="field"><label>套餐名称</label><input id="bdName" value="${esc(b.name)}"></div>
+    <div class="field"><label>一句话说明</label><input id="bdDesc" value="${esc(b.desc || '')}"></div>
+    <div class="row2"><div class="field"><label>套餐价（元）</label><input id="bdPrice" type="number" value="${b.price}"></div>
+      <div class="field"><label>状态</label><select id="bdStatus"><option value="on" ${b.status !== 'off' ? 'selected' : ''}>在售</option><option value="off" ${b.status === 'off' ? 'selected' : ''}>停用</option></select></div></div>
+    <div class="field"><label>套餐内容（每行：商品ID:规格:数量）</label><textarea id="bdItems" rows="4">${b.items.map(i => `${i.productId}:${i.spec}:${i.qty}`).join('\n')}</textarea></div>
+    <div class="muted" style="font-size:12px;margin-bottom:10px">原价合计 ${money(b.origin)}</div>
+    <button class="btn btn-primary" onclick="saveBundle('${id}')">保存修改</button>`);
+};
+window.saveBundle = async id => {
+  const items = mkLines($('#bdItems').value).map(l => { const a = l.split(':'); return { productId: a[0].trim(), spec: (a[1] || '').trim(), qty: Number(a[2] || 1) }; }).filter(i => i.productId);
+  if (!items.length) return toast('请填写套餐内容');
+  const body = { name: $('#bdName').value.trim(), desc: $('#bdDesc').value.trim(), price: Number($('#bdPrice').value), status: $('#bdStatus').value, items };
+  try {
+    if (id) await api('/api/admin/bundles/' + id, { method: 'PUT', body });
+    else await api('/api/admin/bundles', { method: 'POST', body });
+    closeModal(); toast('套餐已保存'); renderPage();
+  } catch (e) { toast(e.message); }
+};
 window.newCoupon = () => {
   openModal(`<h3>新建优惠券</h3>
     <div class="field"><label>券名称</label><input id="nName" placeholder="如 满199减25"></div>

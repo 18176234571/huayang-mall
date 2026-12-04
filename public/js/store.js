@@ -381,14 +381,48 @@ window.selectAll = async checked => {
 /* ---------------- 结算 ---------------- */
 async function renderCheckout(mode) {
   if (!state.user) return `<div class="empty card"><span class="ico">🔒</span>请先登录后再结算<div style="margin-top:18px"><button class="btn btn-primary" onclick="openLogin()">去登录</button></div></div>`;
-  const [addrRes, cartRes, couponRes] = await Promise.all([api('/api/addresses'), api('/api/cart'), api('/api/coupons/mine')]);
+  const [addrRes, cartRes, couponRes, promoRes] = await Promise.all([
+    api('/api/addresses'), api('/api/cart'), api('/api/coupons/mine'), api('/api/promotions').catch(() => null)
+  ]);
   const addrs = addrRes.list;
   const coupons = couponRes.list.filter(c => c.status === 'unused' && couponActive(c));
-  const items = mode === 'buynow' ? JSON.parse(sessionStorage.getItem('hy_buynow') || '[]') : cartRes.list.filter(i => i.checked);
+  let bundleReq = null;
+  let items;
+  if (mode === 'bundle') {
+    bundleReq = JSON.parse(sessionStorage.getItem('hy_bundle') || '[]');
+    const bres = await api('/api/bundles');
+    items = [];
+    for (const r of bundleReq) {
+      const bd = bres.list.find(x => x.id === r.id);
+      if (!bd) continue;
+      const origin = bd.items.reduce((s, i) => s + i.price * i.qty, 0) || 1;
+      for (const i of bd.items) {
+        const lineTotal = bd.price * r.qty * (i.price * i.qty / origin);
+        const qty = i.qty * r.qty;
+        items.push({ productId: i.productId, name: i.name, spec: i.spec, img: i.img, qty, price: Math.round(lineTotal / qty * 100) / 100, bundleId: bd.id, bundleName: bd.name });
+      }
+    }
+  } else {
+    items = mode === 'buynow' ? JSON.parse(sessionStorage.getItem('hy_buynow') || '[]') : cartRes.list.filter(i => i.checked);
+  }
   if (!items.length) return `<div class="empty card"><span class="ico">📦</span>没有待结算的商品<a href="#/cart" style="display:inline-block;margin-top:16px">返回购物车</a></div>`;
-  const total = items.reduce((s, i) => s + i.price * i.qty, 0);
+  const me = (promoRes && promoRes.me) || {};
+  /* 等级价：与下单时的定价口径保持一致，避免“结算价 ≠ 成交价” */
+  const tierRate = Number(me.discount || 1);
+  if (mode !== 'bundle' && tierRate > 0 && tierRate < 1) {
+    items = items.map(i => (i.expiringBatchId ? i : { ...i, price: Math.round(i.price * tierRate * 100) / 100 }));
+  }
+  const total = Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100;
   const freight = total >= 99 ? 0 : 8;
-  state.checkout = { mode, items, total, freight, couponId: '', addressId: (addrs.find(a => a.isDefault) || addrs[0] || {}).id || '', paymentMethod: 'online', creditAvailable: Number(state.user.creditAvailable || 0), creditDays: Number(state.user.creditDays || 30) };
+  state.checkout = {
+    mode, items, total, freight, couponId: '', discount: 0, useFund: false, pointsUse: 0, bundleReq,
+    addressId: (addrs.find(a => a.isDefault) || addrs[0] || {}).id || '', paymentMethod: 'online',
+    creditAvailable: Number(state.user.creditAvailable || 0), creditDays: Number(state.user.creditDays || 30),
+    promo: promoRes || {}, fund: Number(me.fund || 0), points: Number(me.points || 0), tier: me
+  };
+  const tierTip = me.tier && me.tier !== 'C'
+    ? `<p class="muted" style="font-size:12px;margin-top:10px">已享 ${esc(me.tierName || '等级价')}：商品按 ${(Number(me.discount) * 10).toFixed(1)} 折成交，下单自动生效，以下金额按折后价预演。</p>`
+    : '';
   return `
   <div class="section-head" style="margin-top:18px"><h2>确认订单</h2></div>
   <div class="checkout-grid">
@@ -426,16 +460,47 @@ async function renderCheckout(mode) {
       <div class="order-line"><span>运费</span><span>${freight ? money(freight) : '包邮'}</span></div>
       <div class="coupon-select" id="couponPick"><span>优惠券</span><span id="couponText">${coupons.length ? coupons.length + ' 张可用' : '暂无可用'} ›</span></div>
       <div class="order-line"><span>优惠</span><span id="discountText">-¥0.00</span></div>
+      ${state.checkout.fund > 0 ? `<label class="order-line" style="cursor:pointer;align-items:center"><span style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="useFundChk"> 货款金抵扣</span><span id="fundText">-¥0.00</span></label>
+      <p class="muted" style="font-size:11.5px;margin:-6px 0 8px">余额 ${money(state.checkout.fund)} · 单笔最多抵商品金额的 ${Math.round(Number(state.checkout.promo.rebate && state.checkout.promo.rebate.maxRatio || 0.3) * 100)}%</p>` : ''}
+      ${state.checkout.points > 0 ? `<div class="order-line"><span>积分抵现（${state.checkout.points} 分）</span><span>100 分抵 ¥${state.checkout.promo.points ? state.checkout.promo.points.redeem : 3} <input id="pointsUse" type="number" min="0" step="100" value="0" style="width:74px;padding:2px 6px;margin-left:6px"></span></div>` : ''}
       <div class="order-line"><span>支付方式</span><span id="payMethodText">在线支付</span></div>
+      <div class="order-line" id="cashRow" style="display:none"><span>现结立减</span><span id="cashText">-¥0.00</span></div>
       <div class="order-line total"><span>应付金额</span><b id="payText">${money(total + freight)}</b></div>
       <button class="btn btn-primary btn-lg" style="width:100%;margin-top:18px" id="submitOrder">提交订单</button>
       <p class="muted" id="payHint" style="font-size:12px;margin-top:12px;text-align:center">提交后进入模拟支付，用于完整演示交易流程</p>
+      ${tierTip}
     </div>
   </div>`;
 }
 
 function bindCheckout() {
   const co = state.checkout;
+  const pr = co.promo || {};
+  const ratio = Math.max(0, Math.min(1, Number((pr.rebate || {}).maxRatio == null ? 0.3 : pr.rebate.maxRatio)));
+  const ptsRate = Math.max(0, Number((pr.points || {}).redeem == null ? 3 : pr.points.redeem)) / 100;
+  const recalc = () => {
+    const disc = co.discount || 0;
+    const after = Math.max(0, co.total + co.freight - disc);
+    const fundUse = co.useFund ? Math.min(co.fund, co.total * ratio, after) : 0;
+    const ptsCap = Math.floor(co.total * 0.5 / (ptsRate || 1));
+    const ptsUse = Math.min(Math.max(0, Math.floor(co.pointsUse || 0)), co.points, ptsCap);
+    const ptsVal = ptsUse * ptsRate;
+    const cd = pr.cashDiscount || {};
+    const cash = co.paymentMethod === 'online' && cd.enabled ? Math.max(0, after - fundUse - ptsVal) * Number(cd.rate || 0) : 0;
+    const pay = Math.max(0, after - fundUse - ptsVal - cash);
+    co.calc = { fundUse, ptsUse, ptsVal, cash, pay };
+    const set = (id, v) => { const el = $('#' + id); if (el) el.textContent = v; };
+    set('discountText', disc ? '-' + money(disc) : '-¥0.00');
+    set('fundText', fundUse ? '-' + money(fundUse) : '-¥0.00');
+    const cashRow = $('#cashRow'); if (cashRow) cashRow.style.display = cash > 0 ? 'flex' : 'none';
+    set('cashText', cash ? '-' + money(cash) : '-¥0.00');
+    set('payText', money(pay));
+  };
+  const fundChk = $('#useFundChk');
+  if (fundChk) fundChk.onchange = () => { co.useFund = fundChk.checked; recalc(); };
+  const ptsInput = $('#pointsUse');
+  if (ptsInput) ptsInput.oninput = () => { co.pointsUse = Number(ptsInput.value || 0); recalc(); };
+  recalc();
   document.querySelectorAll('#addrList .addr[data-id]').forEach(el => el.onclick = () => {
     co.addressId = el.dataset.id;
     document.querySelectorAll('#addrList .addr').forEach(x => x.classList.remove('on'));
@@ -443,9 +508,10 @@ function bindCheckout() {
   });
   document.querySelectorAll('#payChoices .pay-choice[data-pay]').forEach(el => el.onclick = () => {
     const method = el.dataset.pay;
-    const due = co.total + co.freight - (co.discount || 0);
-    if (method === 'monthly' && due > co.creditAvailable) return toast(`月结可用额度不足，还差 ${money(due - co.creditAvailable)}`);
     co.paymentMethod = method;
+    recalc();
+    const due = co.calc ? co.calc.pay : co.total + co.freight;
+    if (method === 'monthly' && due > co.creditAvailable) { toast(`月结可用额度不足，还差 ${money(due - co.creditAvailable)}`); co.paymentMethod = 'online'; recalc(); el.classList.remove('on'); return; }
     document.querySelectorAll('#payChoices .pay-choice').forEach(x => x.classList.toggle('on', x === el));
     $('#payMethodText').textContent = method === 'monthly' ? `月结（${co.creditDays} 天）` : '在线支付';
     $('#payHint').textContent = method === 'monthly' ? '提交后先发货，在账期内完成回款结算' : '提交后进入模拟支付，用于完整演示交易流程';
@@ -466,8 +532,7 @@ function bindCheckout() {
       const disc = c ? c.amount : 0;
       co.discount = disc;
       $('#couponText').textContent = c ? c.name : '不使用';
-      $('#discountText').textContent = '-' + money(disc);
-      $('#payText').textContent = money(co.total + co.freight - disc);
+      recalc();
       document.querySelectorAll('#cpList .addr').forEach(x => x.classList.remove('on'));
       el.classList.add('on');
     });
@@ -475,8 +540,14 @@ function bindCheckout() {
   $('#submitOrder').onclick = async () => {
     if (!co.addressId) return toast('请选择收货地址');
     try {
-      const body = { addressId: co.addressId, couponId: co.couponId || null, remark: $('#remark').value.trim(), paymentMethod: co.paymentMethod };
-      if (co.mode === 'buynow') body.items = co.items.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty }));
+      const body = {
+        addressId: co.addressId, couponId: co.couponId || null, remark: $('#remark').value.trim(),
+        paymentMethod: co.paymentMethod,
+        useFund: co.useFund === true,
+        pointsUse: (co.calc && co.calc.ptsUse) || 0
+      };
+      if (co.mode === 'buynow') body.items = co.items.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty, expiringBatchId: i.expiringBatchId }));
+      if (co.mode === 'bundle' && co.bundleReq && co.bundleReq.length) body.bundles = co.bundleReq;
       const { order } = await api('/api/orders', { method: 'POST', body });
       if (order.paymentMethod === 'monthly') {
         try { const me = await api('/api/auth/me'); state.user = me.user; } catch {}
@@ -672,6 +743,74 @@ window.claimCoupon = async (id, owned) => {
   catch (e) { toast(e.message); }
 };
 
+/* ---------------- 组合套餐 ---------------- */
+async function renderBundles() {
+  const { list } = await api('/api/bundles');
+  if (!list.length) return `<div class="empty card" style="margin-top:18px"><span class="ico">🎁</span>暂无在售套餐</div>`;
+  return `
+  <div class="section-head" style="margin-top:18px"><h2>组合套餐<span class="sub">常用搭配一次配齐，比单买更划算</span></h2></div>
+  <div class="grid-products" style="grid-template-columns:repeat(2,1fr)">
+    ${list.map(b => `<div class="card" style="padding:18px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+        <div><h3 style="margin:0 0 6px">${esc(b.name)}</h3><p class="muted" style="font-size:12.5px;margin:0">${esc(b.desc || '')}</p></div>
+        <span class="tag" style="background:#fdf3e0;color:#b8924a">省 ${b.rate}%</span>
+      </div>
+      <div style="margin:12px 0;border-top:1px dashed #e6e6e0;padding-top:10px">
+        ${b.items.map(i => `<div style="display:flex;justify-content:space-between;font-size:13px;padding:3px 0"><span>${esc(i.name)} <small class="muted">${esc(i.spec)} ×${i.qty}</small></span><span class="muted">¥${i.price}</span></div>`).join('')}
+      </div>
+      <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:10px">
+        <b class="price" style="font-size:24px">${money(b.price)}</b><s class="muted" style="font-size:13px">${money(b.origin)}</s>
+        <span class="muted" style="font-size:12px;margin-left:auto">可售 ${b.stock} 套</span>
+      </div>
+      <button class="btn btn-primary" style="width:100%" ${b.stock > 0 ? '' : 'disabled'} onclick="buyBundle('${b.id}')">${b.stock > 0 ? '立即购买' : '暂时缺货'}</button>
+    </div>`).join('')}
+  </div>`;
+}
+window.buyBundle = id => {
+  if (needLogin()) return;
+  sessionStorage.setItem('hy_bundle', JSON.stringify([{ id, qty: 1 }]));
+  location.hash = '#/checkout?mode=bundle';
+};
+
+/* ---------------- 临期特惠 ---------------- */
+async function renderExpiring() {
+  const { list, cfg } = await api('/api/expiring');
+  const head = `<div class="section-head" style="margin-top:18px"><h2>临期特惠<span class="sub">剩余保质期 ${cfg.days} 天内，按 ${(cfg.discount * 10).toFixed(1)} 折清库，效期真实标注</span></h2></div>`;
+  if (!list.length) return head + `<div class="empty card"><span class="ico">📦</span>当前没有临期批次</div>`;
+  return head + `
+  <div class="grid-products" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
+    ${list.map(x => `<div class="pcard" style="cursor:default">
+      <div class="pic"><a href="#/product/${x.productId}"><img src="${x.img}" alt="${esc(x.name)}"></a>
+        <span class="badge" style="background:#c0392b">剩 ${x.days} 天</span>
+      </div>
+      <div class="body">
+        <h3><a href="#/product/${x.productId}">${esc(x.name)}</a></h3>
+        <div class="sub">${esc(x.spec)} · 批号 ${esc(x.batchNo)} · ${x.expireDate} 到期</div>
+        <div class="tags"><span class="tag tag-green">临期特惠</span></div>
+        <div class="foot">
+          <div><span class="price"><small>¥</small>${Number(x.salePrice).toFixed(2)}</span><span class="market">${money(x.price)}</span></div>
+          <span class="sales">仅 ${x.stock} 件</span>
+        </div>
+        <button class="btn btn-primary" style="width:100%;margin-top:10px" onclick="buyExpiring('${x.productId}','${esc(x.spec)}','${x.batchId}')">立即抢购</button>
+      </div>
+    </div>`).join('')}
+  </div>
+  <p class="muted" style="font-size:12px;margin-top:14px">临期商品按批次锁定发货，不与等级价、优惠券叠加，售出不退不换（质量问题除外）。</p>`;
+}
+window.buyExpiring = async (productId, spec, batchId) => {
+  if (needLogin()) return;
+  try {
+    const { list } = await api('/api/expiring');
+    const it = list.find(x => x.productId === productId && x.spec === spec && x.batchId === batchId);
+    if (!it) return toast('该临期批次已售罄，请刷新看看');
+    sessionStorage.setItem('hy_buynow', JSON.stringify([{
+      productId: it.productId, name: it.name, spec: it.spec, price: it.salePrice,
+      qty: 1, img: it.img, expiringBatchId: it.batchId
+    }]));
+    location.hash = '#/checkout?mode=buynow';
+  } catch (e) { toast(e.message); }
+};
+
 /* ---------------- 路由 ---------------- */
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -708,6 +847,10 @@ async function render() {
       app.innerHTML = await renderMine(); syncHeader();
     } else if (seg[0] === 'coupons') {
       app.innerHTML = await renderCoupons();
+    } else if (seg[0] === 'bundles') {
+      app.innerHTML = await renderBundles();
+    } else if (seg[0] === 'expiring') {
+      app.innerHTML = await renderExpiring();
     } else {
       app.innerHTML = `<div class="empty">页面不存在</div>`;
     }
