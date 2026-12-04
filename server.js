@@ -174,7 +174,8 @@ function seedDB() {
     { id: 'u1', phone: '13800000000', name: '平台管理员', pwd: hash('admin123'), role: 'admin', points: 0, createdAt: nowISO(-120) },
     { id: 'u2', phone: '13900000001', name: '陈先生', pwd: hash('123456'), role: 'user', points: 1200, createdAt: nowISO(-60), salesId: 'u4', company: '湛江华阳诊所', licenseNo: '粤PDY00001', licenseExpiry: nowISO(180).slice(0, 10), region: '广东省 湛江市 赤坎区', detail: '海田路 88 号华阳大厦 6 楼', monthlyEnabled: true, creditLimit: 5000, creditDays: 30 },
     { id: 'u3', phone: '13700000002', name: '李女士', pwd: hash('123456'), role: 'user', points: 680, createdAt: nowISO(-15), salesId: 'u4', company: '霞山惠民药房', licenseNo: '粤DA00002', licenseExpiry: nowISO(90).slice(0, 10), region: '广东省 湛江市 霞山区', detail: '人民大道南 12 号 3 栋 502', monthlyEnabled: true, creditLimit: 8000, creditDays: 30 },
-    { id: 'u4', phone: '13600000004', name: '业务员小李', pwd: hash('123456'), role: 'sales', points: 0, salesCode: 'S001', commissionRate: 3, region: '湛江市区', active: true, createdAt: nowISO(-45) }
+    { id: 'u4', phone: '13600000004', name: '业务员小李', pwd: hash('123456'), role: 'sales', points: 0, salesCode: 'S001', commissionRate: 3, region: '湛江市区', active: true, createdAt: nowISO(-45) },
+    { id: 'u5', phone: '13900000005', name: '司机老王', pwd: hash('123456'), role: 'driver', points: 0, driverCode: 'D001', vehicle: '粤G·D8972', active: true, createdAt: nowISO(-30) }
   ];
 
   const coupons = [
@@ -264,6 +265,11 @@ db.seq.sales = Number(db.seq.sales || 0);
 db.seq.visit = Number(db.seq.visit || db.visits.length);
 db.losses = Array.isArray(db.losses) ? db.losses : [];
 if (migrateBatches()) save();
+/* 老库升级：确保存在司机账号，否则配送模块无法演示 */
+if (!db.users.some(u => u.role === 'driver')) {
+  db.users.push({ id: 'u5', phone: '13900000005', name: '司机老王', pwd: hash('123456'), role: 'driver', points: 0, driverCode: 'D001', vehicle: '粤G·D8972', active: true, createdAt: nowISO(-30) });
+  save();
+}
 
 /* ------------------------------------------------------------------ 工具 */
 function send(res, code, data) {
@@ -1102,8 +1108,15 @@ route('GET', '/api/admin/orders', (req, res, p, query) => {
   if (query.salesId) list = list.filter(o => orderSalesId(o) === query.salesId);
   ok(res, { list: list.map(o => {
     const u = db.users.find(x => x.id === o.userId) || {};
+    const dv = o.delivery && o.delivery.driverId ? {
+      status: deliveryStatus(o), driverId: o.delivery.driverId,
+      driverName: (driverById(o.delivery.driverId) || {}).name || '',
+      assignedAt: o.delivery.assignedAt || null, signedAt: o.delivery.signedAt || null,
+      signName: o.delivery.signName || '', signNote: o.delivery.signNote || '',
+      photos: o.delivery.photos || [], exception: o.delivery.exception || null
+    } : null;
     return {
-      ...o, salesId: orderSalesId(o), salesName: o.salesName || orderSalesName(o),
+      ...o, salesId: orderSalesId(o), salesName: o.salesName || orderSalesName(o), delivery: dv,
       customer: { company: u.company || '', licenseNo: u.licenseNo || '', phone: u.phone || '', name: u.name || '' }
     };
   }) });
@@ -1292,12 +1305,398 @@ route('POST', '/api/admin/orders/:id/status', async (req, res, p) => {
     for (const it of order.items) {
       const pr = db.products.find(x => x.id === it.productId);
       const spec = pr && pr.specs.find(s => s.name === it.spec);
-      if (pr && spec) { restoreBatches(pr, spec, it.allocs); pr.sales -= it.qty; }
+      if (!pr || !spec) continue;
+      if (it.allocs && it.allocs.length) restoreBatches(pr, spec, it.allocs);
+      else setSpecStock(spec, Number(spec.stock || 0) + Number(it.qty || 0));
+      pr.sales = Math.max(0, Number(pr.sales || 0) - Number(it.qty || 0));
+      recalcProductStock(pr);
     }
   }
   order.status = b.status;
   order.timeline.push({ time: new Date().toISOString(), text: '后台修改状态为 ' + b.status });
   save(); ok(res, { order });
+});
+
+/* ------------------------------------------------------------------ 配送与司机端 */
+const DELIVERY_TEXT = { unassigned: '待派单', assigned: '待装车', delivering: '配送中', signed: '已签收', exception: '异常' };
+const EXCEPTION_TEXT = { refused: '客户拒收', absent: '无人收货', address: '地址/联系不上', damage: '包装破损', short: '数量短少', other: '其他情况' };
+
+function driverGuard(req, res) {
+  const user = currentUser(req);
+  if (!user || user.role !== 'driver') { fail(res, '无司机权限', 401); return null; }
+  if (user.active === false) { fail(res, '司机账号已停用', 403); return null; }
+  return user;
+}
+function driverById(id) { return db.users.find(u => u.id === id && u.role === 'driver') || null; }
+function driverBrief(u) {
+  return u ? {
+    id: u.id, name: u.name, phone: u.phone, driverCode: u.driverCode || '',
+    vehicle: u.vehicle || '', active: u.active !== false, createdAt: u.createdAt || null
+  } : null;
+}
+function nextUserId() {
+  let n = 0;
+  db.users.forEach(u => { const m = /^u(\d+)$/.exec(u.id); if (m) n = Math.max(n, Number(m[1])); });
+  return 'u' + (n + 1);
+}
+function deliveryStatus(order) {
+  const d = order && order.delivery;
+  if (!d || !d.driverId) return 'unassigned';
+  return d.status || 'assigned';
+}
+function orderPackQty(order) { return (order.items || []).reduce((s, i) => s + i.qty, 0); }
+function taskLines(order) {
+  const rows = [];
+  (order.items || []).forEach(i => {
+    const allocs = (i.allocs && i.allocs.length) ? i.allocs : [{ batchNo: '', expireDate: '', qty: i.qty }];
+    allocs.forEach(a => rows.push({
+      name: i.name, spec: i.spec, batchNo: a.batchNo || '', expireDate: a.expireDate || '',
+      qty: a.qty, price: i.price, amount: round(i.price * a.qty)
+    }));
+  });
+  return rows;
+}
+function taskView(order, detail) {
+  const d = order.delivery || {};
+  const cust = db.users.find(u => u.id === order.userId) || {};
+  const addr = order.address || {};
+  const driver = driverById(d.driverId);
+  const v = {
+    id: order.id, orderNo: order.orderNo, status: order.status,
+    pay: order.pay, paymentMethod: order.paymentMethod || 'online', paymentStatus: order.paymentStatus || '',
+    createdAt: order.createdAt, remark: order.remark || '', qty: orderPackQty(order),
+    customer: { company: cust.company || '', name: addr.name || cust.name || '', phone: addr.phone || cust.phone || '' },
+    address: { name: addr.name || '', phone: addr.phone || '', region: addr.region || '', detail: addr.detail || '' },
+    delivery: {
+      status: deliveryStatus(order), driverId: d.driverId || '', driverName: driver ? driver.name : '',
+      assignedAt: d.assignedAt || null, loadedAt: d.loadedAt || null, signedAt: d.signedAt || null,
+      signName: d.signName || '', signNote: d.signNote || '', photos: d.photos || [],
+      exception: d.exception || null
+    }
+  };
+  if (detail) { v.lines = taskLines(order); v.salesName = orderSalesName(order); }
+  return v;
+}
+function assignOrderToDriver(order, driver) {
+  order.delivery = order.delivery || {};
+  order.delivery.driverId = driver.id;
+  order.delivery.status = 'assigned';
+  order.delivery.assignedAt = new Date().toISOString();
+  order.delivery.loadedAt = null;
+  order.delivery.signedAt = null;
+  order.delivery.signName = '';
+  order.delivery.signNote = '';
+  order.delivery.photos = [];
+  order.delivery.exception = null;
+  order.timeline.push({ time: new Date().toISOString(), text: '已派单给 ' + driver.name });
+}
+function saveDriverPhotos(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 3).map(x => String(x || '')).filter(u => /^\/images\/uploads\/[A-Za-z0-9._-]+$/.test(u));
+}
+
+/* ---- 后台：司机管理 ---- */
+route('GET', '/api/admin/drivers', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const today = dayText(Date.now());
+  const list = db.users.filter(u => u.role === 'driver').map(u => {
+    const all = db.orders.filter(o => o.delivery && o.delivery.driverId === u.id && o.status !== 'cancelled');
+    const pending = all.filter(o => ['assigned', 'delivering', 'exception'].includes(deliveryStatus(o)));
+    const signed = all.filter(o => deliveryStatus(o) === 'signed');
+    return {
+      ...driverBrief(u), pending: pending.length, signed: signed.length,
+      todaySigned: signed.filter(o => dayText(o.delivery.signedAt) === today).length,
+      todayAmount: round(signed.filter(o => dayText(o.delivery.signedAt) === today).reduce((s, o) => s + o.pay, 0)),
+      current: pending.slice(0, 3).map(o => ({ orderNo: o.orderNo, status: deliveryStatus(o) }))
+    };
+  });
+  ok(res, { list });
+});
+
+route('POST', '/api/admin/drivers', async (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const b = await readBody(req);
+  const phone = String(b.phone || '').trim();
+  const name = String(b.name || '').trim();
+  if (!name) return fail(res, '请填写司机姓名');
+  if (!/^1\d{10}$/.test(phone)) return fail(res, '手机号格式不正确');
+  if (db.users.some(u => u.phone === phone)) return fail(res, '该手机号已被使用');
+  const pwd = String(b.password || '123456').trim();
+  if (pwd.length < 6) return fail(res, '登录密码至少 6 位');
+  const code = String(b.driverCode || '').trim() || ('D' + String(db.users.filter(u => u.role === 'driver').length + 1).padStart(3, '0'));
+  const user = {
+    id: nextUserId(), phone, name, pwd: hash(pwd), role: 'driver', points: 0,
+    driverCode: code, vehicle: String(b.vehicle || '').trim(), active: true, createdAt: new Date().toISOString()
+  };
+  db.users.push(user);
+  save(); ok(res, { driver: driverBrief(user) });
+});
+
+route('PUT', '/api/admin/drivers/:id', async (req, res, p) => {
+  if (!adminGuard(req, res)) return;
+  const user = driverById(p.id);
+  if (!user) return fail(res, '司机不存在', 404);
+  const b = await readBody(req);
+  if (b.name != null) {
+    if (!String(b.name).trim()) return fail(res, '司机姓名不能为空');
+    user.name = String(b.name).trim();
+  }
+  if (b.phone != null) {
+    const phone = String(b.phone).trim();
+    if (!/^1\d{10}$/.test(phone)) return fail(res, '手机号格式不正确');
+    if (db.users.some(u => u.phone === phone && u.id !== user.id)) return fail(res, '该手机号已被使用');
+    user.phone = phone;
+  }
+  if (b.vehicle != null) user.vehicle = String(b.vehicle).trim();
+  if (b.driverCode != null) user.driverCode = String(b.driverCode).trim();
+  if (b.password) {
+    const pwd = String(b.password).trim();
+    if (pwd.length < 6) return fail(res, '登录密码至少 6 位');
+    user.pwd = hash(pwd);
+  }
+  save(); ok(res, { driver: driverBrief(user) });
+});
+
+route('POST', '/api/admin/drivers/:id/status', async (req, res, p) => {
+  if (!adminGuard(req, res)) return;
+  const user = driverById(p.id);
+  if (!user) return fail(res, '司机不存在', 404);
+  const b = await readBody(req);
+  user.active = b.active !== false;
+  save(); ok(res, { driver: driverBrief(user) });
+});
+
+/* ---- 后台：配送调度 ---- */
+route('POST', '/api/admin/orders/:id/assign', async (req, res, p) => {
+  if (!adminGuard(req, res)) return;
+  const order = db.orders.find(o => o.id === Number(p.id));
+  if (!order) return fail(res, '订单不存在', 404);
+  const b = await readBody(req);
+  const driver = driverById(b.driverId);
+  if (!driver) return fail(res, '司机不存在');
+  if (driver.active === false) return fail(res, '该司机账号已停用');
+  if (order.status === 'cancelled') return fail(res, '已取消订单不能派单');
+  if (order.status === 'completed') return fail(res, '已完成订单无需派单');
+  if (order.status === 'pending') return fail(res, '未付款订单不能派单');
+  assignOrderToDriver(order, driver);
+  save(); ok(res, { task: taskView(order, true) });
+});
+
+route('POST', '/api/admin/dispatch/assign', async (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const b = await readBody(req);
+  const driver = driverById(b.driverId);
+  if (!driver) return fail(res, '司机不存在');
+  if (driver.active === false) return fail(res, '该司机账号已停用');
+  const ids = Array.isArray(b.orderIds) ? b.orderIds.map(Number) : [];
+  if (!ids.length) return fail(res, '请选择要派单的订单');
+  let count = 0;
+  const skipped = [];
+  ids.forEach(id => {
+    const order = db.orders.find(o => o.id === id);
+    if (!order) { skipped.push({ id, reason: '订单不存在' }); return; }
+    if (order.status === 'cancelled' || order.status === 'completed' || order.status === 'pending') {
+      skipped.push({ id, orderNo: order.orderNo, reason: '订单状态不可派单' }); return;
+    }
+    assignOrderToDriver(order, driver);
+    count++;
+  });
+  save(); ok(res, { assigned: count, skipped });
+});
+
+route('GET', '/api/admin/dispatch', (req, res, p, query) => {
+  if (!adminGuard(req, res)) return;
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(query.date || '')) ? String(query.date) : dayText(Date.now());
+  let list = db.orders.filter(o => o.status !== 'cancelled');
+  list = list.filter(o => {
+    const st = deliveryStatus(o);
+    if (st === 'unassigned') return o.status === 'paid' || o.status === 'shipped';
+    if (['assigned', 'delivering', 'exception'].includes(st)) return true;
+    return dayText(o.delivery.signedAt) === day;
+  });
+  if (query.driverId) list = list.filter(o => (o.delivery || {}).driverId === query.driverId);
+  const stats = {
+    unassigned: list.filter(o => deliveryStatus(o) === 'unassigned').length,
+    assigned: list.filter(o => deliveryStatus(o) === 'assigned').length,
+    delivering: list.filter(o => deliveryStatus(o) === 'delivering').length,
+    signed: list.filter(o => deliveryStatus(o) === 'signed').length,
+    exception: list.filter(o => deliveryStatus(o) === 'exception').length,
+    signedAmount: round(list.filter(o => deliveryStatus(o) === 'signed').reduce((s, o) => s + o.pay, 0))
+  };
+  list.sort((a, b) => {
+    const rank = { exception: 0, assigned: 1, delivering: 2, unassigned: 3, signed: 4 };
+    const d = rank[deliveryStatus(a)] - rank[deliveryStatus(b)];
+    if (d) return d;
+    return new Date(b.createdAt) - new Date(a.createdAt);
+  });
+  ok(res, {
+    date: day, stats,
+    drivers: db.users.filter(u => u.role === 'driver').map(driverBrief),
+    list: list.map(o => taskView(o, false))
+  });
+});
+
+route('POST', '/api/admin/orders/:id/dispatch', async (req, res, p) => {
+  if (!adminGuard(req, res)) return;
+  const order = db.orders.find(o => o.id === Number(p.id));
+  if (!order) return fail(res, '订单不存在', 404);
+  if (!order.delivery || !order.delivery.driverId) return fail(res, '该订单尚未派单');
+  const b = await readBody(req);
+  const action = String(b.action || '');
+  if (action === 'resend') {
+    order.delivery.status = 'assigned';
+    if (order.delivery.exception) order.delivery.exception.handled = true;
+    order.delivery.assignedAt = new Date().toISOString();
+    order.timeline.push({ time: new Date().toISOString(), text: '异常已处理，重新安排配送' });
+  } else if (action === 'cancel') {
+    if (order.status === 'cancelled') return fail(res, '订单已取消');
+    for (const it of order.items) {
+      const pr = db.products.find(x => x.id === it.productId);
+      const spec = pr && pr.specs.find(s => s.name === it.spec);
+      if (!pr || !spec) continue;
+      if (it.allocs && it.allocs.length) restoreBatches(pr, spec, it.allocs);
+      else setSpecStock(spec, Number(spec.stock || 0) + Number(it.qty || 0));
+      pr.sales = Math.max(0, Number(pr.sales || 0) - Number(it.qty || 0));
+      recalcProductStock(pr);
+    }
+    order.status = 'cancelled';
+    order.delivery.status = 'exception';
+    if (order.delivery.exception) order.delivery.exception.handled = true;
+    order.timeline.push({ time: new Date().toISOString(), text: '配送异常，后台取消订单并归还库存' });
+  } else {
+    return fail(res, '不支持的处理方式');
+  }
+  save(); ok(res, { task: taskView(order, true) });
+});
+
+/* ---- 司机端 ---- */
+route('GET', '/api/driver/profile', (req, res) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const all = db.orders.filter(o => o.delivery && o.delivery.driverId === d.id && o.status !== 'cancelled');
+  const signed = all.filter(o => deliveryStatus(o) === 'signed');
+  const today = dayText(Date.now());
+  ok(res, {
+    profile: driverBrief(d),
+    stats: {
+      todaySigned: signed.filter(o => dayText(o.delivery.signedAt) === today).length,
+      todayAmount: round(signed.filter(o => dayText(o.delivery.signedAt) === today).reduce((s, o) => s + o.pay, 0)),
+      totalSigned: signed.length,
+      pending: all.filter(o => ['assigned', 'delivering', 'exception'].includes(deliveryStatus(o))).length
+    }
+  });
+});
+
+route('GET', '/api/driver/tasks', (req, res, p, query) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const tab = String(query.status || 'todo');
+  const all = db.orders.filter(o => o.delivery && o.delivery.driverId === d.id && o.status !== 'cancelled');
+  let list = all;
+  if (tab === 'todo') list = all.filter(o => ['assigned', 'exception'].includes(deliveryStatus(o)));
+  else if (tab === 'doing') list = all.filter(o => deliveryStatus(o) === 'delivering');
+  else if (tab === 'done') list = all.filter(o => deliveryStatus(o) === 'signed');
+  list = list.slice().sort((a, b) => {
+    if (tab === 'done') return new Date(b.delivery.signedAt || 0) - new Date(a.delivery.signedAt || 0);
+    return new Date(a.delivery.assignedAt || a.createdAt) - new Date(b.delivery.assignedAt || b.createdAt);
+  });
+  ok(res, {
+    tab,
+    summary: {
+      todo: all.filter(o => ['assigned', 'exception'].includes(deliveryStatus(o))).length,
+      doing: all.filter(o => deliveryStatus(o) === 'delivering').length,
+      done: all.filter(o => deliveryStatus(o) === 'signed').length,
+      exception: all.filter(o => deliveryStatus(o) === 'exception').length
+    },
+    list: list.map(o => taskView(o, false))
+  });
+});
+
+route('GET', '/api/driver/tasks/:id', (req, res, p) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const order = db.orders.find(o => o.id === Number(p.id));
+  if (!order) return fail(res, '订单不存在', 404);
+  if (!order.delivery || order.delivery.driverId !== d.id) return fail(res, '该订单未派给你', 404);
+  ok(res, { task: taskView(order, true) });
+});
+
+route('POST', '/api/driver/tasks/:id/load', (req, res, p) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const order = db.orders.find(o => o.id === Number(p.id));
+  if (!order) return fail(res, '订单不存在', 404);
+  if (!order.delivery || order.delivery.driverId !== d.id) return fail(res, '该订单未派给你', 404);
+  if (order.status === 'cancelled') return fail(res, '订单已取消');
+  const st = deliveryStatus(order);
+  if (st === 'signed') return fail(res, '订单已签收');
+  order.delivery.status = 'delivering';
+  order.delivery.loadedAt = order.delivery.loadedAt || new Date().toISOString();
+  if (order.status === 'paid') {
+    order.status = 'shipped';
+    order.express = order.express || { company: '自营配送', no: 'ZY' + order.id };
+  }
+  order.timeline.push({ time: new Date().toISOString(), text: '司机已装车出发' });
+  save(); ok(res, { task: taskView(order, true) });
+});
+
+route('POST', '/api/driver/tasks/:id/sign', async (req, res, p) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const order = db.orders.find(o => o.id === Number(p.id));
+  if (!order) return fail(res, '订单不存在', 404);
+  if (!order.delivery || order.delivery.driverId !== d.id) return fail(res, '该订单未派给你', 404);
+  if (order.status === 'cancelled') return fail(res, '订单已取消，无法签收');
+  if (deliveryStatus(order) === 'signed') return fail(res, '该订单已签收');
+  const b = await readBody(req);
+  const signName = String(b.signName || '').trim();
+  if (!signName) return fail(res, '请填写签收人姓名');
+  if (signName.length > 20) return fail(res, '签收人姓名过长');
+  const note = String(b.signNote || '').trim();
+  if (note.length > 200) return fail(res, '签收备注不能超过 200 字');
+  const now = new Date().toISOString();
+  order.delivery.status = 'signed';
+  order.delivery.signedAt = now;
+  order.delivery.signName = signName;
+  order.delivery.signNote = note;
+  order.delivery.photos = saveDriverPhotos(b.photos);
+  if (order.delivery.exception) order.delivery.exception.handled = true;
+  order.status = 'completed';
+  order.deliveredAt = now;
+  order.timeline.push({ time: now, text: `司机送达，${signName} 签收` });
+  save(); ok(res, { task: taskView(order, true) });
+});
+
+route('POST', '/api/driver/tasks/:id/exception', async (req, res, p) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const order = db.orders.find(o => o.id === Number(p.id));
+  if (!order) return fail(res, '订单不存在', 404);
+  if (!order.delivery || order.delivery.driverId !== d.id) return fail(res, '该订单未派给你', 404);
+  if (order.status === 'cancelled') return fail(res, '订单已取消');
+  if (deliveryStatus(order) === 'signed') return fail(res, '已签收订单不能上报异常');
+  const b = await readBody(req);
+  const type = String(b.type || '');
+  if (!EXCEPTION_TEXT[type]) return fail(res, '请选择异常类型');
+  const note = String(b.note || '').trim();
+  if (!note) return fail(res, '请填写异常说明');
+  if (note.length > 200) return fail(res, '异常说明不能超过 200 字');
+  const now = new Date().toISOString();
+  order.delivery.status = 'exception';
+  order.delivery.exception = {
+    type, typeText: EXCEPTION_TEXT[type], note, photos: saveDriverPhotos(b.photos),
+    at: now, driverId: d.id, driverName: d.name, handled: false
+  };
+  order.timeline.push({ time: now, text: `配送异常：${EXCEPTION_TEXT[type]}` });
+  save(); ok(res, { task: taskView(order, true) });
+});
+
+route('POST', '/api/driver/upload', async (req, res) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const b = await readBody(req, 9e6);
+  const m = /^data:(image\/(?:png|jpe?g|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(b.data || ''));
+  if (!m) return fail(res, '只支持 JPG / PNG / WebP 图片');
+  const buf = Buffer.from(m[2], 'base64');
+  if (!buf.length) return fail(res, '图片内容为空');
+  if (buf.length > 5 * 1024 * 1024) return fail(res, '图片不能超过 5MB');
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  const name = 'd' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex') + UPLOAD_EXT[m[1]];
+  fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
+  ok(res, { url: '/images/uploads/' + name, size: buf.length });
 });
 
 route('GET', '/api/admin/inventory', (req, res) => {
@@ -1956,6 +2355,7 @@ function serveStatic(req, res, pathname) {
   if (pathname === '/' || pathname === '/index.html') filePath = path.join(PUBLIC_DIR, 'index.html');
   else if (pathname === '/admin' || pathname === '/admin.html') filePath = path.join(PUBLIC_DIR, 'admin.html');
   else if (pathname === '/sales' || pathname === '/sales.html') filePath = path.join(PUBLIC_DIR, 'sales.html');
+  else if (pathname === '/driver' || pathname === '/driver.html') filePath = path.join(PUBLIC_DIR, 'driver.html');
   else filePath = path.join(PUBLIC_DIR, pathname);
   if (!filePath.startsWith(PUBLIC_DIR)) return fail(res, '禁止访问', 403);
   fs.stat(filePath, (err, st) => {

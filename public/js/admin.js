@@ -25,6 +25,7 @@ const MENU = [
   ['dashboard', '📊', '数据看板'],
   ['products', '📦', '商品管理'],
   ['orders', '🧾', '订单管理'],
+  ['dispatch', '🚚', '配送调度'],
   ['inventory', '📥', '库存管理'],
   ['marketing', '🎟️', '营销中心'],
   ['members', '👥', '会员管理'],
@@ -35,6 +36,7 @@ const TITLES = {
   dashboard: ['数据看板', '今日经营概览与近 7 日销售趋势'],
   products: ['商品管理', '维护自营商品、规格与上下架状态'],
   orders: ['订单管理', '处理待发货订单、查看交易明细'],
+  dispatch: ['配送调度', '派单给司机、跟踪配送与签收留证'],
   inventory: ['库存管理', '监控可售库存，及时补货'],
   marketing: ['营销中心', '优惠券与包邮规则配置'],
   members: ['会员管理', '查看会员消费与订单情况'],
@@ -102,6 +104,7 @@ async function renderPage() {
     if (S.page === 'dashboard') await renderDashboard(page);
     else if (S.page === 'products') await renderProducts(page);
     else if (S.page === 'orders') await renderOrders(page);
+    else if (S.page === 'dispatch') await renderDispatch(page);
     else if (S.page === 'inventory') await renderInventory(page);
     else if (S.page === 'marketing') await renderMarketing(page);
     else if (S.page === 'members') await renderMembers(page);
@@ -344,6 +347,9 @@ window.viewOrder = id => {
       <table style="font-size:12.5px"><tr><td>商品合计</td><td style="text-align:right">${money(o.total)}</td></tr><tr><td>运费</td><td style="text-align:right">${money(o.freight)}</td></tr><tr><td>优惠</td><td style="text-align:right">-${money(o.discount)}</td></tr><tr><td>支付方式</td><td style="text-align:right">${o.paymentMethod === 'monthly' ? '月结' : '在线支付'}</td></tr><tr><td><b>${o.paymentMethod === 'monthly' ? '月结金额' : '实付款'}</b></td><td style="text-align:right" class="price"><b>${money(o.pay)}</b></td></tr></table>
       ${o.paymentMethod === 'monthly' ? `<p class="credit-note">${o.paymentStatus === 'settled' ? `月结已回款（${new Date(o.settledAt).toLocaleDateString('zh-CN')}）` : `月结未结 · 应结日期 ${o.settlementDueAt ? new Date(o.settlementDueAt).toLocaleDateString('zh-CN') : '-'}`}</p>` : ''}
       <p style="margin-top:14px;font-size:12.5px"><b>收货：</b>${esc((o.address || {}).name || '')} ${esc((o.address || {}).phone || '')}<br><span class="muted">${esc((o.address || {}).region || '')} ${esc((o.address || {}).detail || '')}</span></p>
+      ${o.delivery ? `<p style="font-size:12.5px;margin-top:8px"><b>配送：</b>${deliveryPill(o.delivery.status)} ${esc(o.delivery.driverName || '')}${o.delivery.signedAt ? ` · ${new Date(o.delivery.signedAt).toLocaleString('zh-CN', { hour12: false })} ${esc(o.delivery.signName)} 签收` : ''}
+        ${o.delivery.status === 'signed' || o.delivery.status === 'exception' ? `<button class="btn btn-sm btn-ghost" style="margin-left:8px" onclick="closeModal();viewSigning(${o.id})">查看配送记录</button>` : ''}</p>`
+        : (o.status === 'paid' || o.status === 'shipped' ? `<button class="btn btn-primary" style="width:100%;margin-top:14px" onclick="closeModal();openAssign([${o.id}])">派单给司机</button>` : '')}
       ${o.express ? `<p style="font-size:12.5px;margin-top:8px"><b>物流：</b>${esc(o.express.company)} ${esc(o.express.no)}</p>` : ''}
       ${o.remark ? `<p style="font-size:12.5px;margin-top:8px"><b>备注：</b>${esc(o.remark)}</p>` : ''}
       ${o.paymentMethod === 'monthly' && o.paymentStatus !== 'settled' && o.status !== 'cancelled' ? `<button class="btn btn-primary" style="width:100%;margin-top:14px" onclick="settleOrder(${o.id})">登记月结回款</button>` : ''}
@@ -935,6 +941,229 @@ window.saveSettings = async () => {
   } catch (e) { toast(e.message); }
 };
 
+/* ---------------- 配送调度 ---------------- */
+const DELIVERY_LABEL = {
+  unassigned: ['待派单', 'b-gold'], assigned: ['待装车', 'b-blue'],
+  delivering: ['配送中', 'b-green'], signed: ['已签收', 'b-gray'], exception: ['异常', 'b-red']
+};
+function deliveryPill(st) {
+  const x = DELIVERY_LABEL[st] || [st, 'b-gray'];
+  return `<span class="badge ${x[1]}">${x[0]}</span>`;
+}
+function todayStr() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+async function renderDispatch(page) {
+  const tab = S.tab.dispatch || 'board';
+  if (tab === 'drivers') return renderDrivers(page);
+  const day = S.cache.dDay || todayStr();
+  const qs = new URLSearchParams({ date: day });
+  if (S.cache.dDriver) qs.set('driverId', S.cache.dDriver);
+  const d = await api('/api/admin/dispatch?' + qs.toString());
+  const st = d.stats;
+  const sel = S.cache.dSel || [];
+  page.innerHTML = setTabs('dispatch', [['board', '今日调度'], ['drivers', '司机管理']], 'board') + `
+    <div class="toolbar">
+      <input id="dDay" type="date" value="${day}" style="width:158px" onchange="dispatchDayChange(this.value)">
+      <select id="dDriver" onchange="dispatchDriverChange(this.value)">
+        <option value="">全部司机</option>
+        ${d.drivers.map(x => `<option value="${x.id}"${S.cache.dDriver === x.id ? ' selected' : ''}>${esc(x.name)}（${esc(x.driverCode || '')}）</option>`).join('')}
+      </select>
+      <button class="btn btn-sm btn-ghost" onclick="renderPage()">刷新</button>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-primary" onclick="openAssign(${JSON.stringify(sel).replace(/"/g, '&quot;')})">批量派单${sel.length ? `（${sel.length}）` : ''}</button>
+    </div>
+    <div class="kpi-grid k5">
+      <div class="kpi"><div class="label"><i>📋</i>待派单</div><b>${st.unassigned}</b><small>已付款未派车</small></div>
+      <div class="kpi"><div class="label"><i>📦</i>待装车</div><b>${st.assigned}</b><small>已派单未出发</small></div>
+      <div class="kpi"><div class="label"><i>🚚</i>配送中</div><b>${st.delivering}</b><small>路上未签收</small></div>
+      <div class="kpi"><div class="label"><i>✅</i>已签收</div><b>${st.signed}</b><small>回款 ${money(st.signedAmount)}</small></div>
+      <div class="kpi"><div class="label"><i>⚠️</i>异常</div><b>${st.exception}</b><small>待后台处理</small></div>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <div class="panel-head" style="padding:16px 18px 0"><h3>配送任务</h3><span class="sub">${day} · 共 ${d.list.length} 单</span></div>
+      <div style="overflow-x:auto"><table class="dp-list"><thead><tr>
+        <th style="width:34px"><input type="checkbox" onclick="toggleAllDispatch(this.checked)"></th>
+        <th>订单</th><th>客户</th><th>收货地址</th><th>件数 / 金额</th><th>司机</th><th>配送状态</th><th style="text-align:right">操作</th>
+      </tr></thead>
+      <tbody>${d.list.map(o => {
+        const stt = o.delivery.status;
+        const cust = o.customer || {};
+        const addr = o.address || {};
+        const dv = o.delivery;
+        const canPick = stt === 'unassigned' || stt === 'assigned';
+        return `<tr>
+          <td>${canPick ? `<input type="checkbox" ${sel.includes(o.id) ? 'checked' : ''} onclick="toggleDispatch(${o.id}, this.checked)">` : ''}</td>
+          <td><b>${esc(o.orderNo)}</b><br><small class="muted">${esc(o.paymentMethod === 'monthly' ? '月结' : '已付款')}</small></td>
+          <td>${esc(cust.company || addr.name || '-')}<br><small class="muted">${esc(addr.name || '')} ${esc(addr.phone || '')}</small></td>
+          <td style="min-width:180px"><small class="muted">${esc(addr.region || '')} ${esc(addr.detail || '')}</small></td>
+          <td>${o.qty} 件<br><small class="muted">${money(o.pay)}</small></td>
+          <td>${dv.driverName ? esc(dv.driverName) : '<span class="muted">未派</span>'}${dv.assignedAt ? `<br><small class="muted">${new Date(dv.assignedAt).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>` : ''}</td>
+          <td>${deliveryPill(stt)}${dv.exception && stt === 'exception' ? `<br><small class="muted" style="color:#c0392b">${esc(dv.exception.typeText)}</small>` : ''}${stt === 'signed' ? `<br><small class="muted">${esc(dv.signName)} · ${new Date(dv.signedAt).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>` : ''}</td>
+          <td style="text-align:right">
+            ${stt === 'unassigned' ? `<button class="btn btn-sm btn-primary" onclick="openAssign([${o.id}])">派单</button>` : ''}
+            ${stt === 'assigned' || stt === 'delivering' ? `<button class="btn btn-sm btn-ghost" onclick="openAssign([${o.id}])">改派</button>` : ''}
+            ${stt === 'signed' ? `<button class="btn btn-sm btn-ghost" onclick="viewSigning(${o.id})">签收单</button>` : ''}
+            ${stt === 'exception' ? `<button class="btn btn-sm btn-ghost" onclick="viewSigning(${o.id})">处理</button>` : ''}
+            <button class="btn btn-sm btn-ghost" onclick="viewOrder(${o.id})">详情</button>
+          </td>
+        </tr>`;
+      }).join('') || '<tr><td colspan="8"><div class="empty">今日没有配送任务</div></td></tr>'}</tbody></table></div>
+    </div>
+    <p class="muted" style="font-size:12.5px;margin-top:12px">派单口径：已付款（或月结待发货）订单可派车；司机在手机端「装车出发」后进入配送中，签收后订单自动转为已完成。</p>`;
+  S.cache.dispatchList = d.list;
+}
+window.dispatchDayChange = v => { S.cache.dDay = v; renderPage(); };
+window.dispatchDriverChange = v => { S.cache.dDriver = v; renderPage(); };
+window.toggleDispatch = (id, on) => {
+  const sel = S.cache.dSel || [];
+  S.cache.dSel = on ? Array.from(new Set(sel.concat(id))) : sel.filter(x => x !== id);
+  renderPage();
+};
+window.toggleAllDispatch = on => {
+  const list = S.cache.dispatchList || [];
+  S.cache.dSel = on ? list.filter(o => ['unassigned', 'assigned'].includes(o.delivery.status)).map(o => o.id) : [];
+  renderPage();
+};
+
+window.openAssign = async ids => {
+  const orderIds = Array.isArray(ids) ? ids : [];
+  const cache = S.cache.dispatchList || [];
+  const picks = orderIds.map(x => cache.find(o => o.id === x)).filter(Boolean);
+  const d = await api('/api/admin/drivers');
+  const active = d.list.filter(x => x.active);
+  if (!active.length) return openModal(`<h3>派单</h3><p class="muted">还没有可用的司机账号，请先到「司机管理」新增。</p>
+    <button class="btn btn-primary" onclick="closeModal();go('dispatch');S.tab.dispatch='drivers';renderPage()">去新增司机</button>`);
+  openModal(`<h3>派单给司机</h3>
+    <p class="muted">本次派单 ${orderIds.length} 单</p>
+    ${picks.length ? `<div class="dp-pick">${picks.map(x => `<div><b>${esc(x.orderNo)}</b> · ${esc((x.customer || {}).company || '')} · ${x.qty} 件 · ${money(x.pay)}</div>`).join('')}</div>` : ''}
+    <div class="driver-pick" id="driverPick">
+      ${active.map((x, i) => `<label class="driver-item"><input type="radio" name="dpDriver" value="${x.id}" ${i === 0 ? 'checked' : ''}>
+        <div><b>${esc(x.name)}</b> <small class="muted">${esc(x.driverCode || '')}</small><br>
+        <small class="muted">${esc(x.vehicle || '未登记车辆')} · 手上 ${x.pending} 单</small></div></label>`).join('')}
+    </div>
+    <button class="btn btn-primary" style="width:100%;margin-top:14px" onclick='doAssign(${JSON.stringify(orderIds)})'>确认派单</button>`);
+};
+window.doAssign = async orderIds => {
+  const el = document.querySelector('#driverPick input[name="dpDriver"]:checked');
+  if (!el) return toast('请选择司机');
+  const driverId = el.value;
+  try {
+    if (orderIds.length === 1) await api('/api/admin/orders/' + orderIds[0] + '/assign', { method: 'POST', body: { driverId } });
+    else {
+      const r = await api('/api/admin/dispatch/assign', { method: 'POST', body: { orderIds, driverId } });
+      if (r.skipped && r.skipped.length) toast(`已派 ${r.assigned} 单，${r.skipped.length} 单状态不符已跳过`);
+    }
+    S.cache.dSel = [];
+    closeModal(); toast('派单成功'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+window.viewSigning = async id => {
+  let o = (S.cache.dispatchList || []).find(x => x.id === id);
+  if (!o || !o.delivery) {
+    try {
+      const d = await api('/api/admin/orders?status=all');
+      o = d.list.find(x => x.id === id) || o;
+    } catch { }
+  }
+  if (!o || !o.delivery) return toast('该订单还没有配送记录');
+  const dv = o.delivery;
+  const photos = dv.photos || [];
+  const ex = dv.exception;
+  openModal(`<h3>${esc(o.orderNo)} 配送记录</h3>
+    <p class="muted">${esc((o.customer || {}).company || '')} · ${deliveryPill(dv.status)}</p>
+    <table style="font-size:12.5px;margin-top:12px">
+      <tr><td>司机</td><td style="text-align:right">${esc(dv.driverName || '—')}</td></tr>
+      <tr><td>派单时间</td><td style="text-align:right">${dv.assignedAt ? new Date(dv.assignedAt).toLocaleString('zh-CN', { hour12: false }) : '—'}</td></tr>
+      ${dv.signedAt ? `<tr><td>签收时间</td><td style="text-align:right">${new Date(dv.signedAt).toLocaleString('zh-CN', { hour12: false })}</td></tr>
+      <tr><td>签收人</td><td style="text-align:right"><b>${esc(dv.signName || '—')}</b></td></tr>` : ''}
+      ${dv.signNote ? `<tr><td>签收备注</td><td style="text-align:right">${esc(dv.signNote)}</td></tr>` : ''}
+    </table>
+    ${ex ? `<div class="credit-note" style="margin-top:12px">异常：${esc(ex.typeText || '')} · ${esc(ex.note || '')}<br><small>${ex.handled ? '已处理' : '待处理'} · ${new Date(ex.at).toLocaleString('zh-CN', { hour12: false })}</small></div>` : ''}
+    ${(photos.length || (ex && (ex.photos || []).length)) ? `<div class="ph-grid">${[].concat(photos, (ex && ex.photos) || []).map(p => `<img src="${esc(p)}" onclick="window.open(this.src)">`).join('')}</div>` : '<p class="muted" style="font-size:12.5px;margin-top:12px">没有留证照片</p>'}
+    ${dv.status === 'exception' ? `<div style="display:flex;gap:8px;margin-top:14px">
+      <button class="btn btn-ghost" style="flex:1" onclick="resolveDispatch(${o.id},'resend')">重新安排配送</button>
+      <button class="btn btn-danger" style="flex:1" onclick="resolveDispatch(${o.id},'cancel')">取消订单</button></div>` : ''}`);
+};
+window.resolveDispatch = async (id, action) => {
+  if (action === 'cancel') {
+    openModal(`<h3>取消订单</h3>
+      <p class="muted">取消后会归还该订单占用的批次库存，订单转为已取消且不可恢复。</p>
+      <div style="display:flex;gap:10px;margin-top:16px">
+        <button class="btn btn-ghost" style="flex:1" onclick="closeModal()">再想想</button>
+        <button class="btn btn-danger" style="flex:1" onclick="doDispatchCancel(${id})">确认取消</button>
+      </div>`);
+    return;
+  }
+  try {
+    await api('/api/admin/orders/' + id + '/dispatch', { method: 'POST', body: { action } });
+    closeModal(); toast('已重新安排'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.doDispatchCancel = async id => {
+  try {
+    await api('/api/admin/orders/' + id + '/dispatch', { method: 'POST', body: { action: 'cancel' } });
+    closeModal(); toast('订单已取消'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+/* ---- 司机管理 ---- */
+async function renderDrivers(page) {
+  const d = await api('/api/admin/drivers');
+  page.innerHTML = setTabs('dispatch', [['board', '今日调度'], ['drivers', '司机管理']], 'drivers') + `
+    <div class="toolbar">
+      <span class="muted" style="font-size:12.5px">共 ${d.list.length} 位司机</span>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-primary" onclick="editDriver()">＋ 新增司机</button>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table><thead><tr><th>司机</th><th>手机号</th><th>车辆</th><th>待配送</th><th>今日签收</th><th>累计签收</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${d.list.map(x => `<tr>
+        <td><b>${esc(x.name)}</b><br><small class="muted">${esc(x.driverCode || '')}</small></td>
+        <td>${esc(x.phone)}</td>
+        <td>${esc(x.vehicle || '—')}</td>
+        <td>${x.pending} 单${x.current && x.current.length ? `<br><small class="muted">${x.current.map(c => c.orderNo.slice(-5)).join(' / ')}</small>` : ''}</td>
+        <td>${x.todaySigned} 单<br><small class="muted">${money(x.todayAmount)}</small></td>
+        <td>${x.signed}</td>
+        <td><span class="badge ${x.active ? 'b-green' : 'b-gray'}">${x.active ? '在职' : '已停用'}</span></td>
+        <td style="text-align:right">
+          <button class="btn btn-sm btn-ghost" onclick='editDriver(${JSON.stringify(x).replace(/'/g, "&#39;")})'>编辑</button>
+          <button class="btn btn-sm btn-ghost" onclick="toggleDriver('${x.id}',${!x.active})">${x.active ? '停用' : '启用'}</button>
+        </td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">还没有司机，先新增一位</div></td></tr>'}</tbody></table>
+    </div>
+    <p class="muted" style="font-size:12.5px;margin-top:12px">司机用手机号登录 /driver 页面接单，管理端派单后即出现在司机的「待配送」列表。</p>`;
+}
+window.editDriver = driver => {
+  const x = driver || {};
+  openModal(`<h3>${x.id ? '编辑司机' : '新增司机'}</h3>
+    <div class="field"><label>姓名</label><input id="dvName" value="${esc(x.name || '')}" placeholder="如：司机老王"></div>
+    <div class="field"><label>手机号（登录账号）</label><input id="dvPhone" value="${esc(x.phone || '')}" placeholder="11 位手机号"></div>
+    <div class="field"><label>车辆</label><input id="dvVehicle" value="${esc(x.vehicle || '')}" placeholder="如：粤G·D8972"></div>
+    <div class="field"><label>工号</label><input id="dvCode" value="${esc(x.driverCode || '')}" placeholder="留空自动生成"></div>
+    <div class="field"><label>${x.id ? '重置密码（留空不改）' : '初始密码'}</label><input id="dvPwd" value="${x.id ? '' : '123456'}" placeholder="至少 6 位"></div>
+    <button class="btn btn-primary" style="width:100%" onclick="saveDriver('${x.id || ''}')">保存</button>`);
+};
+window.saveDriver = async id => {
+  const body = {
+    name: $('#dvName').value.trim(), phone: $('#dvPhone').value.trim(),
+    vehicle: $('#dvVehicle').value.trim(), driverCode: $('#dvCode').value.trim()
+  };
+  const pwd = $('#dvPwd').value.trim();
+  if (pwd) body.password = pwd;
+  try {
+    if (id) await api('/api/admin/drivers/' + id, { method: 'PUT', body });
+    else await api('/api/admin/drivers', { method: 'POST', body });
+    closeModal(); toast('已保存'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.toggleDriver = async (id, active) => {
+  try { await api('/api/admin/drivers/' + id + '/status', { method: 'POST', body: { active } }); toast(active ? '已启用' : '已停用'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+
 /* ---------------- 启动 ---------------- */
 (async () => {
   if (!S.token) { $('#loginGate').hidden = false; return; }
@@ -947,3 +1176,6 @@ window.saveSettings = async () => {
     $('#loginGate').hidden = false;
   }
 })();
+
+
+
