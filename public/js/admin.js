@@ -41,7 +41,8 @@ const MENU = [
   ['marketing', '🎟️', '营销中心'],
   ['members', '👥', '会员管理'],
   ['sales', '👔', '业务员管理'],
-  ['settings', '⚙️', '店铺设置']
+  ['settings', '⚙️', '店铺设置'],
+  ['system', '🛡️', '系统管理']
 ];
 const TITLES = {
   dashboard: ['数据看板', '今日经营概览与近 7 日销售趋势'],
@@ -52,7 +53,8 @@ const TITLES = {
   marketing: ['营销中心', '七套促销工具：返货款金、满额赠品、组合套餐、临期特惠、等级价、现结立减、复购券'],
   members: ['会员管理', '查看会员消费与订单情况'],
   sales: ['业务员管理', '业务团队、客户归属与业绩'],
-  settings: ['店铺设置', '店铺基础信息与首页轮播']
+  settings: ['店铺设置', '店铺基础信息与首页轮播'],
+  system: ['系统管理', '操作日志与子账号权限']
 };
 const STATUS_TEXT = { pending: '待付款', paid: '待发货', shipped: '已发货', completed: '已完成', cancelled: '已取消' };
 function orderStatusText(o) {
@@ -90,7 +92,10 @@ function enterAdmin() {
   go(S.page);
 }
 function buildNav() {
-  $('#sideNav').innerHTML = MENU.map(([k, ico, name]) => `<a href="javascript:;" data-k="${k}" class="${S.page === k ? 'on' : ''}"><span class="ico">${ico}</span>${name}</a>`).join('');
+  const perms = Array.isArray(S.user && S.user.perms) ? S.user.perms : null;
+  const items = MENU.filter(([k]) => !perms || perms.includes(k));
+  if (!items.some(([k]) => k === S.page)) S.page = items.length ? items[0][0] : 'dashboard';
+  $('#sideNav').innerHTML = items.map(([k, ico, name]) => `<a href="javascript:;" data-k="${k}" class="${S.page === k ? 'on' : ''}"><span class="ico">${ico}</span>${name}</a>`).join('');
   document.querySelectorAll('#sideNav a').forEach(a => a.onclick = () => go(a.dataset.k));
 }
 
@@ -121,54 +126,138 @@ async function renderPage() {
     else if (S.page === 'members') await renderMembers(page);
     else if (S.page === 'sales') await renderSales(page);
     else if (S.page === 'settings') await renderSettings(page);
+    else if (S.page === 'system') await renderSystem(page);
   } catch (e) {
     page.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
-    if (String(e.message).includes('权限')) { S.token = ''; localStorage.removeItem('hy_admin_token'); setTimeout(() => location.reload(), 800); }
+    if (String(e.message) === '无管理权限' || e.message === '请先登录') { S.token = ''; localStorage.removeItem('hy_admin_token'); setTimeout(() => location.reload(), 800); }
   }
 }
 
-/* ---------------- 数据看板 ---------------- */
+/* ---------------- 数据看板（经营驾驶舱） ---------------- */
+const DASH_PRESETS = [['today', '今日'], ['7', '近 7 日'], ['30', '近 30 日'], ['month', '本月'], ['custom', '自定义']];
+function pad2(n) { return String(n).padStart(2, '0'); }
+function ymd(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+function dashRange() {
+  const preset = S.cache.dashRange || '30';
+  const now = new Date();
+  const to = ymd(now);
+  if (preset === 'today') return { from: to, to };
+  if (preset === '7') return { from: ymd(new Date(Date.now() - 6 * 864e5)), to };
+  if (preset === '30') return { from: ymd(new Date(Date.now() - 29 * 864e5)), to };
+  if (preset === 'month') return { from: ymd(new Date(now.getFullYear(), now.getMonth(), 1)), to };
+  return { from: S.cache.dashFrom || ymd(new Date(Date.now() - 29 * 864e5)), to: S.cache.dashTo || to };
+}
 async function renderDashboard(page) {
-  const d = await api('/api/admin/overview');
-  const c = d.cards;
-  const maxSales = Math.max(1, ...d.trend.map(t => t.sales));
-  const catMax = Math.max(1, ...d.catSales.map(c2 => c2.amount));
+  const range = dashRange();
+  const [ins, ov] = await Promise.all([
+    api(`/api/admin/insight?from=${range.from}&to=${range.to}`),
+    api('/api/admin/overview')
+  ]);
+  const k = ins.kpi, t = ins.todos;
+  const maxSales = Math.max(1, ...ins.trend.map(x => x.sales));
+  const catMax = Math.max(1, ...ins.cats.map(x => x.amount));
   const catColors = ['#0f6b57', '#2f9a7d', '#6cb9a1', '#b8924a', '#c9a55f', '#a9b3ad'];
+  const rLabel = ins.range.from === ins.range.to ? ins.range.from : `${ins.range.from} ~ ${ins.range.to}`;
+
   page.innerHTML = `
-    <div class="kpi-grid">
-      <div class="kpi"><div class="label"><i>💰</i>今日销售额</div><b>${money(c.todaySales)}</b><small>累计 ${money(c.totalSales)}</small></div>
-      <div class="kpi"><div class="label"><i>🧾</i>今日订单</div><b>${c.todayOrders}</b><small>累计 ${c.totalOrders} 笔订单</small></div>
-      <div class="kpi"><div class="label"><i>🚚</i>待发货</div><b>${c.pendingShip}</b><small>待付款 ${c.pendingPay} 笔</small></div>
-      <div class="kpi"><div class="label"><i>⚠️</i>库存预警</div><b>${c.lowStock}</b><small>近效期 ${c.expiringBatches || 0} 批 · 过期 ${c.expiredQty || 0} 件</small></div>
+    <div class="toolbar">
+      <div class="seg">${DASH_PRESETS.map(([v, n]) => `<button class="${(S.cache.dashRange || '30') === v ? 'on' : ''}" onclick="dashPreset('${v}')">${n}</button>`).join('')}</div>
+      ${(S.cache.dashRange === 'custom') ? `<input type="date" id="dashFrom" value="${ins.range.from}"><span class="muted">至</span><input type="date" id="dashTo" value="${ins.range.to}"><button class="btn btn-sm btn-ghost" onclick="dashApply()">应用</button>` : ''}
+      <span class="grow"></span><span class="muted" style="font-size:12.5px">统计区间 ${rLabel} · 按已付款订单计</span>
     </div>
+
+    <div class="kpi-grid kpi-4">
+      <div class="kpi"><div class="label"><i>💰</i>销售额</div><b>${money(k.sales)}</b><small>成本 ${money(k.cost)}</small></div>
+      <div class="kpi"><div class="label"><i>📈</i>毛利</div><b>${money(k.gross)}</b><small>毛利率 ${k.grossRate}%</small></div>
+      <div class="kpi"><div class="label"><i>🧾</i>订单数</div><b>${k.orders}</b><small>客单价 ${money(k.aov)}</small></div>
+      <div class="kpi"><div class="label"><i>👥</i>成交客户</div><b>${k.customers}</b><small>新增 ${k.newCustomers} 家 · 复购率 ${k.repeatRate}%</small></div>
+    </div>
+
+    <div class="panel todo-panel">
+      <div class="panel-head" style="margin-bottom:10px"><h3>今日待办</h3><span class="sub">点数字直接进入对应处理页</span></div>
+      <div class="todo-grid">
+        <a href="javascript:;" onclick="goTab('orders','paid')"><b>${t.pendingShip}</b><span>待发货</span></a>
+        <a href="javascript:;" onclick="goTab('orders','pending')"><b>${t.pendingPay}</b><span>待付款</span></a>
+        <a href="javascript:;" onclick="goTab('orders','monthly')"><b>${t.monthlyOverdue}</b><span>月结超期未结</span></a>
+        <a href="javascript:;" onclick="goTab('inventory','ledger')"><b>${t.expiring}</b><span>近效期批次</span></a>
+        <a href="javascript:;" onclick="goTab('dispatch','board')"><b>${t.dispatchException}</b><span>配送异常</span></a>
+        <a href="javascript:;" onclick="goTab('inventory','stock')"><b>${t.lowStock}</b><span>库存偏低</span></a>
+      </div>
+    </div>
+
     <div class="grid-2">
       <div class="panel">
-        <div class="panel-head"><h3>近 7 日销售趋势</h3><span class="sub">按支付金额统计</span></div>
+        <div class="panel-head"><h3>销售与毛利趋势</h3><span class="sub">${ins.range.days <= 31 ? '按日' : '按月'} · 柱高为销售额</span></div>
         <div class="chart">
-          ${d.trend.map(t => `<div class="bar-wrap"><div class="bar" style="height:${Math.round(t.sales / maxSales * 100)}%"><span class="val">${t.sales ? Math.round(t.sales) : ''}</span></div><span class="day">${t.date}</span></div>`).join('')}
+          ${ins.trend.map(x => `<div class="bar-wrap" title="销售额 ${x.sales} 元 / 毛利 ${x.gross} 元">
+            <div class="bar" style="height:${Math.max(2, Math.round(x.sales / maxSales * 100))}%"><span class="val">${x.sales ? Math.round(x.sales) : ''}</span></div>
+            <span class="day">${x.label}</span></div>`).join('') || '<div class="empty">区间内暂无订单</div>'}
         </div>
+        <div class="trend-foot">毛利合计 <b>${money(k.gross)}</b> · 日均销售 <b>${money(ins.range.days ? k.sales / ins.range.days : 0)}</b></div>
       </div>
       <div class="panel">
-        <div class="panel-head"><h3>分类销售占比</h3></div>
+        <div class="panel-head"><h3>品类结构与毛利</h3></div>
         <div class="donut">
-          ${d.catSales.map((x, i) => `<div class="donut-row"><span class="dot" style="background:${catColors[i % 6]}"></span><span class="name">${esc(x.name)}</span><span class="val">${money(x.amount)}</span></div>
+          ${ins.cats.map((x, i) => `<div class="donut-row"><span class="dot" style="background:${catColors[i % 6]}"></span><span class="name">${esc(x.name)}</span><span class="val">${money(x.amount)} <small class="muted">毛利 ${money(x.gross)}</small></span></div>
             <div class="progress" style="grid-column:1/-1"><i style="width:${Math.round(x.amount / catMax * 100)}%;background:${catColors[i % 6]}"></i></div>`).join('')}
         </div>
       </div>
     </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head"><h3>客户消费 TOP8</h3><span class="sub">按区间内实付金额</span></div>
+        <table><thead><tr><th>客户</th><th>订单</th><th>金额</th><th>毛利</th><th>复购</th></tr></thead>
+        <tbody>${ins.topCustomers.map(x => `<tr><td><b>${esc(x.name)}</b><br><small class="muted">${esc(x.phone)}</small></td><td>${x.orders}</td><td class="price">${money(x.amount)}</td><td>${money(x.gross)}</td><td>${x.repeat ? '<span class="badge b-green">是</span>' : '<span class="badge b-gray">首单</span>'}</td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">区间内暂无成交</div></td></tr>'}</tbody></table>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>业务员业绩</h3><span class="sub">按订单归属统计</span></div>
+        <table><thead><tr><th>业务员</th><th>订单</th><th>金额</th><th>毛利</th></tr></thead>
+        <tbody>${ins.salesRank.map(x => `<tr><td>${esc(x.name)}</td><td>${x.orders}</td><td class="price">${money(x.amount)}</td><td>${money(x.gross)}</td></tr>`).join('') || '<tr><td colspan="4"><div class="empty">区间内暂无业绩</div></td></tr>'}</tbody></table>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head"><h3>商品毛利 TOP10</h3><span class="sub">按区间内毛利贡献</span></div>
+        <table><thead><tr><th>商品</th><th>销量</th><th>销售额</th><th>毛利</th><th>毛利率</th></tr></thead>
+        <tbody>${ins.productMargins.map(x => `<tr><td>${esc(x.name)}</td><td>${x.qty}</td><td>${money(x.amount)}</td><td class="price">${money(x.gross)}</td><td>${x.rate}%</td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">区间内暂无销售</div></td></tr>'}</tbody></table>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>低毛利预警</h3><span class="sub">按当前售价与成本计算</span></div>
+        <table><thead><tr><th>商品</th><th>售价</th><th>成本</th><th>毛利</th><th>毛利率</th></tr></thead>
+        <tbody>${ins.lowMargin.map(x => `<tr><td>${esc(x.name)}</td><td>${money(x.price)}</td><td>${money(x.cost)}</td><td>${money(x.gross)}</td><td><span class="badge ${x.rate < 10 ? 'b-red' : x.rate < 20 ? 'b-gold' : 'b-gray'}">${x.rate}%</span></td></tr>`).join('')}</tbody></table>
+      </div>
+    </div>
+
     <div class="grid-2">
       <div class="panel">
         <div class="panel-head"><h3>最新订单</h3><a class="btn btn-sm btn-ghost" href="javascript:;" onclick="go('orders')">全部订单</a></div>
         <table><thead><tr><th>订单号</th><th>收货人</th><th>金额</th><th>状态</th><th>下单时间</th></tr></thead>
-        <tbody>${d.recent.map(o => `<tr><td>${o.orderNo}</td><td>${esc((o.address || {}).name || '-')}</td><td class="price">${money(o.pay)}</td><td><span class="badge ${orderBadgeClass(o)}">${orderStatusText(o)}</span></td><td class="muted">${new Date(o.createdAt).toLocaleString('zh-CN', { hour12: false })}</td></tr>`).join('')}</tbody></table>
+        <tbody>${ov.recent.map(o => `<tr><td>${o.orderNo}</td><td>${esc((o.address || {}).name || '-')}</td><td class="price">${money(o.pay)}</td><td><span class="badge ${orderBadgeClass(o)}">${orderStatusText(o)}</span></td><td class="muted">${new Date(o.createdAt).toLocaleString('zh-CN', { hour12: false })}</td></tr>`).join('')}</tbody></table>
       </div>
       <div class="panel">
-        <div class="panel-head"><h3>热销商品 TOP5</h3></div>
-        <table><thead><tr><th>商品</th><th>单价</th><th>销量</th><th>库存</th></tr></thead>
-        <tbody>${d.top.map(p => `<tr><td><div class="goods-cell"><img src="${p.img}"><div>${esc(p.name)}</div></div></td><td>${money(p.price)}</td><td>${p.sales}</td><td>${p.stock}</td></tr>`).join('')}</tbody></table>
+        <div class="panel-head"><h3>热销商品 TOP5</h3><span class="sub">累计销量</span></div>
+        <table><thead><tr><th>商品</th><th>单价</th><th>毛利/件</th><th>销量</th><th>库存</th></tr></thead>
+        <tbody>${ov.top.map(p => {
+          const gross = Number(p.price || 0) - Number(p.cost || 0);
+          return `<tr><td><div class="goods-cell"><img src="${p.img}"><div>${esc(p.name)}</div></div></td><td>${money(p.price)}</td><td>${money(gross)}</td><td>${p.sales}</td><td>${p.stock}</td></tr>`;
+        }).join('')}</tbody></table>
       </div>
     </div>`;
 }
+window.dashPreset = v => {
+  S.cache.dashRange = v;
+  if (v !== 'custom') { S.cache.dashFrom = ''; S.cache.dashTo = ''; }
+  renderPage();
+};
+window.dashApply = () => {
+  S.cache.dashRange = 'custom';
+  S.cache.dashFrom = $('#dashFrom').value;
+  S.cache.dashTo = $('#dashTo').value;
+  renderPage();
+};
+window.goTab = (page, tab) => { S.tab[page] = tab; go(page); };
 
 /* ---------------- 商品管理 ---------------- */
 async function renderProducts(page) {
@@ -178,6 +267,25 @@ async function renderProducts(page) {
   if (S.cache.pCat) qs.set('cat', S.cache.pCat);
   const d = await api('/api/admin/products?' + qs.toString());
   S.cache.products = d;
+  const status = S.cache.pStatus || '';
+  const sort = S.cache.pSort || 'default';
+  const grossOf = p => Number(p.price || 0) - Number(p.cost || 0);
+  const rateOf = p => Number(p.price) > 0 ? grossOf(p) / Number(p.price) : 0;
+  let rows = d.list.slice();
+  if (status) rows = rows.filter(p => p.status === status);
+  const sorters = {
+    rate_asc: (a, b) => rateOf(a) - rateOf(b),
+    gross_desc: (a, b) => grossOf(b) - grossOf(a),
+    sales_desc: (a, b) => Number(b.sales) - Number(a.sales),
+    stock_asc: (a, b) => Number(a.stock) - Number(b.stock),
+    price_desc: (a, b) => Number(b.price) - Number(a.price)
+  };
+  if (sorters[sort]) rows.sort(sorters[sort]);
+  const size = 15;
+  const totalPages = Math.max(1, Math.ceil(rows.length / size));
+  const pageNo = Math.min(Math.max(1, Number(S.cache.pPage || 1)), totalPages);
+  const view = rows.slice((pageNo - 1) * size, pageNo * size);
+  const sel = S.cache.pSel || [];
   if (tab === 'cats') {
     page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理']], 'cats') + `
       <div class="panel">
@@ -193,30 +301,176 @@ async function renderProducts(page) {
   page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理']], 'list') + `
     <div class="toolbar">
       <input id="pKeyword" placeholder="搜索商品名称" value="${esc(S.cache.pKeyword || '')}">
-      <select id="pCat"><option value="">全部分类</option>${d.categories.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+      <select id="pCat"><option value="">全部分类</option>${d.categories.map(c => `<option value="${c.id}" ${S.cache.pCat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <select id="pStatus"><option value="">全部状态</option><option value="on" ${status === 'on' ? 'selected' : ''}>在售</option><option value="off" ${status === 'off' ? 'selected' : ''}>已下架</option></select>
+      <select id="pSort">
+        <option value="default" ${sort === 'default' ? 'selected' : ''}>默认排序</option>
+        <option value="rate_asc" ${sort === 'rate_asc' ? 'selected' : ''}>毛利率从低到高</option>
+        <option value="gross_desc" ${sort === 'gross_desc' ? 'selected' : ''}>毛利额从高到低</option>
+        <option value="sales_desc" ${sort === 'sales_desc' ? 'selected' : ''}>销量从高到低</option>
+        <option value="stock_asc" ${sort === 'stock_asc' ? 'selected' : ''}>库存从低到高</option>
+        <option value="price_desc" ${sort === 'price_desc' ? 'selected' : ''}>售价从高到低</option>
+      </select>
       <button class="btn btn-sm btn-ghost" onclick="searchProducts()">查询</button>
       <span class="grow"></span>
+      <button class="btn btn-sm btn-ghost" onclick="importProducts()">批量导入</button>
+      <button class="btn btn-sm btn-ghost" onclick="exportProducts()">导出 CSV</button>
       <button class="btn btn-sm btn-primary" onclick="editProduct()">＋ 新增商品</button>
     </div>
+    <div class="stat-strip">
+      <span>商品 <b>${d.summary.count}</b></span>
+      <span>在售 <b>${d.summary.onSale}</b></span>
+      <span>库存件数 <b>${d.summary.stockQty}</b></span>
+      <span>库存成本 <b>${money(d.summary.stockCost)}</b></span>
+      <span>库存售价 <b>${money(d.summary.stockSale)}</b></span>
+      <span>潜在毛利 <b class="good">${money(d.summary.stockSale - d.summary.stockCost)}</b></span>
+    </div>
+    <div class="batch-bar" id="pBatchBar"><span class="sel-text">已选 0 项</span>
+      <button class="btn btn-sm btn-ghost" onclick="batchProduct('on')">批量上架</button>
+      <button class="btn btn-sm btn-ghost" onclick="batchProduct('off')">批量下架</button>
+      <button class="btn btn-sm btn-ghost" onclick="openBatchValue('price')">批量调价</button>
+      <button class="btn btn-sm btn-ghost" onclick="openBatchValue('cost')">批量改成本</button>
+      <button class="btn btn-sm btn-ghost" onclick="clearProductSel()">取消选择</button>
+    </div>
     <div class="panel" style="padding:0;overflow:hidden">
-      <table><thead><tr><th>商品</th><th>分类</th><th>价格</th><th>库存</th><th>销量</th><th>规格数</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
-      <tbody>${d.list.map(p => `<tr>
+      <table><thead><tr><th style="width:36px"><input type="checkbox" id="pAll" onclick="toggleAllProducts(this.checked)"></th><th>商品</th><th>分类</th><th>售价 / 划线价</th><th>成本</th><th>毛利</th><th>库存</th><th>销量</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${view.map(p => {
+        const gross = Number(p.price || 0) - Number(p.cost || 0);
+        const rate = Number(p.price) > 0 ? Math.round(gross / Number(p.price) * 1000) / 10 : 0;
+        return `<tr>
+        <td><input type="checkbox" class="pck" data-id="${p.id}" ${sel.includes(p.id) ? 'checked' : ''} onclick="toggleProductSel('${p.id}', this.checked)"></td>
         <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b><br><small class="muted">${esc(p.sub)}</small></div></div></td>
         <td>${esc((d.categories.find(c => c.id === p.catId) || {}).name || '-')}</td>
         <td><span class="price">${money(p.price)}</span><br><small class="muted" style="text-decoration:line-through">${money(p.marketPrice)}</small></td>
+        <td>${money(p.cost)}</td>
+        <td><b>${money(gross)}</b><br><span class="badge ${rate < 10 ? 'b-red' : rate < 20 ? 'b-gold' : 'b-green'}">${rate}%</span></td>
         <td>${p.stock}${p.stock < 100 ? ' <span class="badge b-red">偏低</span>' : ''}</td>
         <td>${p.sales}</td>
-        <td>${p.specs.length}</td>
         <td><span class="badge ${p.status === 'on' ? 'b-green' : 'b-gray'}">${p.status === 'on' ? '在售' : '已下架'}</span></td>
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="editProduct('${p.id}')">编辑</button>
           <button class="btn btn-sm btn-ghost" onclick="toggleProduct('${p.id}','${p.status}')">${p.status === 'on' ? '下架' : '上架'}</button>
           <button class="btn btn-sm btn-danger" onclick="delProduct('${p.id}')">删除</button></td>
-      </tr>`).join('') || '<tr><td colspan="8"><div class="empty">暂无商品</div></td></tr>'}</tbody></table>
+      </tr>`;
+      }).join('') || '<tr><td colspan="10"><div class="empty">暂无商品</div></td></tr>'}</tbody></table>
+      <div class="pager"><span class="muted">共 ${rows.length} 条 · 第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
+        <button class="btn btn-sm btn-ghost" ${pageNo <= 1 ? 'disabled' : ''} onclick="productPage(${pageNo - 1})">上一页</button>
+        <button class="btn btn-sm btn-ghost" ${pageNo >= totalPages ? 'disabled' : ''} onclick="productPage(${pageNo + 1})">下一页</button>
+      </div>
     </div>`;
-  $('#pCat').value = S.cache.pCat || '';
-  window.searchProducts = () => { S.cache.pKeyword = $('#pKeyword').value.trim(); S.cache.pCat = $('#pCat').value; renderPage(); };
+  const bar = $('#pBatchBar');
+  const paintSel = () => {
+    if (!bar) return;
+    bar.querySelector('.sel-text').textContent = `已选 ${sel.length} 项`;
+    bar.classList.toggle('on', sel.length > 0);
+  };
+  paintSel();
+  window.searchProducts = () => {
+    S.cache.pKeyword = $('#pKeyword').value.trim();
+    S.cache.pCat = $('#pCat').value;
+    S.cache.pStatus = $('#pStatus').value;
+    S.cache.pSort = $('#pSort').value;
+    S.cache.pPage = 1;
+    renderPage();
+  };
   page.querySelector('#pKeyword').onkeydown = e => { if (e.key === 'Enter') searchProducts(); };
+  page.querySelector('#pStatus').onchange = () => { S.cache.pStatus = $('#pStatus').value; S.cache.pPage = 1; renderPage(); };
+  page.querySelector('#pSort').onchange = () => { S.cache.pSort = $('#pSort').value; S.cache.pPage = 1; renderPage(); };
+  window.__paintSel = paintSel;
 }
+
+window.productPage = n => { S.cache.pPage = n; renderPage(); };
+window.toggleProductSel = (id, checked) => {
+  const sel = S.cache.pSel || (S.cache.pSel = []);
+  const i = sel.indexOf(id);
+  if (checked && i < 0) sel.push(id);
+  if (!checked && i >= 0) sel.splice(i, 1);
+  const all = $('#pAll');
+  const boxes = [...document.querySelectorAll('.pck')];
+  if (all) all.checked = boxes.length > 0 && boxes.every(b => b.checked);
+  if (window.__paintSel) window.__paintSel();
+};
+window.toggleAllProducts = checked => {
+  const boxes = [...document.querySelectorAll('.pck')];
+  S.cache.pSel = checked ? boxes.map(b => b.dataset.id) : [];
+  boxes.forEach(b => { b.checked = checked; });
+  const all = $('#pAll');
+  if (all) all.checked = checked;
+  if (window.__paintSel) window.__paintSel();
+};
+window.clearProductSel = () => {
+  S.cache.pSel = [];
+  document.querySelectorAll('.pck').forEach(b => { b.checked = false; });
+  const all = $('#pAll'); if (all) all.checked = false;
+  if (window.__paintSel) window.__paintSel();
+};
+window.batchProduct = async action => {
+  const ids = S.cache.pSel || [];
+  if (!ids.length) return toast('请先勾选商品');
+  if (action === 'off' && !confirm(`确定下架 ${ids.length} 个商品？下架后前台不可购买。`)) return;
+  try {
+    const r = await api('/api/admin/products/batch', { method: 'POST', body: { ids, action } });
+    toast(`已处理 ${r.updated} 个商品`);
+    S.cache.pSel = []; renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.openBatchValue = kind => {
+  const ids = S.cache.pSel || [];
+  if (!ids.length) return toast('请先勾选商品');
+  const isPrice = kind === 'price';
+  openModal(`<h3>批量${isPrice ? '调价' : '修改成本'}（${ids.length} 个商品）</h3>
+    <div class="field"><label>调整方式</label>
+      <select id="bvMode"><option value="pct">按比例调整（%）</option><option value="set">统一定额（元）</option></select></div>
+    <div class="field"><label id="bvLabel">调整幅度（正数上调、负数下调）</label><input id="bvValue" type="number" step="0.01" placeholder="如 5 表示上调 5%，-10 表示下调 10%"></div>
+    <p class="muted" style="font-size:12px">${isPrice ? '改售价会同步调整各规格价格，划线价不会低于新售价。' : '改成本只影响毛利统计，不影响前台售价。'}</p>
+    <button class="btn btn-primary" style="margin-top:12px" onclick="doBatchValue('${kind}')">确认执行</button>`);
+  $('#bvMode').onchange = () => {
+    const pct = $('#bvMode').value === 'pct';
+    $('#bvLabel').textContent = pct ? '调整幅度（正数上调、负数下调）' : (isPrice ? '统一售价（元）' : '统一成本（元）');
+  };
+};
+window.doBatchValue = async kind => {
+  const ids = S.cache.pSel || [];
+  const mode = $('#bvMode').value;
+  const value = Number($('#bvValue').value);
+  if (!ids.length) return toast('请先勾选商品');
+  if (!Number.isFinite(value) || value === 0) return toast('请输入有效数值');
+  try {
+    const r = await api('/api/admin/products/batch', { method: 'POST', body: { ids, action: kind, mode, value } });
+    closeModal(); toast(`已更新 ${r.updated} 个商品`); S.cache.pSel = []; renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.exportProducts = async () => {
+  try {
+    const res = await fetch('/api/admin/products/export', { headers: { Authorization: 'Bearer ' + S.token } });
+    if (!res.ok) throw new Error('导出失败，请重新登录后重试');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `商品清单_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click(); URL.revokeObjectURL(url);
+    toast('已导出 CSV');
+  } catch (e) { toast(e.message); }
+};
+window.importProducts = () => {
+  openModal(`<h3>批量导入商品</h3>
+    <p class="muted" style="font-size:12.5px">按表头导入，可先「导出 CSV」拿到模板。表头需包含：商品名称、售价；可选：商品ID、分类、成本价、库存、状态。带商品ID或同名商品会被更新，其余为新增。</p>
+    <div class="field" style="margin-top:12px"><label>选择 CSV 文件</label><input type="file" id="impFile" accept=".csv,text/csv"></div>
+    <div class="field"><label>或直接粘贴内容</label><textarea id="impText" rows="8" placeholder="商品名称,分类,售价,成本价,库存&#10;布洛芬缓释胶囊,家庭常备,19.9,14.3,320"></textarea></div>
+    <button class="btn btn-primary" onclick="doImportProducts()">开始导入</button>`);
+  $('#impFile').onchange = async () => {
+    const f = $('#impFile').files && $('#impFile').files[0];
+    if (!f) return;
+    $('#impText').value = await f.text();
+  };
+};
+window.doImportProducts = async () => {
+  const csv = $('#impText').value.trim();
+  if (!csv) return toast('请选择文件或粘贴内容');
+  try {
+    const r = await api('/api/admin/products/import', { method: 'POST', body: { csv } });
+    closeModal(); toast(`导入完成：新增 ${r.created}、更新 ${r.updated}、跳过 ${r.skipped}`); renderPage();
+  } catch (e) { toast(e.message); }
+};
 
 window.toggleProduct = async (id, status) => {
   await api('/api/admin/products/' + id + '/status', { method: 'POST', body: { status: status === 'on' ? 'off' : 'on' } });
@@ -240,6 +494,10 @@ window.editProduct = id => {
     <div class="row2">
       <div class="field"><label>售价（元）</label><input id="fPrice" type="number" step="0.01" value="${p.price}"></div>
       <div class="field"><label>划线价（元）</label><input id="fMarket" type="number" step="0.01" value="${p.marketPrice}"></div>
+    </div>
+    <div class="row2">
+      <div class="field"><label>成本价（元）</label><input id="fCost" type="number" step="0.01" value="${p.cost == null ? '' : p.cost}" placeholder="用于毛利统计"><small class="muted" id="fGap">—</small></div>
+      <div class="field"><label>成本更新时间</label><input value="${p.costUpdatedAt ? new Date(p.costUpdatedAt).toLocaleString('zh-CN', { hour12: false }) : '—'}" readonly></div>
     </div>
     <div class="row2">
       <div class="field"><label>总库存</label><input id="fStock" type="number" value="${p.stock}"></div>
@@ -290,6 +548,7 @@ window.saveProduct = async id => {
   const body = {
     name: $('#fName').value.trim(), sub: $('#fSub').value.trim(), catId: $('#fCat').value,
     price: Number($('#fPrice').value), marketPrice: Number($('#fMarket').value), stock: Number($('#fStock').value),
+    cost: $('#fCost').value === '' ? null : Number($('#fCost').value),
     img: $('#fImg').value.trim(), status: $('#fStatus').value,
     tags: $('#fTags').value.split(',').map(s => s.trim()).filter(Boolean),
     specs: $('#fSpecs').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [n, pr, st] = l.split('|'); return { name: n, price: Number(pr || 0), stock: Number(st || 0) }; })
@@ -320,15 +579,49 @@ async function renderOrders(page) {
   if (tab === 'statement') return renderStatements(page);
   const qs = new URLSearchParams({ status: tab });
   if (S.cache.oKeyword) qs.set('keyword', S.cache.oKeyword);
+  if (S.cache.oFrom) qs.set('from', S.cache.oFrom);
+  if (S.cache.oTo) qs.set('to', S.cache.oTo);
   const d = await api('/api/admin/orders?' + qs.toString());
+  S.cache.ordersList = d.list;
+  const sort = S.cache.oSort || 'time_desc';
+  const sorters = {
+    time_desc: (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
+    time_asc: (a, b) => new Date(a.createdAt) - new Date(b.createdAt),
+    pay_desc: (a, b) => b.pay - a.pay,
+    pay_asc: (a, b) => a.pay - b.pay
+  };
+  const rows = d.list.slice().sort(sorters[sort]);
+  const size = 20;
+  const totalPages = Math.max(1, Math.ceil(rows.length / size));
+  const pageNo = Math.min(Math.max(1, Number(S.cache.oPage || 1)), totalPages);
+  const view = rows.slice((pageNo - 1) * size, pageNo * size);
+  const sel = S.cache.oSel || [];
+  const sum = rows.reduce((s, o) => s + o.pay, 0);
   page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['shipped', '已发货'], ['completed', '已完成']], tab) + `
     <div class="toolbar">
-      <input id="oKeyword" placeholder="搜索订单号 / 收货人" value="${esc(S.cache.oKeyword || '')}"><button class="btn btn-sm btn-ghost" onclick="searchOrders()">查询</button>
-      <span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.list.length} 笔订单</span>
+      <input id="oKeyword" placeholder="搜索订单号 / 收货人" value="${esc(S.cache.oKeyword || '')}">
+      <input type="date" id="oFrom" value="${esc(S.cache.oFrom || '')}"><span class="muted">至</span>
+      <input type="date" id="oTo" value="${esc(S.cache.oTo || '')}">
+      <select id="oSort">
+        <option value="time_desc" ${sort === 'time_desc' ? 'selected' : ''}>下单时间最新</option>
+        <option value="time_asc" ${sort === 'time_asc' ? 'selected' : ''}>下单时间最早</option>
+        <option value="pay_desc" ${sort === 'pay_desc' ? 'selected' : ''}>金额从高到低</option>
+        <option value="pay_asc" ${sort === 'pay_asc' ? 'selected' : ''}>金额从低到高</option>
+      </select>
+      <button class="btn btn-sm btn-ghost" onclick="searchOrders()">查询</button>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-ghost" onclick="exportOrders()">导出 CSV</button>
+      <span class="muted" style="font-size:12.5px">共 ${rows.length} 笔 · ${money(sum)}</span>
+    </div>
+    <div class="batch-bar" id="oBatchBar"><span class="sel-text">已选 0 单</span>
+      <button class="btn btn-sm btn-ghost" onclick="batchShipOrders()">批量发货</button>
+      <button class="btn btn-sm btn-ghost" onclick="printPicking()">打印拣货单</button>
+      <button class="btn btn-sm btn-ghost" onclick="clearOrderSel()">取消选择</button>
     </div>
     <div class="panel" style="padding:0;overflow:hidden">
-      <table><thead><tr><th>订单号</th><th>商品</th><th>收货人</th><th>金额</th><th>状态</th><th>下单时间</th><th style="text-align:right">操作</th></tr></thead>
-      <tbody>${d.list.map(o => `<tr>
+      <table><thead><tr><th style="width:36px"><input type="checkbox" id="oAll" onclick="toggleAllOrders(this.checked)"></th><th>订单号</th><th>商品</th><th>收货人</th><th>金额</th><th>状态</th><th>下单时间</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${view.map(o => `<tr>
+        <td><input type="checkbox" class="ock" data-id="${o.id}" ${sel.includes(o.id) ? 'checked' : ''} onclick="toggleOrderSel(${o.id}, this.checked)"></td>
         <td><b>${o.orderNo}</b><br><small class="muted">${o.items.reduce((s, i) => s + i.qty, 0)} 件</small></td>
         <td><div class="goods-cell"><img src="${o.items[0].img}"><div>${esc(o.items[0].name)}${o.items.length > 1 ? `<br><small class="muted">等 ${o.items.length} 种</small>` : ''}</div></div></td>
         <td>${esc((o.address || {}).name || '-')}<br><small class="muted">${esc((o.address || {}).phone || '')}</small>${o.salesName ? `<br><small class="muted">业务员 ${esc(o.salesName)}</small>` : ''}</td>
@@ -339,14 +632,109 @@ async function renderOrders(page) {
           <button class="btn btn-sm btn-ghost" onclick="viewOrder(${o.id})">详情</button>
           ${o.status === 'paid' ? `<button class="btn btn-sm btn-primary" onclick="shipOrder(${o.id})">发货</button>` : ''}
           ${o.paymentMethod === 'monthly' && o.paymentStatus !== 'settled' && o.status !== 'cancelled' ? `<button class="btn btn-sm btn-primary" onclick="settleOrder(${o.id})">登记回款</button>` : ''}
-        </td></tr>`).join('') || '<tr><td colspan="7"><div class="empty">暂无订单</div></td></tr>'}</tbody></table>
+        </td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">暂无订单</div></td></tr>'}</tbody></table>
+      <div class="pager"><span class="muted">第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
+        <button class="btn btn-sm btn-ghost" ${pageNo <= 1 ? 'disabled' : ''} onclick="orderPage(${pageNo - 1})">上一页</button>
+        <button class="btn btn-sm btn-ghost" ${pageNo >= totalPages ? 'disabled' : ''} onclick="orderPage(${pageNo + 1})">下一页</button>
+      </div>
     </div>`;
+  const bar = $('#oBatchBar');
+  const paint = () => {
+    if (!bar) return;
+    bar.querySelector('.sel-text').textContent = `已选 ${sel.length} 单`;
+    bar.classList.toggle('on', sel.length > 0);
+  };
+  paint();
+  window.__paintOrderSel = paint;
   window.searchOrders = () => {
     S.cache.oKeyword = $('#oKeyword').value.trim();
+    S.cache.oFrom = $('#oFrom').value;
+    S.cache.oTo = $('#oTo').value;
+    S.cache.oSort = $('#oSort').value;
+    S.cache.oPage = 1;
     renderPage();
   };
   page.querySelector('#oKeyword').onkeydown = e => { if (e.key === 'Enter') searchOrders(); };
+  page.querySelector('#oSort').onchange = () => { S.cache.oSort = $('#oSort').value; renderPage(); };
 }
+
+window.orderPage = n => { S.cache.oPage = n; renderPage(); };
+window.toggleOrderSel = (id, checked) => {
+  const sel = S.cache.oSel || (S.cache.oSel = []);
+  const i = sel.indexOf(id);
+  if (checked && i < 0) sel.push(id);
+  if (!checked && i >= 0) sel.splice(i, 1);
+  const all = $('#oAll'), boxes = [...document.querySelectorAll('.ock')];
+  if (all) all.checked = boxes.length > 0 && boxes.every(b => b.checked);
+  if (window.__paintOrderSel) window.__paintOrderSel();
+};
+window.toggleAllOrders = checked => {
+  const boxes = [...document.querySelectorAll('.ock')];
+  S.cache.oSel = checked ? boxes.map(b => Number(b.dataset.id)) : [];
+  boxes.forEach(b => { b.checked = checked; });
+  const all = $('#oAll'); if (all) all.checked = checked;
+  if (window.__paintOrderSel) window.__paintOrderSel();
+};
+window.clearOrderSel = () => {
+  S.cache.oSel = [];
+  document.querySelectorAll('.ock').forEach(b => { b.checked = false; });
+  const all = $('#oAll'); if (all) all.checked = false;
+  if (window.__paintOrderSel) window.__paintOrderSel();
+};
+window.batchShipOrders = async () => {
+  const ids = S.cache.oSel || [];
+  if (!ids.length) return toast('请先勾选订单');
+  if (!confirm(`将 ${ids.length} 笔订单批量发货？仅「待发货」状态会处理，其余自动跳过。`)) return;
+  try {
+    const r = await api('/api/admin/orders/batch-ship', { method: 'POST', body: { ids, company: '顺丰速运' } });
+    toast(`已发货 ${r.shipped} 单${r.skipped.length ? `，跳过 ${r.skipped.length} 单` : ''}`);
+    S.cache.oSel = []; renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.exportOrders = async () => {
+  const qs = new URLSearchParams({ status: S.tab.orders || 'all' });
+  if (S.cache.oFrom) qs.set('from', S.cache.oFrom);
+  if (S.cache.oTo) qs.set('to', S.cache.oTo);
+  try {
+    const res = await fetch('/api/admin/orders/export?' + qs.toString(), { headers: { Authorization: 'Bearer ' + S.token } });
+    if (!res.ok) throw new Error('导出失败，请重新登录后重试');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `订单清单_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click(); URL.revokeObjectURL(url);
+    toast('已导出 CSV');
+  } catch (e) { toast(e.message); }
+};
+window.printPicking = () => {
+  const ids = (S.cache.oSel || []).slice();
+  const all = S.cache.ordersList || [];
+  const list = ids.length ? all.filter(o => ids.includes(o.id)) : all.slice(0, 1);
+  if (!list.length) return toast('请先勾选订单');
+  const lines = [];
+  list.forEach(o => (o.items || []).forEach(i => {
+    const allocs = (i.allocs && i.allocs.length) ? i.allocs : [null];
+    allocs.forEach(a => lines.push({
+      orderNo: o.orderNo, name: i.name, spec: i.spec, qty: a ? a.qty : i.qty,
+      batchNo: a ? (a.batchNo || '-') : '-', expire: a ? (a.expireDate || '-') : '-'
+    }));
+  }));
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>拣货单</title>
+<style>@page{size:A4;margin:14mm}body{font-family:"Microsoft YaHei",sans-serif;color:#222;font-size:12.5px}
+h1{font-size:19px;text-align:center;letter-spacing:4px;margin:0 0 4px}.sub{text-align:center;color:#666;font-size:12px;margin-bottom:12px}
+table{width:100%;border-collapse:collapse}th,td{border:1px solid #bbb;padding:6px 8px}th{background:#f5f7f6}
+.c{text-align:center}.r{text-align:right}.tip{margin-top:18px;font-size:11.5px;color:#777;border-top:1px dashed #ccc;padding-top:8px}
+</style></head><body>
+<h1>拣货单</h1><div class="sub">共 ${list.length} 张订单 · ${lines.length} 个品项 · 打印时间 ${new Date().toLocaleString('zh-CN', { hour12: false })}</div>
+<table><thead><tr><th style="width:18%">订单号</th><th style="width:30%">品名</th><th style="width:20%">规格</th><th style="width:10%">批号</th><th style="width:12%">有效期至</th><th style="width:6%">数量</th><th style="width:8%">已拣</th></tr></thead>
+<tbody>${lines.map((x, i) => `<tr><td>${i === 0 || lines[i - 1].orderNo !== x.orderNo ? x.orderNo : ''}</td><td>${x.name}</td><td>${x.spec}</td><td>${x.batchNo}</td><td>${x.expire}</td><td class="c">${x.qty}</td><td></td></tr>`).join('')}</tbody></table>
+<div class="tip">拣货人（签字）：____________　　复核人（签字）：____________　　日期：____________<br>按批号先进先出拣货，核对品名、规格、数量与效期后签字。</div>
+</body></html>`;
+  const w = window.open('', '_blank');
+  if (!w) return toast('浏览器拦截了打印窗口，请允许弹出窗口');
+  w.document.write(html); w.document.close(); w.focus();
+  setTimeout(() => w.print(), 350);
+};
 
 window.viewOrder = id => {
   api('/api/admin/orders?status=all').then(({ list }) => {
@@ -1041,18 +1429,86 @@ window.saveFreight = async () => {
 async function renderMembers(page) {
   const d = await api('/api/admin/users');
   S.cache.members = d.list;
+  const kw = S.cache.mKeyword || '';
+  const role = S.cache.mRole || 'user';
+  let rows = d.list.filter(u => (role === 'all' ? true : u.role === role));
+  if (kw) rows = rows.filter(u => String(u.name).includes(kw) || String(u.phone).includes(kw) || String(u.company || '').includes(kw));
+  const sort = S.cache.mSort || 'amount_desc';
+  const sorters = {
+    amount_desc: (a, b) => b.amount - a.amount,
+    orders_desc: (a, b) => b.orderCount - a.orderCount,
+    recent_desc: (a, b) => new Date(b.lastOrderAt || 0) - new Date(a.lastOrderAt || 0),
+    created_desc: (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+  };
+  rows.sort(sorters[sort]);
+  const size = 20;
+  const totalPages = Math.max(1, Math.ceil(rows.length / size));
+  const pageNo = Math.min(Math.max(1, Number(S.cache.mPage || 1)), totalPages);
+  const view = rows.slice((pageNo - 1) * size, pageNo * size);
+  const users = d.list.filter(u => u.role === 'user');
+  const withOrders = users.filter(u => u.orderCount > 0).length;
+  const repeat = users.filter(u => u.orderCount >= 2).length;
+  const totalAmount = users.reduce((s, u) => s + u.amount, 0);
   page.innerHTML = `
+    <div class="stat-strip">
+      <span>客户账号 <b>${users.length}</b></span>
+      <span>有成交 <b>${withOrders}</b></span>
+      <span>复购客户 <b>${repeat}</b></span>
+      <span>累计消费 <b class="good">${money(totalAmount)}</b></span>
+      <span>复购率 <b>${withOrders ? Math.round(repeat / withOrders * 1000) / 10 : 0}%</b></span>
+    </div>
+    <div class="toolbar">
+      <input id="mKeyword" placeholder="搜索单位 / 联系人 / 手机号" value="${esc(kw)}">
+      <select id="mRole"><option value="user" ${role === 'user' ? 'selected' : ''}>仅客户</option><option value="all" ${role === 'all' ? 'selected' : ''}>全部账号</option><option value="sales" ${role === 'sales' ? 'selected' : ''}>业务员</option></select>
+      <select id="mSort">
+        <option value="amount_desc" ${sort === 'amount_desc' ? 'selected' : ''}>累计消费最高</option>
+        <option value="orders_desc" ${sort === 'orders_desc' ? 'selected' : ''}>订单数最多</option>
+        <option value="recent_desc" ${sort === 'recent_desc' ? 'selected' : ''}>最近下单</option>
+        <option value="created_desc" ${sort === 'created_desc' ? 'selected' : ''}>注册时间最新</option>
+      </select>
+      <button class="btn btn-sm btn-ghost" onclick="searchMembers()">查询</button>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-ghost" onclick="exportMembers()">导出 CSV</button>
+    </div>
     <div class="panel" style="padding:0;overflow:hidden">
-      <div class="panel-head" style="padding:18px 22px"><h3>会员列表</h3><span class="sub">共 ${d.list.length} 个账号</span></div>
-      <table><thead><tr><th>会员</th><th>手机号</th><th>角色</th><th>订单数</th><th>累计消费</th><th>积分</th><th>账期</th><th>注册时间</th></tr></thead>
-      <tbody>${d.list.map(u => `<tr>
-        <td><div class="goods-cell"><div style="width:34px;height:34px;border-radius:50%;background:#eaf5f0;color:#0f6b57;display:flex;align-items:center;justify-content:center">${esc(u.name.slice(0, 1))}</div><b>${esc(u.name)}</b></div></td>
+      <table><thead><tr><th>会员</th><th>手机号</th><th>角色</th><th>订单数</th><th>累计消费</th><th>货款金</th><th>积分</th><th>账期</th><th>最近下单</th><th>注册时间</th></tr></thead>
+      <tbody>${view.map(u => `<tr>
+        <td><div class="goods-cell"><div style="width:34px;height:34px;border-radius:50%;background:#eaf5f0;color:#0f6b57;display:flex;align-items:center;justify-content:center">${esc(String(u.name || '?').slice(0, 1))}</div><div><b>${esc(u.name)}</b>${u.company ? `<br><small class="muted">${esc(u.company)}</small>` : ''}</div></div></td>
         <td>${u.phone}</td><td><span class="badge ${u.role === 'admin' ? 'b-gold' : (u.role === 'sales' ? 'b-blue' : 'b-green')}">${u.role === 'admin' ? '管理员' : (u.role === 'sales' ? '业务员' : '会员')}</span>${u.role === 'user' ? `<br><small class="muted">${esc(u.salesName || '未分配业务员')}</small>` : ''}</td>
-        <td>${u.orderCount}</td><td class="price">${money(u.amount)}</td><td>${u.points}</td>
+        <td>${u.orderCount}${u.orderCount >= 2 ? ' <span class="badge b-green">复购</span>' : ''}</td>
+        <td class="price">${money(u.amount)}</td><td>${money(u.fund || 0)}</td><td>${u.points}</td>
         <td>${u.role === 'user' ? (u.monthlyEnabled ? `<span class="badge b-green">月结</span><br><small class="credit-text">可用 ${money(u.creditAvailable)} / ${money(u.creditLimit)} · ${u.creditDays}天</small>` : '<span class="badge b-gray">现款</span>') + `<br><button class="btn btn-sm btn-ghost" onclick="openCredit('${u.id}')">设置</button>` : '-'}</td>
-        <td class="muted">${new Date(u.createdAt).toLocaleDateString('zh-CN')}</td></tr>`).join('')}</tbody></table>
+        <td class="muted">${u.lastOrderAt ? new Date(u.lastOrderAt).toLocaleDateString('zh-CN') : '—'}</td>
+        <td class="muted">${new Date(u.createdAt).toLocaleDateString('zh-CN')}</td></tr>`).join('') || '<tr><td colspan="10"><div class="empty">暂无会员</div></td></tr>'}</tbody></table>
+      <div class="pager"><span class="muted">共 ${rows.length} 条 · 第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
+        <button class="btn btn-sm btn-ghost" ${pageNo <= 1 ? 'disabled' : ''} onclick="memberPage(${pageNo - 1})">上一页</button>
+        <button class="btn btn-sm btn-ghost" ${pageNo >= totalPages ? 'disabled' : ''} onclick="memberPage(${pageNo + 1})">下一页</button>
+      </div>
     </div>`;
+  window.searchMembers = () => {
+    S.cache.mKeyword = $('#mKeyword').value.trim();
+    S.cache.mRole = $('#mRole').value;
+    S.cache.mSort = $('#mSort').value;
+    S.cache.mPage = 1;
+    renderPage();
+  };
+  page.querySelector('#mKeyword').onkeydown = e => { if (e.key === 'Enter') searchMembers(); };
+  page.querySelector('#mRole').onchange = () => { S.cache.mRole = $('#mRole').value; S.cache.mPage = 1; renderPage(); };
+  page.querySelector('#mSort').onchange = () => { S.cache.mSort = $('#mSort').value; renderPage(); };
 }
+window.memberPage = n => { S.cache.mPage = n; renderPage(); };
+window.exportMembers = async () => {
+  try {
+    const res = await fetch('/api/admin/users/export', { headers: { Authorization: 'Bearer ' + S.token } });
+    if (!res.ok) throw new Error('导出失败，请重新登录后重试');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `客户名单_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click(); URL.revokeObjectURL(url);
+    toast('已导出 CSV');
+  } catch (e) { toast(e.message); }
+};
 
 window.openCredit = id => {
   const u = (S.cache.members || []).find(x => x.id === id);
@@ -1735,3 +2191,119 @@ window.toggleDriver = async (id, active) => {
 
 
 
+
+/* ---------------- 系统管理 ---------------- */
+const ACTION_TEXT = {
+  'auth.login': '登录后台', 'product.create': '新增商品', 'product.update': '编辑商品', 'product.delete': '删除商品',
+  'product.status': '上下架', 'product.batch': '批量改商品', 'product.import': '导入商品',
+  'order.ship': '订单发货', 'order.batchShip': '批量发货', 'order.settle': '登记回款', 'funds.adjust': '调整货款金',
+  'customer.tier': '调整客户等级', 'settings.update': '改店铺设置', 'account.create': '新增子账号',
+  'account.update': '修改子账号', 'account.delete': '删除子账号'
+};
+const MENU_TEXT = {
+  dashboard: '数据看板', products: '商品管理', orders: '订单管理', dispatch: '配送调度', inventory: '库存管理',
+  marketing: '营销中心', members: '会员管理', sales: '业务员管理', settings: '店铺设置', system: '系统管理'
+};
+async function renderSystem(page) {
+  const tab = S.tab.system || 'logs';
+  if (tab === 'accounts') return renderAccounts(page);
+  const qs = new URLSearchParams();
+  if (S.cache.logAction) qs.set('action', S.cache.logAction);
+  if (S.cache.logKeyword) qs.set('keyword', S.cache.logKeyword);
+  if (S.cache.logFrom) qs.set('from', S.cache.logFrom);
+  if (S.cache.logTo) qs.set('to', S.cache.logTo);
+  qs.set('limit', '200');
+  const d = await api('/api/admin/logs?' + qs.toString());
+  const actions = ['', 'product', 'product.batch', 'product.import', 'order', 'funds', 'customer', 'settings', 'account', 'auth'];
+  page.innerHTML = setTabs('system', [['logs', '操作日志'], ['accounts', '子账号']], 'logs') + `
+    <div class="toolbar">
+      <input id="logKeyword" placeholder="搜索操作内容 / 操作人" value="${esc(S.cache.logKeyword || '')}">
+      <select id="logAction">
+        <option value="">全部动作</option>
+        ${actions.filter(Boolean).map(a => `<option value="${a}" ${S.cache.logAction === a ? 'selected' : ''}>${a === 'auth' ? '登录' : a === 'order' ? '订单' : a === 'product' ? '商品' : a === 'funds' ? '货款金' : a === 'customer' ? '客户' : a === 'settings' ? '设置' : a === 'account' ? '子账号' : a}</option>`).join('')}
+      </select>
+      <input type="date" id="logFrom" value="${esc(S.cache.logFrom || '')}"><span class="muted">至</span><input type="date" id="logTo" value="${esc(S.cache.logTo || '')}">
+      <button class="btn btn-sm btn-ghost" onclick="searchLogs()">查询</button>
+      <span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.total} 条，显示最近 ${d.list.length} 条</span>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table><thead><tr><th style="width:160px">时间</th><th style="width:110px">操作人</th><th style="width:110px">动作</th><th>内容</th></tr></thead>
+      <tbody>${d.list.map(x => `<tr>
+        <td class="muted">${new Date(x.time).toLocaleString('zh-CN', { hour12: false })}</td>
+        <td>${esc(x.userName || '系统')}</td>
+        <td><span class="badge b-blue">${esc(ACTION_TEXT[x.action] || x.action)}</span></td>
+        <td>${esc(x.detail || '')}</td></tr>`).join('') || '<tr><td colspan="4"><div class="empty">暂无操作日志</div></td></tr>'}</tbody></table>
+    </div>`;
+  window.searchLogs = () => {
+    S.cache.logKeyword = $('#logKeyword').value.trim();
+    S.cache.logAction = $('#logAction').value;
+    S.cache.logFrom = $('#logFrom').value;
+    S.cache.logTo = $('#logTo').value;
+    renderPage();
+  };
+  page.querySelector('#logKeyword').onkeydown = e => { if (e.key === 'Enter') searchLogs(); };
+  page.querySelector('#logAction').onchange = () => searchLogs();
+}
+async function renderAccounts(page) {
+  const d = await api('/api/admin/accounts');
+  S.cache.accounts = d.list;
+  const me = S.user || {};
+  page.innerHTML = setTabs('system', [['logs', '操作日志'], ['accounts', '子账号']], 'accounts') + `
+    <div class="toolbar">
+      <span class="muted" style="font-size:12.5px">超级管理员拥有全部权限；子账号只看到被授权的菜单，后端接口同步校验。</span>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-primary" onclick="openAccount()">＋ 新增子账号</button>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table><thead><tr><th>账号</th><th>手机号</th><th>权限范围</th><th>状态</th><th>创建时间</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${d.list.map(a => `<tr>
+        <td><b>${esc(a.name)}</b>${a.id === me.id ? ' <span class="badge b-gold">当前登录</span>' : ''}${a.primary ? ' <span class="badge b-green">超管</span>' : ''}</td>
+        <td>${a.phone}</td>
+        <td>${a.perms ? a.perms.map(k => `<span class="badge b-gray" style="margin-right:4px">${esc(MENU_TEXT[k] || k)}</span>`).join('') : '<span class="badge b-green">全部菜单</span>'}</td>
+        <td><span class="badge ${a.active ? 'b-green' : 'b-red'}">${a.active ? '启用' : '停用'}</span></td>
+        <td class="muted">${new Date(a.createdAt).toLocaleDateString('zh-CN')}</td>
+        <td style="text-align:right">
+          <button class="btn btn-sm btn-ghost" onclick="openAccount('${a.id}')">编辑</button>
+          ${a.id === me.id || a.id === 'u1' ? '' : `<button class="btn btn-sm btn-ghost" onclick="toggleAccount('${a.id}', ${a.active})">${a.active ? '停用' : '启用'}</button><button class="btn btn-sm btn-danger" onclick="delAccount('${a.id}')">删除</button>`}
+        </td></tr>`).join('')}</tbody></table>
+    </div>`;
+}
+window.openAccount = id => {
+  const a = id ? (S.cache.accounts || []).find(x => x.id === id) : { name: '', phone: '', perms: null };
+  const primary = !id ? false : (a.perms === null);
+  openModal(`<h3>${id ? '编辑子账号' : '新增子账号'}</h3>
+    <div class="row2">
+      <div class="field"><label>账号名称</label><input id="acName" value="${esc(a.name || '')}" placeholder="如 仓库管理员"></div>
+      <div class="field"><label>手机号（登录账号）</label><input id="acPhone" value="${esc(a.phone || '')}" ${id ? 'readonly' : ''} placeholder="11 位手机号"></div>
+    </div>
+    <div class="field"><label>${id ? '重置密码（留空则不修改）' : '登录密码'}</label><input id="acPwd" type="password" placeholder="至少 6 位"></div>
+    <div class="field"><label>菜单权限</label>
+      <label class="credit-switch"><input type="checkbox" id="acAll" ${primary ? 'checked' : ''} ${a.id === 'u1' ? 'disabled' : ''}> 全部菜单（超级管理员）</label>
+      <div id="acPerms" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px">
+        ${Object.keys(MENU_TEXT).map(k => `<label class="credit-switch" style="font-weight:400"><input type="checkbox" class="acPerm" value="${k}" ${(!primary && (a.perms || []).includes(k)) ? 'checked' : ''} ${primary ? 'disabled' : ''}> ${MENU_TEXT[k]}</label>`).join('')}
+      </div>
+    </div>
+    <button class="btn btn-primary" style="margin-top:12px" onclick="saveAccount(${id ? `'${id}'` : 'null'})">保存</button>`);
+  $('#acAll').onchange = () => {
+    const on = $('#acAll').checked;
+    document.querySelectorAll('.acPerm').forEach(c => { c.checked = on; c.disabled = on; });
+  };
+};
+window.saveAccount = async id => {
+  const perms = $('#acAll').checked ? null : [...document.querySelectorAll('.acPerm')].filter(c => c.checked).map(c => c.value);
+  const body = { name: $('#acName').value.trim(), password: $('#acPwd').value || undefined, perms };
+  try {
+    if (id) await api('/api/admin/accounts/' + id, { method: 'PUT', body });
+    else await api('/api/admin/accounts', { method: 'POST', body: { ...body, phone: $('#acPhone').value.trim() } });
+    closeModal(); toast('已保存'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.toggleAccount = async (id, active) => {
+  try { await api('/api/admin/accounts/' + id, { method: 'PUT', body: { active: !active } }); toast('状态已更新'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+window.delAccount = async id => {
+  if (!confirm('删除后该账号将无法登录，确定删除？')) return;
+  try { await api('/api/admin/accounts/' + id, { method: 'DELETE' }); toast('已删除'); renderPage(); }
+  catch (e) { toast(e.message); }
+};

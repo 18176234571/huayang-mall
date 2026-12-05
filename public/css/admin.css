@@ -234,3 +234,31 @@ td.table-ops .btn{margin-left:6px}
 .shift-item:hover{border-color:#bcd8cd}
 .shift-item input{accent-color:#0f6b57}
 .shift-item.is-off{color:#c0392b}
+
+/* ---------- 驾驶舱 / 列表效率（本轮新增） ---------- */
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff}
+.seg button{height:34px;padding:0 14px;font-size:12.5px;color:#5a6a63;border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button.on{background:var(--green);color:#fff}
+.kpi-grid.kpi-4{grid-template-columns:repeat(4,1fr)}
+.todo-panel{margin-bottom:16px}
+.todo-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.todo-grid a{display:flex;flex-direction:column;gap:2px;padding:12px 14px;border:1px solid var(--line);border-radius:11px;background:#fbfdfc;transition:.16s}
+.todo-grid a:hover{border-color:var(--green);background:#f3f9f6}
+.todo-grid a b{font-size:20px;color:var(--green);line-height:1.2}
+.todo-grid a span{font-size:12px;color:var(--muted)}
+.trend-foot{margin-top:12px;font-size:12.5px;color:var(--muted);border-top:1px dashed var(--line);padding-top:10px}
+.trend-foot b{color:var(--ink)}
+.stat-strip{display:flex;flex-wrap:wrap;gap:18px;background:#fff;border:1px solid var(--line);border-radius:11px;padding:12px 18px;margin-bottom:14px;font-size:12.5px;color:var(--muted)}
+.stat-strip b{color:var(--ink);font-size:15px;margin-left:4px}
+.stat-strip b.good{color:var(--green)}
+.batch-bar{display:none;align-items:center;gap:8px;flex-wrap:wrap;background:#f1f8f4;border:1px solid #cfe6da;border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:12.5px}
+.batch-bar.on{display:flex}
+.batch-bar .sel-text{color:var(--green);font-weight:600;margin-right:4px}
+.pager{display:flex;align-items:center;gap:8px;padding:12px 16px;border-top:1px solid var(--line);font-size:12.5px}
+.pager .grow{flex:1}
+.pager button[disabled]{opacity:.45;cursor:not-allowed}
+@media (max-width:1280px){
+  .kpi-grid.kpi-4{grid-template-columns:repeat(2,1fr)}
+  .todo-grid{grid-template-columns:repeat(3,1fr)}
+}

@@ -360,6 +360,51 @@ if (!Array.isArray(db.recharges)) { db.recharges = []; payDirty = true; }
 db.users.forEach(u => { if (!u.bindings || typeof u.bindings !== 'object') { u.bindings = {}; payDirty = true; } });
 if (payDirty) save();
 
+/* ------------------------------------------------------------------ 成本毛利 / 操作日志 / 子账号 */
+/* 商品成本价：用于计算毛利，缺省按售价 72% 估一个采购价，后台可逐条修正 */
+let opsDirty = false;
+db.products.forEach(p => {
+  if (p.cost == null || !Number.isFinite(Number(p.cost)) || Number(p.cost) < 0) {
+    p.cost = Math.round(Number(p.price || 0) * 0.72 * 100) / 100;
+    opsDirty = true;
+  }
+  if (p.costUpdatedAt === undefined) { p.costUpdatedAt = null; opsDirty = true; }
+});
+if (!Array.isArray(db.auditLogs)) { db.auditLogs = []; opsDirty = true; }
+db.users.forEach(u => {
+  if (u.role === 'admin' && u.perms === undefined) { u.perms = null; opsDirty = true; }
+});
+if (opsDirty) save();
+
+const MENU_KEYS = ['dashboard', 'products', 'orders', 'dispatch', 'inventory', 'marketing', 'members', 'sales', 'settings', 'system'];
+const PATH_MENU = [
+  [/^\/api\/admin\/overview/, 'dashboard'],
+  [/^\/api\/admin\/(insight|logs)/, 'dashboard'],
+  [/^\/api\/admin\/(products|categories|upload)/, 'products'],
+  [/^\/api\/admin\/(orders|statements)/, 'orders'],
+  [/^\/api\/admin\/(dispatch|drivers|schedules)/, 'dispatch'],
+  [/^\/api\/admin\/(inventory|batches|losses)/, 'inventory'],
+  [/^\/api\/admin\/(promotions|bundles|coupons|funds)/, 'marketing'],
+  [/^\/api\/admin\/users/, 'members'],
+  [/^\/api\/admin\/(sales|customers)/, 'sales'],
+  [/^\/api\/admin\/(settings|pay|backup|restore)/, 'settings'],
+  [/^\/api\/admin\/accounts/, 'system']
+];
+function menuOfPath(path) {
+  const hit = PATH_MENU.find(([re]) => re.test(path));
+  return hit ? hit[1] : null;
+}
+function audit(req, action, detail, who) {
+  const u = who || currentUser(req) || {};
+  db.auditLogs.unshift({
+    id: 'log' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    time: new Date().toISOString(), userId: u.id || '', userName: u.name || '系统',
+    action, detail: detail || ''
+  });
+  if (db.auditLogs.length > 5000) db.auditLogs.length = 5000;
+  save();
+}
+
 function payCfg() { return db.payConfig; }
 function channelReady(ch) {
   const c = (db.payConfig || {})[ch] || {};
@@ -617,6 +662,7 @@ function publicUserView(user) {
     salesId: user.salesId || '', salesCode: user.salesCode || '', commissionRate: user.commissionRate || 0,
     bindings: { wechat: Boolean(bd.wechat && bd.wechat.openid), alipay: Boolean(bd.alipay && bd.alipay.openid) },
     payPref: user.payPref || 'wechat',
+    perms: user.role === 'admin' ? (Array.isArray(user.perms) ? user.perms : null) : undefined,
     ...creditInfo(user)
   };
 }
@@ -939,6 +985,8 @@ route('POST', '/api/auth/login', async (req, res) => {
   const { phone, password } = await readBody(req);
   const user = db.users.find(u => u.phone === phone);
   if (!user || user.pwd !== hash(password || '')) return fail(res, '手机号或密码错误');
+  if (user.active === false && user.role === 'admin') return fail(res, '该账号已停用，请联系管理员');
+  if (user.role === 'admin') audit(req, 'auth.login', `${user.name} 登录后台`, user);
   ok(res, { token: signToken(user), user: publicUserView(user) });
 });
 
@@ -1159,7 +1207,7 @@ route('POST', '/api/orders', async (req, res) => {
     }
     items.push({
       productId: p.id, name: p.name, spec: spec.name, price, qty, img: p.img,
-      basePrice: spec.price, tierLevel, expiringBatchId, expiringDays
+      basePrice: spec.price, cost: Number(p.cost || 0), tierLevel, expiringBatchId, expiringDays
     });
     return '';
   };
@@ -1190,7 +1238,7 @@ route('POST', '/api/orders', async (req, res) => {
         acc += unit;
         items.push({
           productId: ln.p.id, name: ln.p.name, spec: ln.spec.name, price: Math.round(unit / ln.qty * 10000) / 10000, qty: ln.qty,
-          img: ln.p.img, basePrice: ln.base, tierLevel, bundleId: bd.id, bundleName: bd.name,
+          img: ln.p.img, basePrice: ln.base, cost: Number(ln.p.cost || 0), tierLevel, bundleId: bd.id, bundleName: bd.name,
           packagePrice: packPrice
         });
       });
@@ -1247,6 +1295,7 @@ route('POST', '/api/orders', async (req, res) => {
     if (gs.stock < gq) continue;
     giftAdds.push({
       productId: gp.id, name: gp.name, spec: gs.name, price: 0, qty: gq, img: gp.img,
+      cost: Number(gp.cost || 0),
       isGift: true, giftNote: `满 ${Number(r.min)} 元赠品`
     });
   }
@@ -1505,6 +1554,13 @@ route('PUT', '/api/me/pay-pref', async (req, res) => {
 function adminGuard(req, res) {
   const user = currentUser(req);
   if (!user || user.role !== 'admin') { fail(res, '无管理权限', 401); return null; }
+  if (user.active === false) { fail(res, '该账号已停用', 403); return null; }
+  const perms = Array.isArray(user.perms) ? user.perms : null;
+  if (perms) {
+    const path = String(req.url || '').split('?')[0];
+    const menu = menuOfPath(path);
+    if (menu && !perms.includes(menu)) { fail(res, '无该模块权限', 403); return null; }
+  }
   return user;
 }
 
@@ -1536,7 +1592,7 @@ route('GET', '/api/admin/overview', (req, res) => {
     return { name: c.name, amount: round(amount), qty };
   });
 
-  const top = db.products.slice().sort((a, b) => b.sales - a.sales).slice(0, 5).map(p => ({ name: p.name, sales: p.sales, stock: p.stock, img: p.img, price: p.price }));
+  const top = db.products.slice().sort((a, b) => b.sales - a.sales).slice(0, 5).map(p => ({ name: p.name, sales: p.sales, stock: p.stock, img: p.img, price: p.price, cost: p.cost }));
 
   ok(res, {
     cards: {
@@ -1557,21 +1613,165 @@ route('GET', '/api/admin/overview', (req, res) => {
   });
 });
 
+/* ---- 经营驾驶舱：区间毛利 / 客户 / 品类 / 业务员 / 待办 ---- */
+function orderCostOf(o) {
+  return round((o.items || []).reduce((s, i) => {
+    const c = i.cost != null ? Number(i.cost) : Number((db.products.find(p => p.id === i.productId) || {}).cost || 0);
+    return s + c * i.qty;
+  }, 0));
+}
+function dayKeyOf(d) { return new Date(d).toISOString().slice(0, 10); }
+
+route('GET', '/api/admin/insight', (req, res, p, query) => {
+  if (!adminGuard(req, res)) return;
+  const isDay = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+  const todayKey = dayKeyOf(new Date());
+  let to = isDay(query.to) ? query.to : todayKey;
+  let from = isDay(query.from) ? query.from : dayKeyOf(Date.now() - 29 * DAY_MS);
+  if (from > to) [from, to] = [to, from];
+  const days = Math.min(730, Math.round((new Date(to + 'T00:00:00Z') - new Date(from + 'T00:00:00Z')) / DAY_MS) + 1);
+
+  const inRange = o => {
+    const k = dayKeyOf(o.createdAt);
+    return k >= from && k <= to;
+  };
+  const paidOrders = db.orders.filter(o => inRange(o) && o.status !== 'pending' && o.status !== 'cancelled');
+  const cancelled = db.orders.filter(o => inRange(o) && o.status === 'cancelled');
+  const allInRange = db.orders.filter(inRange);
+
+  const sales = round(paidOrders.reduce((s, o) => s + o.pay, 0));
+  const cost = round(paidOrders.reduce((s, o) => s + orderCostOf(o), 0));
+  const gross = round(sales - cost);
+  const customers = new Set(paidOrders.map(o => o.userId));
+  const orderCountByUser = {};
+  paidOrders.forEach(o => { orderCountByUser[o.userId] = (orderCountByUser[o.userId] || 0) + 1; });
+  const repeatCustomers = Object.values(orderCountByUser).filter(n => n >= 2).length;
+  const newCustomers = db.users.filter(u => u.role === 'user' && dayKeyOf(u.createdAt) >= from && dayKeyOf(u.createdAt) <= to).length;
+  const cancelledAmount = round(cancelled.reduce((s, o) => s + o.pay, 0));
+
+  const kpi = {
+    sales, cost, gross,
+    grossRate: sales > 0 ? Math.round(gross / sales * 10000) / 100 : 0,
+    orders: paidOrders.length,
+    aov: paidOrders.length ? round(sales / paidOrders.length) : 0,
+    customers: customers.size,
+    repeatRate: customers.size ? Math.round(repeatCustomers / customers.size * 10000) / 100 : 0,
+    newCustomers,
+    cancelRate: allInRange.length ? Math.round(cancelled.length / allInRange.length * 10000) / 100 : 0,
+    cancelledAmount
+  };
+
+  /* 趋势：区间 ≤ 31 天按日，否则按月 */
+  const buckets = [];
+  if (days <= 31) {
+    for (let i = 0; i < days; i++) {
+      const k = dayKeyOf(new Date(from + 'T00:00:00Z').getTime() + i * DAY_MS);
+      const rows = paidOrders.filter(o => dayKeyOf(o.createdAt) === k);
+      buckets.push({ key: k, label: k.slice(5), sales: round(rows.reduce((s, o) => s + o.pay, 0)), gross: round(rows.reduce((s, o) => s + o.pay - orderCostOf(o), 0)), orders: rows.length });
+    }
+  } else {
+    const map = new Map();
+    paidOrders.forEach(o => {
+      const k = dayKeyOf(o.createdAt).slice(0, 7);
+      const cur = map.get(k) || { key: k, label: k.slice(2), sales: 0, gross: 0, orders: 0 };
+      cur.sales += o.pay; cur.gross += o.pay - orderCostOf(o); cur.orders += 1;
+      map.set(k, cur);
+    });
+    [...map.keys()].sort().forEach(k => { const v = map.get(k); v.sales = round(v.sales); v.gross = round(v.gross); buckets.push(v); });
+  }
+
+  const custMap = new Map();
+  paidOrders.forEach(o => {
+    const u = db.users.find(x => x.id === o.userId) || {};
+    const cur = custMap.get(o.userId) || { userId: o.userId, name: u.company || u.name || '客户', phone: u.phone || '', amount: 0, orders: 0, gross: 0 };
+    cur.amount += o.pay; cur.orders += 1; cur.gross += o.pay - orderCostOf(o);
+    custMap.set(o.userId, cur);
+  });
+  const topCustomers = [...custMap.values()].sort((a, b) => b.amount - a.amount).slice(0, 8)
+    .map(x => ({ ...x, amount: round(x.amount), gross: round(x.gross), repeat: x.orders >= 2 }));
+
+  const catMap = new Map(db.categories.map(c => [c.id, { name: c.name, amount: 0, gross: 0, qty: 0 }]));
+  paidOrders.forEach(o => (o.items || []).forEach(i => {
+    const prod = db.products.find(x => x.id === i.productId);
+    const catId = prod ? prod.catId : null;
+    const cur = catMap.get(catId) || catMap.get(db.categories[0] && db.categories[0].id);
+    if (!cur) return;
+    cur.amount += i.price * i.qty;
+    cur.qty += i.qty;
+    const c = i.cost != null ? Number(i.cost) : Number((prod || {}).cost || 0);
+    cur.gross += (i.price - c) * i.qty;
+  }));
+  const cats = [...catMap.values()].map(x => ({ ...x, amount: round(x.amount), gross: round(x.gross) })).sort((a, b) => b.amount - a.amount);
+
+  const salesMap = new Map();
+  paidOrders.forEach(o => {
+    const sid = orderSalesId(o);
+    const name = o.salesName || orderSalesName(o) || '平台直营';
+    const cur = salesMap.get(sid || 'none') || { name, amount: 0, orders: 0, gross: 0 };
+    cur.amount += o.pay; cur.orders += 1; cur.gross += o.pay - orderCostOf(o);
+    salesMap.set(sid || 'none', cur);
+  });
+  const salesRank = [...salesMap.values()].sort((a, b) => b.amount - a.amount).slice(0, 8)
+    .map(x => ({ ...x, amount: round(x.amount), gross: round(x.gross) }));
+
+  const prodMap = new Map();
+  paidOrders.forEach(o => (o.items || []).forEach(i => {
+    if (i.isGift) return;
+    const cur = prodMap.get(i.productId) || { productId: i.productId, name: i.name, amount: 0, gross: 0, qty: 0 };
+    cur.amount += i.price * i.qty; cur.qty += i.qty;
+    const c = i.cost != null ? Number(i.cost) : Number((db.products.find(x => x.id === i.productId) || {}).cost || 0);
+    cur.gross += (i.price - c) * i.qty;
+    prodMap.set(i.productId, cur);
+  }));
+  const productMargins = [...prodMap.values()].map(x => ({
+    ...x, amount: round(x.amount), gross: round(x.gross),
+    rate: x.amount > 0 ? Math.round(x.gross / x.amount * 10000) / 100 : 0
+  })).sort((a, b) => b.gross - a.gross).slice(0, 10);
+  const lowMargin = db.products.map(p => {
+    const price = Number(p.price || 0), c = Number(p.cost || 0);
+    return { id: p.id, name: p.name, price, cost: c, gross: round(price - c), rate: price > 0 ? Math.round((price - c) / price * 10000) / 100 : 0 };
+  }).sort((a, b) => a.rate - b.rate).slice(0, 8);
+
+  const nowIso = new Date().toISOString();
+  const todos = {
+    pendingShip: db.orders.filter(o => o.status === 'paid').length,
+    pendingPay: db.orders.filter(o => o.status === 'pending').length,
+    monthlyOverdue: db.orders.filter(o => isMonthlyUnsettled(o) && o.settlementDueAt && o.settlementDueAt < nowIso).length,
+    monthlyUnpaidAmount: round(db.orders.filter(isMonthlyUnsettled).reduce((s, o) => s + o.pay, 0)),
+    expiring: db.products.reduce((s, p) => s + p.specs.reduce((t, sp) => t + (sp.batches || []).filter(b => b.qty > 0 && ['warn', 'danger'].includes(batchStatus(b))).length, 0), 0),
+    expiredQty: db.products.reduce((s, p) => s + p.specs.reduce((t, sp) => t + specExpiredQty(sp), 0), 0),
+    dispatchException: db.orders.filter(o => o.delivery && o.delivery.exception && !o.delivery.exception.resolved).length,
+    lowStock: db.products.filter(p => Number(p.stock || 0) < 100).length
+  };
+
+  ok(res, { range: { from, to, days }, kpi, trend: buckets, topCustomers, cats, salesRank, productMargins, lowMargin, todos });
+});
+
 route('GET', '/api/admin/products', (req, res, p, query) => {
   if (!adminGuard(req, res)) return;
   let list = db.products.slice();
   if (query.cat) list = list.filter(x => x.catId === query.cat);
   if (query.keyword) list = list.filter(x => x.name.includes(query.keyword));
-  ok(res, { list, categories: db.categories });
+  if (query.status === 'on' || query.status === 'off') list = list.filter(x => x.status === query.status);
+  const summary = {
+    count: db.products.length,
+    onSale: db.products.filter(x => x.status === 'on').length,
+    stockQty: db.products.reduce((s, x) => s + Number(x.stock || 0), 0),
+    stockCost: round(db.products.reduce((s, x) => s + Number(x.cost || 0) * Number(x.stock || 0), 0)),
+    stockSale: round(db.products.reduce((s, x) => s + Number(x.price || 0) * Number(x.stock || 0), 0))
+  };
+  ok(res, { list, categories: db.categories, summary });
 });
 
 function productFromBody(b) {
   const specs = b.specs && b.specs.length
     ? b.specs.map(s => ({ name: s.name, price: Number(s.price), stock: Number(s.stock), batches: Array.isArray(s.batches) ? s.batches : undefined }))
     : [{ name: '默认规格', price: Number(b.price || 0), stock: Number(b.stock || 0) }];
+  const cost = b.cost === '' || b.cost == null ? null : Number(b.cost);
   return {
     name: b.name, sub: b.sub || '', catId: b.catId, brand: b.brand || '华阳严选',
     price: Number(b.price || 0), marketPrice: Number(b.marketPrice || b.price || 0),
+    cost: cost == null || !Number.isFinite(cost) ? Number(b.price || 0) * 0.72 : cost,
     stock: Number(b.stock || 0), sales: Number(b.sales || 0), img: b.img || '/images/p1.jpg',
     tags: (b.tags || []).filter(Boolean), status: b.status || 'on',
     specs,
@@ -1595,20 +1795,25 @@ function ensureSpecBatches(product) {
 }
 
 route('POST', '/api/admin/products', async (req, res) => {
-  if (!adminGuard(req, res)) return;
+  const me = adminGuard(req, res);
+  if (!me) return;
   const b = await readBody(req);
   if (!b.name || !b.catId || !b.price) return fail(res, '商品名称、分类、价格为必填');
   const product = Object.assign({ id: 'p' + Date.now().toString(36), createdAt: new Date().toISOString() }, productFromBody(b));
   ensureSpecBatches(product);
   recalcProductStock(product);
-  db.products.push(product); save(); ok(res, { product });
+  db.products.push(product);
+  audit(req, 'product.create', `新增商品「${product.name}」售价 ${product.price} 成本 ${product.cost}`, me);
+  save(); ok(res, { product });
 });
 
 route('PUT', '/api/admin/products/:id', async (req, res, p) => {
-  if (!adminGuard(req, res)) return;
+  const me = adminGuard(req, res);
+  if (!me) return;
   const product = db.products.find(x => x.id === p.id);
   if (!product) return fail(res, '商品不存在', 404);
   const b = await readBody(req);
+  const oldPrice = product.price, oldCost = product.cost;
   const oldSpecs = product.specs.map(s => ({ ...s }));
   const body = Object.assign({}, product, b);
   if (Array.isArray(b.specs)) {
@@ -1620,6 +1825,7 @@ route('PUT', '/api/admin/products/:id', async (req, res, p) => {
     body.specs = oldSpecs;
   }
   Object.assign(product, productFromBody(body));
+  if (Number(oldCost) !== Number(product.cost)) product.costUpdatedAt = new Date().toISOString();
   ensureSpecBatches(product);
   // 编辑里改了库存数量时，同步调整批次
   product.specs.forEach((spec, i) => {
@@ -1630,23 +1836,166 @@ route('PUT', '/api/admin/products/:id', async (req, res, p) => {
     }
   });
   recalcProductStock(product);
+  const changes = [];
+  if (Number(oldPrice) !== Number(product.price)) changes.push(`售价 ${oldPrice} → ${product.price}`);
+  if (Number(oldCost) !== Number(product.cost)) changes.push(`成本 ${oldCost} → ${product.cost}`);
+  audit(req, 'product.update', `编辑商品「${product.name}」${changes.length ? '：' + changes.join('，') : ''}`, me);
   save(); ok(res, { product });
 });
 
 route('DELETE', '/api/admin/products/:id', (req, res, p) => {
-  if (!adminGuard(req, res)) return;
+  const me = adminGuard(req, res);
+  if (!me) return;
   const idx = db.products.findIndex(x => x.id === p.id);
   if (idx < 0) return fail(res, '商品不存在', 404);
-  db.products.splice(idx, 1); save(); ok(res, {});
+  const [gone] = db.products.splice(idx, 1);
+  audit(req, 'product.delete', `删除商品「${gone.name}」`, me);
+  save(); ok(res, {});
 });
 
 route('POST', '/api/admin/products/:id/status', async (req, res, p) => {
-  if (!adminGuard(req, res)) return;
+  const me = adminGuard(req, res);
+  if (!me) return;
   const product = db.products.find(x => x.id === p.id);
   if (!product) return fail(res, '商品不存在', 404);
   const b = await readBody(req);
   product.status = b.status === 'off' ? 'off' : 'on';
+  audit(req, 'product.status', `${product.status === 'on' ? '上架' : '下架'}「${product.name}」`, me);
   save(); ok(res, { product });
+});
+
+/* 批量操作：上下架 / 调价 / 改成本 */
+route('POST', '/api/admin/products/batch', async (req, res) => {
+  const me = adminGuard(req, res);
+  if (!me) return;
+  const b = await readBody(req);
+  const ids = (b.ids || []).map(String);
+  if (!ids.length) return fail(res, '请先勾选商品');
+  const list = db.products.filter(p => ids.includes(p.id));
+  if (!list.length) return fail(res, '商品不存在', 404);
+  const action = String(b.action || '');
+  const value = Number(b.value);
+  if (action === 'on' || action === 'off') {
+    list.forEach(p => { p.status = action; });
+    audit(req, 'product.batch', `批量${action === 'on' ? '上架' : '下架'} ${list.length} 个商品：${list.map(p => p.name).join('、')}`, me);
+  } else if (action === 'price' || action === 'cost') {
+    if (!Number.isFinite(value)) return fail(res, '请输入有效数值');
+    const pct = b.mode === 'pct';
+    if (pct && (value <= -100 || value > 500)) return fail(res, '调整幅度应在 -99% ~ 500% 之间');
+    list.forEach(p => {
+      const apply = cur => pct ? round(Number(cur || 0) * (1 + value / 100)) : round(value);
+      if (action === 'price') {
+        p.price = apply(p.price);
+        p.specs.forEach(s => { s.price = apply(s.price); });
+        if (p.marketPrice < p.price) p.marketPrice = p.price;
+      } else {
+        p.cost = apply(p.cost);
+        p.costUpdatedAt = new Date().toISOString();
+      }
+    });
+    audit(req, 'product.batch', `批量${action === 'price' ? '调价' : '改成本'} ${list.length} 个商品（${pct ? (value >= 0 ? '+' : '') + value + '%' : '定额 ' + value + ' 元'}）`, me);
+  } else {
+    return fail(res, '不支持的批量操作');
+  }
+  save(); ok(res, { updated: list.length });
+});
+
+/* 商品导出 / 导入（CSV） */
+function csvCell(v) {
+  const s = String(v == null ? '' : v);
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function csvText(rows) {
+  return '\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+}
+function sendCsv(res, filename, text) {
+  res.writeHead(200, {
+    'Content-Type': 'text/csv; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${encodeURIComponent(filename)}"`,
+    'Cache-Control': 'no-store'
+  });
+  res.end(text);
+}
+
+route('GET', '/api/admin/products/export', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const catName = id => (db.categories.find(c => c.id === id) || {}).name || '';
+  const rows = [['商品ID', '商品名称', '分类', '售价', '成本价', '库存', '销量', '状态', '毛利率']];
+  db.products.forEach(p => {
+    const rate = p.price > 0 ? round((p.price - Number(p.cost || 0)) / p.price * 10000) / 100 : 0;
+    rows.push([p.id, p.name, catName(p.catId), p.price, p.cost, p.stock, p.sales, p.status === 'on' ? '在售' : '下架', rate + '%']);
+  });
+  sendCsv(res, `商品清单_${new Date().toISOString().slice(0, 10)}.csv`, csvText(rows));
+});
+
+route('POST', '/api/admin/products/import', async (req, res) => {
+  const me = adminGuard(req, res);
+  if (!me) return;
+  const b = await readBody(req);
+  const raw = String(b.csv || '').replace(/^\ufeff/, '');
+  const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (lines.length < 2) return fail(res, 'CSV 内容为空或只有表头');
+  const parseLine = line => {
+    const out = []; let cur = '', quoted = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (quoted) {
+        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+        else if (ch === '"') quoted = false;
+        else cur += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === ',') { out.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    out.push(cur);
+    return out.map(s => s.trim());
+  };
+  const head = parseLine(lines[0]);
+  const idxOf = names => {
+    for (const n of names) { const i = head.indexOf(n); if (i >= 0) return i; }
+    return -1;
+  };
+  const iId = idxOf(['商品ID', 'ID']), iName = idxOf(['商品名称', '名称']), iCat = idxOf(['分类', '分类ID']);
+  const iPrice = idxOf(['售价', '价格']), iCost = idxOf(['成本价', '成本']), iStock = idxOf(['库存']), iStatus = idxOf(['状态']);
+  if (iName < 0 || iPrice < 0) return fail(res, '表头缺少「商品名称」或「售价」列');
+  let created = 0, updated = 0, skipped = 0;
+  for (const line of lines.slice(1)) {
+    const c = parseLine(line);
+    const name = c[iName] || '';
+    const price = Number(c[iPrice]);
+    if (!name || !Number.isFinite(price) || price <= 0) { skipped++; continue; }
+    const id = iId >= 0 ? c[iId] : '';
+    const cost = iCost >= 0 && c[iCost] !== '' ? Number(c[iCost]) : null;
+    const stock = iStock >= 0 && c[iStock] !== '' ? Math.max(0, Math.round(Number(c[iStock]))) : null;
+    const catRaw = iCat >= 0 ? c[iCat] : '';
+    const cat = db.categories.find(x => x.id === catRaw || x.name === catRaw) || db.categories[0];
+    const statusText = iStatus >= 0 ? c[iStatus] : '';
+    let target = id ? db.products.find(x => x.id === id) : db.products.find(x => x.name === name);
+    if (target) {
+      target.price = price;
+      if (cost != null && Number.isFinite(cost)) { target.cost = cost; target.costUpdatedAt = new Date().toISOString(); }
+      if (stock != null) target.stock = stock;
+      if (statusText) target.status = /下架|off/i.test(statusText) ? 'off' : 'on';
+      if (cat) target.catId = cat.id;
+      if (target.specs.length === 1) target.specs[0].price = price;
+      updated++;
+    } else {
+      const product = Object.assign({
+        id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
+        createdAt: new Date().toISOString()
+      }, productFromBody({
+        name, catId: cat ? cat.id : 'c1', price, cost: cost == null ? undefined : cost,
+        stock: stock == null ? 0 : stock, status: statusText && /下架|off/i.test(statusText) ? 'off' : 'on'
+      }));
+      ensureSpecBatches(product);
+      recalcProductStock(product);
+      db.products.push(product);
+      created++;
+    }
+  }
+  audit(req, 'product.import', `CSV 导入：新增 ${created}、更新 ${updated}、跳过 ${skipped} 行`, me);
+  save();
+  ok(res, { created, updated, skipped });
 });
 
 route('GET', '/api/admin/orders', (req, res, p, query) => {
@@ -1656,6 +2005,9 @@ route('GET', '/api/admin/orders', (req, res, p, query) => {
   else if (query.status && query.status !== 'all') list = list.filter(o => o.status === query.status);
   if (query.keyword) list = list.filter(o => o.orderNo.includes(query.keyword) || (o.address && o.address.name.includes(query.keyword)));
   if (query.salesId) list = list.filter(o => orderSalesId(o) === query.salesId);
+  if (query.from) list = list.filter(o => String(o.createdAt).slice(0, 10) >= query.from);
+  if (query.to) list = list.filter(o => String(o.createdAt).slice(0, 10) <= query.to);
+  list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   ok(res, { list: list.map(o => {
     const u = db.users.find(x => x.id === o.userId) || {};
     const dv = o.delivery && o.delivery.driverId ? {
@@ -1668,13 +2020,62 @@ route('GET', '/api/admin/orders', (req, res, p, query) => {
     } : null;
     return {
       ...o, salesId: orderSalesId(o), salesName: o.salesName || orderSalesName(o), delivery: dv,
+      cost: round((o.items || []).reduce((s, i) => s + Number(i.cost || 0) * i.qty, 0)),
       customer: { company: u.company || '', licenseNo: u.licenseNo || '', phone: u.phone || '', name: u.name || '' }
     };
   }) });
 });
 
-route('POST', '/api/admin/orders/:id/ship', async (req, res, p) => {
+/* 批量发货 */
+route('POST', '/api/admin/orders/batch-ship', async (req, res) => {
+  const me = adminGuard(req, res);
+  if (!me) return;
+  const b = await readBody(req);
+  const ids = (b.ids || []).map(Number);
+  if (!ids.length) return fail(res, '请先勾选订单');
+  const company = String(b.company || '顺丰速运').slice(0, 20);
+  const done = [], skipped = [];
+  ids.forEach(id => {
+    const o = db.orders.find(x => x.id === id);
+    if (!o) { skipped.push(id); return; }
+    if (o.status !== 'paid') { skipped.push(o.orderNo); return; }
+    o.status = 'shipped';
+    o.express = { company, no: b.no ? String(b.no) : 'SF' + Date.now() + Math.floor(Math.random() * 900 + 100) };
+    o.timeline.push({ time: new Date().toISOString(), text: `已发货：${o.express.company} ${o.express.no}` });
+    done.push(o.orderNo);
+  });
+  if (done.length) audit(req, 'order.batchShip', `批量发货 ${done.length} 单：${done.join('、')}${skipped.length ? `；跳过 ${skipped.length} 单` : ''}`, me);
+  save(); ok(res, { shipped: done.length, skipped });
+});
+
+/* 订单导出（CSV） */
+route('GET', '/api/admin/orders/export', (req, res, p, query) => {
   if (!adminGuard(req, res)) return;
+  let list = db.orders.slice();
+  if (query.status === 'monthly') list = list.filter(isMonthlyUnsettled);
+  else if (query.status && query.status !== 'all') list = list.filter(o => o.status === query.status);
+  if (query.from) list = list.filter(o => String(o.createdAt).slice(0, 10) >= query.from);
+  if (query.to) list = list.filter(o => String(o.createdAt).slice(0, 10) <= query.to);
+  list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const rows = [['订单号', '下单时间', '客户单位', '收货人', '电话', '商品明细', '商品金额', '运费', '优惠', '实付/月结金额', '成本', '毛利', '支付方式', '状态', '业务员']];
+  list.forEach(o => {
+    const u = db.users.find(x => x.id === o.userId) || {};
+    const cost = round((o.items || []).reduce((s, i) => s + Number(i.cost || 0) * i.qty, 0));
+    rows.push([
+      o.orderNo, new Date(o.createdAt).toLocaleString('zh-CN', { hour12: false }), u.company || u.name || '',
+      (o.address || {}).name || '', (o.address || {}).phone || '',
+      (o.items || []).map(i => `${i.name} ${i.spec}×${i.qty}`).join(' / '),
+      o.total, o.freight, o.discount, o.pay, cost, round(o.pay - cost),
+      o.paymentMethod === 'monthly' ? '月结' : (o.payChannelText || '在线支付'),
+      ({ pending: '待付款', paid: '待发货', shipped: '已发货', completed: '已完成', cancelled: '已取消' })[o.status] || o.status, o.salesName || ''
+    ]);
+  });
+  sendCsv(res, `订单清单_${new Date().toISOString().slice(0, 10)}.csv`, csvText(rows));
+});
+
+route('POST', '/api/admin/orders/:id/ship', async (req, res, p) => {
+  const me = adminGuard(req, res);
+  if (!me) return;
   const order = db.orders.find(o => o.id === Number(p.id));
   if (!order) return fail(res, '订单不存在', 404);
   if (order.status !== 'paid') return fail(res, '仅待发货订单可发货');
@@ -1682,16 +2083,19 @@ route('POST', '/api/admin/orders/:id/ship', async (req, res, p) => {
   order.status = 'shipped';
   order.express = { company: b.company || '顺丰速运', no: b.no || ('SF' + Date.now()) };
   order.timeline.push({ time: new Date().toISOString(), text: `已发货：${order.express.company} ${order.express.no}` });
+  audit(req, 'order.ship', `订单 ${order.orderNo} 发货（${order.express.company} ${order.express.no}）`, me);
   save(); ok(res, { order });
 });
 
 route('POST', '/api/admin/orders/:id/settle', (req, res, p) => {
-  if (!adminGuard(req, res)) return;
+  const me = adminGuard(req, res);
+  if (!me) return;
   const order = db.orders.find(o => o.id === Number(p.id));
   if (!order) return fail(res, '订单不存在', 404);
   if (!isMonthlyUnsettled(order)) return fail(res, '该订单不是未结月结订单', 400);
   const now = new Date().toISOString();
   settleMonthlyOrder(order, '月结回款已登记', now);
+  audit(req, 'order.settle', `订单 ${order.orderNo} 登记回款 ${order.pay} 元`, me);
   save(); ok(res, { order });
 });
 
@@ -2777,6 +3181,7 @@ route('POST', '/api/admin/funds/adjust', async (req, res) => {
   if (!u) return fail(res, '客户不存在', 404);
   if (amount < 0 && fundOf(u) + amount < 0) return fail(res, '扣减超过客户货款金余额', 400);
   const log = addFund(u.id, amount, 'adjust', b.note || '后台手工调整', null);
+  audit(req, 'funds.adjust', `客户「${u.company || u.name}」货款金${amount > 0 ? '增加' : '扣减'} ${Math.abs(amount)} 元（${b.note || '手工调整'}）`);
   save(); ok(res, { fund: fundOf(u), log });
 });
 
@@ -2785,9 +3190,27 @@ route('GET', '/api/admin/users', (req, res) => {
   const list = db.users.map(u => {
     const orders = db.orders.filter(o => o.userId === u.id && o.status !== 'cancelled');
     const sales = salesById(u.salesId);
-    return { id: u.id, phone: u.phone, name: u.name, role: u.role, points: u.points, tier: u.tier || 'C', fund: fundOf(u), orderCount: orders.length, amount: round(orders.reduce((s, o) => s + o.pay, 0)), createdAt: u.createdAt, company: u.company || '', licenseNo: u.licenseNo || '', licenseExpiry: u.licenseExpiry || '', salesId: u.salesId || '', salesName: sales ? sales.name : '', ...creditInfo(u) };
+    const last = orders.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+    return { id: u.id, phone: u.phone, name: u.name, role: u.role, points: u.points, tier: u.tier || 'C', fund: fundOf(u), orderCount: orders.length, amount: round(orders.reduce((s, o) => s + o.pay, 0)), createdAt: u.createdAt, company: u.company || '', licenseNo: u.licenseNo || '', licenseExpiry: u.licenseExpiry || '', salesId: u.salesId || '', salesName: sales ? sales.name : '', lastOrderAt: last ? last.createdAt : null, ...creditInfo(u) };
   });
   ok(res, { list });
+});
+
+route('GET', '/api/admin/users/export', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const rows = [['客户ID', '单位名称', '联系人', '手机号', '等级', '业务员', '订单数', '累计消费', '货款金', '积分', '账期额度', '已占用', '注册时间', '最近下单']];
+  db.users.filter(u => u.role === 'user').forEach(u => {
+    const orders = db.orders.filter(o => o.userId === u.id && o.status !== 'cancelled');
+    const last = orders.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+    const cr = creditInfo(u);
+    rows.push([
+      u.id, u.company || '', u.name || '', u.phone || '', u.tier || 'C', (salesById(u.salesId) || {}).name || '',
+      orders.length, round(orders.reduce((s, o) => s + o.pay, 0)), fundOf(u), u.points || 0,
+      cr.creditLimit || 0, cr.creditUsed || 0,
+      new Date(u.createdAt).toLocaleDateString('zh-CN'), last ? new Date(last.createdAt).toLocaleDateString('zh-CN') : ''
+    ]);
+  });
+  sendCsv(res, `客户名单_${new Date().toISOString().slice(0, 10)}.csv`, csvText(rows));
 });
 
 route('PUT', '/api/admin/customers/:id/credit', async (req, res, p) => {
@@ -2807,14 +3230,107 @@ route('PUT', '/api/admin/customers/:id/credit', async (req, res, p) => {
 });
 
 route('PUT', '/api/admin/customers/:id/tier', async (req, res, p) => {
-  if (!adminGuard(req, res)) return;
+  const me = adminGuard(req, res);
+  if (!me) return;
   const customer = db.users.find(u => u.id === p.id && u.role === 'user');
   if (!customer) return fail(res, '客户不存在', 404);
   const b = await readBody(req);
   const level = ['A', 'B', 'C'].includes(b.level) ? b.level : 'C';
   customer.tier = level;
+  audit(req, 'customer.tier', `客户「${customer.company || customer.name}」等级调整为 ${level}`, me);
   save();
   ok(res, { customer: { id: customer.id, name: customer.name, tier: level, tierName: tierOf(customer).name, discount: tierOf(customer).discount } });
+});
+
+/* ---- 操作日志 ---- */
+route('GET', '/api/admin/logs', (req, res, p, query) => {
+  if (!adminGuard(req, res)) return;
+  let list = db.auditLogs.slice();
+  if (query.action) list = list.filter(x => String(x.action).startsWith(query.action));
+  if (query.keyword) {
+    const k = String(query.keyword);
+    list = list.filter(x => String(x.detail).includes(k) || String(x.userName).includes(k));
+  }
+  if (query.from) list = list.filter(x => String(x.time).slice(0, 10) >= query.from);
+  if (query.to) list = list.filter(x => String(x.time).slice(0, 10) <= query.to);
+  const total = list.length;
+  const limit = Math.min(500, Math.max(1, Number(query.limit || 100)));
+  ok(res, { list: list.slice(0, limit), total, actions: [...new Set(db.auditLogs.map(x => x.action))] });
+});
+
+/* ---- 子账号与菜单权限 ---- */
+function accountView(u) {
+  return { id: u.id, phone: u.phone, name: u.name, role: u.role, active: u.active !== false, perms: Array.isArray(u.perms) ? u.perms : null, createdAt: u.createdAt, primary: u.perms === null || u.perms === undefined };
+}
+route('GET', '/api/admin/accounts', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  ok(res, { list: db.users.filter(u => u.role === 'admin').map(accountView), menus: MENU_KEYS });
+});
+
+route('POST', '/api/admin/accounts', async (req, res) => {
+  const me = adminGuard(req, res);
+  if (!me) return;
+  const b = await readBody(req);
+  const phone = String(b.phone || '').trim();
+  const name = String(b.name || '').trim();
+  const password = String(b.password || '');
+  if (!/^1\d{10}$/.test(phone)) return fail(res, '手机号格式不正确');
+  if (db.users.some(u => u.phone === phone)) return fail(res, '该手机号已存在');
+  if (!name || name.length > 20) return fail(res, '请填写账号名称（20 字以内）');
+  if (password.length < 6) return fail(res, '密码至少 6 位');
+  const perms = Array.isArray(b.perms) ? b.perms.filter(k => MENU_KEYS.includes(k)) : null;
+  if (perms && !perms.length) return fail(res, '请至少勾选一个模块');
+  const user = { id: 'u' + (db.users.length + 1) + Date.now().toString(36), phone, name, pwd: hash(password), role: 'admin', points: 0, createdAt: new Date().toISOString(), active: true, perms };
+  db.users.push(user);
+  audit(req, 'account.create', `新增子账号「${name}」${perms ? '，权限：' + perms.join('/') : '（全部权限）'}`, me);
+  save();
+  ok(res, { account: accountView(user) });
+});
+
+route('PUT', '/api/admin/accounts/:id', async (req, res, p) => {
+  const me = adminGuard(req, res);
+  if (!me) return;
+  const account = db.users.find(u => u.id === p.id && u.role === 'admin');
+  if (!account) return fail(res, '账号不存在', 404);
+  const b = await readBody(req);
+  if (b.name !== undefined) {
+    const name = String(b.name).trim();
+    if (!name || name.length > 20) return fail(res, '请填写账号名称（20 字以内）');
+    account.name = name;
+  }
+  if (b.perms !== undefined) {
+    if (account.perms === null || account.perms === undefined) {
+      if (account.id === 'u1') return fail(res, '超级管理员权限不可限制');
+    }
+    const perms = b.perms === null ? null : (Array.isArray(b.perms) ? b.perms.filter(k => MENU_KEYS.includes(k)) : null);
+    if (perms && !perms.length) return fail(res, '请至少勾选一个模块');
+    account.perms = perms;
+  }
+  if (b.active !== undefined) {
+    if (account.id === me.id && b.active === false) return fail(res, '不能停用当前登录账号');
+    if (account.id === 'u1' && b.active === false) return fail(res, '超级管理员不可停用');
+    account.active = b.active !== false;
+  }
+  if (b.password) {
+    if (String(b.password).length < 6) return fail(res, '密码至少 6 位');
+    account.pwd = hash(String(b.password));
+  }
+  audit(req, 'account.update', `修改子账号「${account.name}」${b.password ? '，并重置密码' : ''}${b.perms !== undefined ? '，权限更新' : ''}${b.active !== undefined ? (b.active ? '，启用' : '，停用') : ''}`, me);
+  save();
+  ok(res, { account: accountView(account) });
+});
+
+route('DELETE', '/api/admin/accounts/:id', (req, res, p) => {
+  const me = adminGuard(req, res);
+  if (!me) return;
+  const idx = db.users.findIndex(u => u.id === p.id && u.role === 'admin');
+  if (idx < 0) return fail(res, '账号不存在', 404);
+  const target = db.users[idx];
+  if (target.id === me.id) return fail(res, '不能删除当前登录账号');
+  if (target.id === 'u1') return fail(res, '超级管理员不可删除');
+  db.users.splice(idx, 1);
+  audit(req, 'account.delete', `删除子账号「${target.name}」`, me);
+  save(); ok(res, {});
 });
 
 route('GET', '/api/admin/settings', (req, res) => {
@@ -2840,6 +3356,7 @@ route('PUT', '/api/admin/settings', async (req, res) => {
   }
   Object.assign(db.settings, patch);
   if (Array.isArray(b.banners)) db.banners = b.banners;
+  audit(req, 'settings.update', `更新店铺设置${Array.isArray(b.banners) ? '与首页轮播' : ''}`);
   save(); ok(res, { settings: db.settings, banners: db.banners });
 });
 
