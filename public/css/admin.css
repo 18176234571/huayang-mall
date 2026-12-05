@@ -108,8 +108,8 @@ h1,h2,h3,h4{font-weight:600}
 .toolbar input,.toolbar select{height:36px;border:1px solid var(--line);border-radius:8px;padding:0 12px;background:#fff;outline:0;min-width:180px}
 .toolbar .grow{flex:1}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;padding:11px 12px;background:#fafbfa;color:var(--muted);font-weight:500;font-size:12px;border-bottom:1px solid var(--line)}
-td{padding:12px;border-bottom:1px solid #f1f4f2;vertical-align:middle}
+th{text-align:left;padding:11px 10px;background:#fafbfa;color:var(--muted);font-weight:500;font-size:12px;border-bottom:1px solid var(--line)}
+td{padding:12px 10px;border-bottom:1px solid #f1f4f2;vertical-align:middle}
 tr:hover td{background:#fbfcfb}
 .goods-cell{display:flex;align-items:center;gap:10px}
 .goods-cell img{width:40px;height:40px;border-radius:8px;object-fit:cover}
