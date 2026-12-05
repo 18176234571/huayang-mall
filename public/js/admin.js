@@ -1463,7 +1463,7 @@ async function renderMembers(page) {
       <span>复购率 <b>${withOrders ? Math.round(repeat / withOrders * 1000) / 10 : 0}%</b></span>
     </div>
     <div class="toolbar">
-      <input id="mKeyword" placeholder="搜索单位 / 联系人 / 手机号" value="${esc(kw)}">
+      <input id="mKeyword" placeholder="搜索单位/联系人/手机" value="${esc(kw)}">
       <select id="mRole"><option value="user" ${role === 'user' ? 'selected' : ''}>仅客户</option><option value="all" ${role === 'all' ? 'selected' : ''}>全部账号</option><option value="sales" ${role === 'sales' ? 'selected' : ''}>业务员</option></select>
       <select id="mSort">
         <option value="amount_desc" ${sort === 'amount_desc' ? 'selected' : ''}>累计消费最高</option>

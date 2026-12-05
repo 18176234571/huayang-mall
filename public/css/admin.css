@@ -262,3 +262,10 @@ td.table-ops .btn{margin-left:6px}
   .kpi-grid.kpi-4{grid-template-columns:repeat(2,1fr)}
   .todo-grid{grid-template-columns:repeat(3,1fr)}
 }
+
+/* 看板趋势图：日期标签不折行 */
+.chart .day{white-space:nowrap;font-size:11px;letter-spacing:-.2px}
+.chart .bar-wrap{min-width:0}
+
+.table td .btn{white-space:nowrap}
+.table td .badge{white-space:nowrap}
