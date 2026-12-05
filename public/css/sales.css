@@ -66,8 +66,8 @@
 .radar-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:1px}
 .radar-list .row-d{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #f1f4f2}
 .radar-list .row-d:last-child{border-bottom:0}
-.dist{flex:none;width:60px;text-align:center}
-.dist b{display:block;font-size:16px;color:#0f6b57;font-family:"DIN Alternate",Arial;line-height:1.1}
+.dist{flex:none;width:74px;text-align:center}
+.dist b{display:block;font-size:15px;white-space:nowrap;color:#0f6b57;font-family:"DIN Alternate",Arial;line-height:1.1}
 .dist small{font-size:10.5px;color:#93a09a}
 .radar-info{flex:1;min-width:0}
 .radar-info .nm{font-size:13.5px;font-weight:600;color:#16241f}

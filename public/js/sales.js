@@ -280,7 +280,7 @@ function radarRow(r) {
   const tag = r.mine ? '<em>我的客户</em>' : `<em class="other">${esc(r.salesName)}</em>`;
   const estTag = est ? '<em class="est">坐标估算</em>' : '';
   const visit = r.lastVisitAt ? `${r.visitDays === 0 ? '今天' : r.visitDays + ' 天前'}拜访` : '从未拜访';
-  const dTxt = r.precision === 'region' ? (r.distance < 300 ? '同区' : '约 ' + kmText(r.distance)) : kmText(r.distance);
+  const dTxt = r.precision === 'region' ? (r.distance < 300 ? '同区' : '≈' + kmText(r.distance).replace(' ', '')) : kmText(r.distance);
   return `<div class="row-d">
     <div class="dist"><b>${dTxt}</b><small>${r.precision === 'region' ? '估算' : r.bearing + '°'}</small></div>
     <div class="radar-info">
