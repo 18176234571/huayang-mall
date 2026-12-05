@@ -1710,8 +1710,8 @@ async function renderSettings(page) {
     <div class="panel mt16" style="max-width:760px">
       <div class="panel-head"><h3>合规与短信</h3><span class="sub">首营审核、经营范围管控、到货通知短信</span></div>
       <div class="row2">
-        <div class="field"><label><input type="checkbox" id="cmpRequire" style="width:auto;height:auto;margin-right:6px"${comp.requireQual ? ' checked' : ''}>新客下单前必须通过首营审核</label></div>
-        <div class="field"><label><input type="checkbox" id="cmpScope" style="width:auto;height:auto;margin-right:6px"${comp.enforceScope ? ' checked' : ''}>按经营范围过滤可购商品</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="cmpRequire" style="width:auto;height:auto;margin:0"${comp.requireQual ? ' checked' : ''}>新客下单前必须通过首营审核</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="cmpScope" style="width:auto;height:auto;margin:0"${comp.enforceScope ? ' checked' : ''}>按经营范围过滤可购商品</label></div>
       </div>
       <div class="row2">
         <div class="field"><label>退货申请期限（签收后 N 天）</label><input id="cmpRet" type="number" min="1" max="60" value="${Number(comp.returnDays || 7)}"></div>
@@ -1721,7 +1721,7 @@ async function renderSettings(page) {
       <button class="btn btn-primary" onclick="saveCompliance()">保存合规设置</button>
       <hr style="border:none;border-top:1px solid #eef2ef;margin:18px 0">
       <div class="row2">
-        <div class="field"><label><input type="checkbox" id="smsOn" style="width:auto;height:auto;margin-right:6px"${sms.enabled ? ' checked' : ''}>启用短信通知（缺货到货、发货提醒）</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="smsOn" style="width:auto;height:auto;margin:0"${sms.enabled ? ' checked' : ''}>启用短信通知（缺货到货、发货提醒）</label></div>
         <div class="field"><label>短信签名</label><input id="smsSign" value="${esc(sms.sign || '')}" placeholder="如 华阳药业"></div>
       </div>
       <div class="field"><label>短信网关 Webhook（POST JSON：phone / content）</label><input id="smsHook" value="${esc(sms.webhook || '')}" placeholder="留空则只写站内消息与发件箱"></div>
