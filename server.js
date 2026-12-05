@@ -267,8 +267,40 @@ function loadDB() {
   fs.writeFileSync(DB_FILE, JSON.stringify(seed, null, 2), 'utf8');
   return seed;
 }
+/**
+ * 落盘加固：先写临时文件再原子改名，避免写一半断电留下半个 JSON。
+ * 同时保留 .bak 与每日快照，写失败计数进监控。
+ */
+const SAVE_TMP = DB_FILE + '.tmp';
+let saveCount = 0, saveFails = 0, lastSaveAt = null, lastSaveError = '';
 function save() {
-  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf8');
+  try {
+    const text = JSON.stringify(db, null, 2);
+    fs.writeFileSync(SAVE_TMP, text, 'utf8');
+    fs.renameSync(SAVE_TMP, DB_FILE);
+    saveCount += 1;
+    lastSaveAt = new Date().toISOString();
+    if (saveCount % 50 === 0) rotateSnapshots();
+  } catch (e) {
+    saveFails += 1;
+    lastSaveError = e.message;
+    console.error('[db] 保存失败：', e.message);
+  }
+}
+/* 每天留一份快照，最多 7 份；只在 /data 有空间时用 */
+function rotateSnapshots() {
+  try {
+    const dir = path.join(DATA_DIR, 'snapshots');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const today = new Date().toISOString().slice(0, 10);
+    const target = path.join(dir, 'db-' + today + '.json');
+    if (!fs.existsSync(target)) fs.copyFileSync(DB_FILE, target);
+    const files = fs.readdirSync(dir).filter(f => /^db-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
+    while (files.length > 7) {
+      const old = files.shift();
+      try { fs.unlinkSync(path.join(dir, old)); } catch (e) { /* 忽略 */ }
+    }
+  } catch (e) { console.error('[db] 快照失败：', e.message); }
 }
 
 const db = loadDB();
@@ -392,15 +424,15 @@ if (opsDirty) save();
 const MENU_KEYS = ['dashboard', 'products', 'orders', 'dispatch', 'inventory', 'marketing', 'members', 'sales', 'settings', 'system'];
 const PATH_MENU = [
   [/^\/api\/admin\/overview/, 'dashboard'],
-  [/^\/api\/admin\/(insight|logs)/, 'dashboard'],
+  [/^\/api\/admin\/(insight|logs|monitor|profit)/, 'dashboard'],
   [/^\/api\/admin\/(products|categories|upload)/, 'products'],
-  [/^\/api\/admin\/(orders|statements)/, 'orders'],
+  [/^\/api\/admin\/(orders|statements|returns|invoices|reconcile|refunds)/, 'orders'],
   [/^\/api\/admin\/(dispatch|drivers|schedules)/, 'dispatch'],
-  [/^\/api\/admin\/(inventory|batches|losses)/, 'inventory'],
+  [/^\/api\/admin\/(inventory|batches|losses|stocktakes|transfers)/, 'inventory'],
   [/^\/api\/admin\/(promotions|bundles|coupons|funds)/, 'marketing'],
-  [/^\/api\/admin\/users/, 'members'],
-  [/^\/api\/admin\/(sales|customers)/, 'sales'],
-  [/^\/api\/admin\/(settings|pay|backup|restore|integration)/, 'settings'],
+  [/^\/api\/admin\/(users|qualifications)/, 'members'],
+  [/^\/api\/admin\/(sales|customers|commissions|visits|targets)/, 'sales'],
+  [/^\/api\/admin\/(settings|pay|backup|restore|integration|sms)/, 'settings'],
   [/^\/api\/admin\/accounts/, 'system']
 ];
 function menuOfPath(path) {
@@ -426,7 +458,30 @@ function channelReady(ch) {
 const CHANNEL_TEXT = { wechat: '微信支付', alipay: '支付宝', mock: '在线支付', balance: '货款金抵扣', monthly: '月结' };
 
 /* ------------------------------------------------------------------ 工具 */
+/* 运行指标与错误留痕，供 /api/admin/monitor 使用 */
+const METRICS = { startedAt: new Date().toISOString(), requests: 0, err4xx: 0, err5xx: 0, slow: [], errors: [], lastErrorAt: null };
+const HOOKS = {};   /* 扩展模块注册的钩子：下单付费、库存变化等 */
+
+function trackError(kind, message, extra) {
+  METRICS.errors.unshift({ time: new Date().toISOString(), kind, message: String(message || '').slice(0, 500), extra: extra || '' });
+  if (METRICS.errors.length > 100) METRICS.errors.length = 100;
+  METRICS.lastErrorAt = new Date().toISOString();
+  logLine(kind, message);
+}
+function logLine(kind, message) {
+  try {
+    const dir = path.join(DATA_DIR, 'logs');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const day = new Date().toISOString().slice(0, 10);
+    fs.appendFileSync(path.join(dir, 'server-' + day + '.log'),
+      `[${new Date().toISOString()}] ${kind} ${typeof message === 'string' ? message : JSON.stringify(message)}\n`, 'utf8');
+  } catch (e) { /* 日志失败不影响主流程 */ }
+}
+
 function send(res, code, data) {
+  METRICS.requests += 1;
+  if (code >= 500) METRICS.err5xx += 1;
+  else if (code >= 400) METRICS.err4xx += 1;
   const body = JSON.stringify(data);
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(body);
@@ -627,6 +682,9 @@ function afterOrderPaid(order) {
       (order.timeline = order.timeline || []).push({ time: now, text: `已发放 ${Number(rp.days || 7)} 天复购券 ${Number(rp.amount || 5).toFixed(2)} 元` });
     }
     order.repurchaseGranted = true;
+  }
+  if (HOOKS.orderPaid) {
+    try { HOOKS.orderPaid(order); } catch (e) { trackError('hook.orderPaid', e.message); }
   }
 }
 
@@ -951,6 +1009,7 @@ route('GET', '/api/categories', (req, res) => ok(res, { list: db.categories.slic
 
 route('GET', '/api/products', (req, res, params, query) => {
   let list = db.products.filter(p => p.status === 'on');
+  if (HOOKS.visibleProducts) list = HOOKS.visibleProducts(currentUser(req), list);
   if (query.cat) list = list.filter(p => p.catId === query.cat);
   if (query.keyword) {
     const k = query.keyword.trim();
@@ -1193,6 +1252,10 @@ route('GET', '/api/expiring', (req, res) => {
 /* ---- 订单 ---- */
 route('POST', '/api/orders', async (req, res) => {
   const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
+  if (HOOKS.complianceGate) {
+    const gate = HOOKS.complianceGate(user);
+    if (gate) return fail(res, gate, 403);
+  }
   const b = await readBody(req);
   const addressList = db.addresses[user.id] || [];
   let addr;
@@ -1283,6 +1346,10 @@ route('POST', '/api/orders', async (req, res) => {
     }
   }
   if (!items.length) return fail(res, '订单商品为空', 400);
+  if (HOOKS.scopeCheckItems) {
+    const scopeErr = HOOKS.scopeCheckItems(user, items);
+    if (scopeErr) return fail(res, scopeErr, 403);
+  }
 
   let coupon = null;
   if (b.couponId) {
@@ -3636,11 +3703,11 @@ route('PUT', '/api/admin/pay', async (req, res) => {
   for (const type of ['wechat', 'alipay']) {
     const src = patch[type];
     if (!src || typeof src !== 'object') continue;
-    for (const f of ['appId', 'appSecret', 'mchId']) {
+    for (const f of ['appId', 'appSecret', 'mchId', 'apiV3Key', 'serialNo', 'privateKey', 'publicKey', 'notifyBase']) {
       if (!(f in src)) continue;
       const v = String(src[f] == null ? '' : src[f]).trim();
       if (v === '***') continue;              // 未修改的密钥占位
-      if (v.length > 200) return fail(res, '配置项过长');
+      if (v.length > 4000) return fail(res, '配置项过长');
       if (f === 'appId' && v && !/^[A-Za-z0-9]{6,64}$/.test(v)) return fail(res, 'AppID 格式不正确');
       c[type][f] = v;
     }
@@ -4043,6 +4110,15 @@ route('POST', '/api/admin/upload', async (req, res) => {
   ok(res, { url: saved.url, size: saved.size, mode: saved.mode });
 });
 
+/* ------------------------------------------------------------------ 运营扩展模块 */
+require('./server-ext')({
+  db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS,
+  round, tierOf, promo, addPoints, addFund, afterOrderPaid,
+  recalcSpecStock, recalcProductStock, restoreBatches, batchRow, findBatchById,
+  METRICS, trackError, logLine, DATA_DIR, DB_FILE,
+  saveStats: () => ({ saveCount, saveFails, lastSaveAt, lastSaveError })
+});
+
 /* ------------------------------------------------------------------ 静态资源 */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
 
@@ -4090,12 +4166,25 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
   if (pathname.startsWith('/api/')) {
     const query = Object.fromEntries(url.searchParams.entries());
+    const started = Date.now();
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const params = matchPath(r.path, pathname);
       if (!params) continue;
-      try { await r.handler(req, res, params, query); }
-      catch (e) { console.error('[api]', pathname, e); fail(res, e.message || '服务端异常', 500); }
+      try {
+        await r.handler(req, res, params, query);
+        const cost = Date.now() - started;
+        if (cost > 1500) {
+          METRICS.slow.unshift({ time: new Date().toISOString(), path: pathname, ms: cost });
+          if (METRICS.slow.length > 30) METRICS.slow.length = 30;
+          logLine('slow', `${pathname} ${cost}ms`);
+        }
+      }
+      catch (e) {
+        console.error('[api]', pathname, e);
+        trackError('api', `${req.method} ${pathname} ${e.message || e}`, e.stack ? String(e.stack).split('\n')[1] : '');
+        fail(res, e.message || '服务端异常', 500);
+      }
       return;
     }
     return fail(res, `接口不存在：${req.method} ${pathname}`, 404);

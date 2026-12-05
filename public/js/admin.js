@@ -117,7 +117,7 @@ async function renderPage() {
   const page = $('#page');
   page.innerHTML = '<div class="empty">加载中…</div>';
   try {
-    if (S.page === 'dashboard') await renderDashboard(page);
+    if (S.page === 'dashboard') { if ((S.tab.dashboard || 'home') === 'profit') await renderProfit(page); else await renderDashboard(page); }
     else if (S.page === 'products') await renderProducts(page);
     else if (S.page === 'orders') await renderOrders(page);
     else if (S.page === 'dispatch') await renderDispatch(page);
@@ -159,7 +159,7 @@ async function renderDashboard(page) {
   const catColors = ['#0f6b57', '#2f9a7d', '#6cb9a1', '#b8924a', '#c9a55f', '#a9b3ad'];
   const rLabel = ins.range.from === ins.range.to ? ins.range.from : `${ins.range.from} ~ ${ins.range.to}`;
 
-  page.innerHTML = `
+  page.innerHTML = setTabs('dashboard', [['home', '经营驾驶舱'], ['profit', '毛利月报']], 'home') + `
     <div class="toolbar">
       <div class="seg">${DASH_PRESETS.map(([v, n]) => `<button class="${(S.cache.dashRange || '30') === v ? 'on' : ''}" onclick="dashPreset('${v}')">${n}</button>`).join('')}</div>
       ${(S.cache.dashRange === 'custom') ? `<input type="date" id="dashFrom" value="${ins.range.from}"><span class="muted">至</span><input type="date" id="dashTo" value="${ins.range.to}"><button class="btn btn-sm btn-ghost" onclick="dashApply()">应用</button>` : ''}
@@ -581,6 +581,9 @@ window.saveCategory = async () => {
 async function renderOrders(page) {
   const tab = S.tab.orders || 'all';
   if (tab === 'statement') return renderStatements(page);
+  if (tab === 'returns') return renderReturns(page);
+  if (tab === 'invoices') return renderInvoices(page);
+  if (tab === 'reconcile') return renderReconcile(page);
   const qs = new URLSearchParams({ status: tab });
   if (S.cache.oKeyword) qs.set('keyword', S.cache.oKeyword);
   if (S.cache.oFrom) qs.set('from', S.cache.oFrom);
@@ -602,7 +605,7 @@ async function renderOrders(page) {
   S.cache.oSel = S.cache.oSel || [];
   const sel = S.cache.oSel;
   const sum = rows.reduce((s, o) => s + o.pay, 0);
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['shipped', '已发货'], ['completed', '已完成']], tab) + `
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['shipped', '已发货'], ['completed', '已完成']], tab) + `
     <div class="toolbar">
       <input id="oKeyword" placeholder="搜索订单号 / 收货人" value="${esc(S.cache.oKeyword || '')}">
       <input type="date" id="oFrom" value="${esc(S.cache.oFrom || '')}"><span class="muted">至</span>
@@ -1005,10 +1008,12 @@ function batchTag(b) {
 
 async function renderInventory(page) {
   const tab = S.tab.inventory || 'stock';
-  page.innerHTML = setTabs('inventory', [['stock', '库存明细'], ['ledger', '效期台账'], ['loss', '报损记录']], tab) + '<div id="invBody"></div>';
+  page.innerHTML = setTabs('inventory', [['stock', '库存明细'], ['ledger', '效期台账'], ['loss', '报损记录'], ['stocktake', '库存盘点'], ['transfers', '仓库调拨']], tab) + '<div id="invBody"></div>';
   const body = page.querySelector('#invBody');
   if (tab === 'ledger') return renderLedger(body);
   if (tab === 'loss') return renderLosses(body);
+  if (tab === 'stocktake') return renderStocktake(body);
+  if (tab === 'transfers') return renderTransfers(body);
   return renderStockTable(body);
 }
 
@@ -1146,7 +1151,7 @@ async function renderMarketing(page) {
   if (tab === 'coupons') {
     const d = await api('/api/admin/coupons');
     page.innerHTML = tabs + `
-      <div class="toolbar"><button class="btn btn-sm btn-primary" onclick="newCoupon()">＋ 新建优惠券</button><span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.list.length} 种优惠券</span></div>
+      <div class="toolbar"><button class="btn btn-sm btn-primary" onclick="newCoupon()">＋ 新建优惠券</button><button class="btn btn-sm btn-ghost" onclick="grantCoupons()">批量发券</button><span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.list.length} 种优惠券</span></div>
       <div class="panel" style="padding:0;overflow:hidden">
         <table><thead><tr><th>券名称</th><th>面额</th><th>使用门槛</th><th>发放/领取</th><th>有效期</th><th style="text-align:right">操作</th></tr></thead>
         <tbody>${d.list.map(c => `<tr>
@@ -1432,6 +1437,8 @@ window.saveFreight = async () => {
 
 /* ---------------- 会员管理 ---------------- */
 async function renderMembers(page) {
+  const mtab = S.tab.members || 'list';
+  if (mtab === 'quals') return renderQuals(page);
   const d = await api('/api/admin/users');
   S.cache.members = d.list;
   const kw = S.cache.mKeyword || '';
@@ -1454,7 +1461,7 @@ async function renderMembers(page) {
   const withOrders = users.filter(u => u.orderCount > 0).length;
   const repeat = users.filter(u => u.orderCount >= 2).length;
   const totalAmount = users.reduce((s, u) => s + u.amount, 0);
-  page.innerHTML = `
+  page.innerHTML = setTabs('members', [['list', '客户列表'], ['quals', '首营审核']], 'list') + `
     <div class="stat-strip">
       <span>客户账号 <b>${users.length}</b></span>
       <span>有成交 <b>${withOrders}</b></span>
@@ -1535,15 +1542,21 @@ window.saveCredit = async id => {
 };
 
 /* ---------------- 业务员管理 ---------------- */
+const SALES_TABS = [['team', '业务员团队'], ['customers', '客户分配'], ['visits', '拜访记录'], ['commission', '提成结算']];
 async function renderSales(page) {
   const tab = S.tab.sales || 'team';
+  if (tab === 'visits' || tab === 'commission') {
+    page.innerHTML = setTabs('sales', SALES_TABS, tab) + '<div id="salesBody"></div>';
+    const sbody = page.querySelector('#salesBody');
+    return tab === 'visits' ? renderVisits(sbody) : renderCommissions(sbody);
+  }
   const d = await api('/api/admin/sales');
   S.cache.adminSales = d.list;
   const members = (await api('/api/admin/users')).list.filter(u => u.role === 'user');
   const monthAmount = d.list.reduce((s, x) => s + x.monthAmount, 0);
   const unassigned = members.filter(u => !u.salesId).length;
   if (tab === 'team') {
-    page.innerHTML = setTabs('sales', [['team', '业务员团队'], ['customers', '客户分配']], tab) + `
+    page.innerHTML = setTabs('sales', SALES_TABS, tab) + `
       <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">
         <div class="kpi"><div class="label"><i>👔</i>业务员</div><b>${d.list.length}</b><small>在岗 ${d.list.filter(x => x.active).length} 人</small></div>
         <div class="kpi"><div class="label"><i>💰</i>本月开单</div><b>${money(monthAmount)}</b><small>按业务员归属统计</small></div>
@@ -1563,7 +1576,7 @@ async function renderSales(page) {
       </div>`;
     return;
   }
-  page.innerHTML = setTabs('sales', [['team', '业务员团队'], ['customers', '客户分配']], 'customers') + `
+  page.innerHTML = setTabs('sales', SALES_TABS, 'customers') + `
     <div class="toolbar"><span class="muted" style="font-size:12.5px">共 ${members.length} 个客户，${unassigned} 个未分配</span><span class="grow"></span><span class="muted" style="font-size:12.5px">选择业务员后立即保存归属</span></div>
     <div class="panel" style="padding:0;overflow:hidden">
       <table><thead><tr><th>客户</th><th>手机号</th><th>单位 / 许可证</th><th>累计消费</th><th>归属业务员</th></tr></thead>
@@ -1627,7 +1640,9 @@ window.assignCustomer = async (id, salesId) => {
 
 /* ---------------- 店铺设置 ---------------- */
 async function renderSettings(page) {
-  const [d, payRes, erpRes] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null), api('/api/admin/integration').catch(() => null)]);
+  const [d, payRes, erpRes, chk] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null), api('/api/admin/integration').catch(() => null), api('/api/admin/pay/check').catch(() => null)]);
+  const comp = (d.settings.compliance) || { requireQual: false, enforceScope: false, returnDays: 7, qualWarnDays: 60 };
+  const sms = (d.settings.sms) || { enabled: false, provider: 'mock', webhook: '', sign: '' };
   const erp = erpRes && erpRes.key ? erpRes : null;
   const pay = (payRes && payRes.pay) || { wechat: {}, alipay: {}, mode: 'mock', rechargeEnabled: true, rechargeMax: 50000 };
   page.innerHTML = `
@@ -1668,6 +1683,18 @@ async function renderSettings(page) {
         <div class="field"><label>支付宝 应用私钥</label><input id="payAliSecret" type="password" placeholder="${pay.alipay.appSecret ? '已配置，留空表示不修改' : '未配置'}"></div>
       </div>
       <div class="row2">
+        <div class="field"><label>微信 APIv3 密钥</label><input id="payWxV3" type="password" placeholder="${pay.wechat.apiV3Key ? '已配置，留空表示不修改' : '32 位'}"></div>
+        <div class="field"><label>微信证书序列号</label><input id="payWxSerial" value="${esc(pay.wechat.serialNo || '')}" placeholder="商户 API 证书序列号"></div>
+      </div>
+      <div class="field"><label>微信商户私钥（apiclient_key.pem 内容）</label><textarea id="payWxKey" rows="3" placeholder="${pay.wechat.privateKey ? '已配置，留空表示不修改' : '-----BEGIN PRIVATE KEY-----'}"></textarea></div>
+      <div class="field"><label>支付宝 公钥（回调验签用）</label><textarea id="payAliPub" rows="3" placeholder="${pay.alipay.publicKey ? '已配置，留空表示不修改' : '-----BEGIN PUBLIC KEY-----'}"></textarea></div>
+      <div class="field"><label>支付回调域名</label><input id="payNotifyBase" value="${esc(pay.notifyBase || '')}" placeholder="留空按当前访问域名，如 https://huayang-mall-production.up.railway.app"></div>
+      ${chk ? `<div class="stat-strip" style="margin-bottom:10px">
+        <span>微信 <b class="${chk.list[0].configured ? 'good' : 'warn'}">${chk.list[0].configured ? '已配置' : '未配置'}</b>${chk.list[0].configured ? (chk.list[0].signOk ? ' · 签名正常' : ' · 签名失败') : ''}</span>
+        <span>支付宝 <b class="${chk.list[1].configured ? 'good' : 'warn'}">${chk.list[1].configured ? '已配置' : '未配置'}</b>${chk.list[1].configured ? (chk.list[1].signOk ? ' · 签名正常' : ' · 签名失败') : ''}</span>
+        <span>当前模式 <b>${chk.mode === 'live' ? '正式' : '模拟'}</b></span>
+      </div>` : ''}
+      <div class="row2">
         <div class="field"><label>通道模式</label>
           <select id="payMode">
             <option value="mock"${pay.mode !== 'live' ? ' selected' : ''}>模拟（演示用，不产生真实扣款）</option>
@@ -1679,6 +1706,28 @@ async function renderSettings(page) {
       <div class="field"><label><input type="checkbox" id="payRcOn" style="width:auto;height:auto;margin-right:6px"${pay.rechargeEnabled !== false ? ' checked' : ''}>允许客户自助充值货款金</label></div>
       <p class="muted" style="font-size:12px;margin:2px 0 12px">AppSecret 保存后不再回显；填了 AppID 才视为该通道已开通，未开通时前台支付与绑定走模拟流程并明确标注。真实收款还需在微信支付/支付宝后台配置回调域名。</p>
       <button class="btn btn-primary" onclick="savePay()">保存支付配置</button>
+    </div>
+    <div class="panel mt16" style="max-width:760px">
+      <div class="panel-head"><h3>合规与短信</h3><span class="sub">首营审核、经营范围管控、到货通知短信</span></div>
+      <div class="row2">
+        <div class="field"><label><input type="checkbox" id="cmpRequire" style="width:auto;height:auto;margin-right:6px"${comp.requireQual ? ' checked' : ''}>新客下单前必须通过首营审核</label></div>
+        <div class="field"><label><input type="checkbox" id="cmpScope" style="width:auto;height:auto;margin-right:6px"${comp.enforceScope ? ' checked' : ''}>按经营范围过滤可购商品</label></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>退货申请期限（签收后 N 天）</label><input id="cmpRet" type="number" min="1" max="60" value="${Number(comp.returnDays || 7)}"></div>
+        <div class="field"><label>资质到期提前提醒（天）</label><input id="cmpWarn" type="number" min="7" max="180" value="${Number(comp.qualWarnDays || 60)}"></div>
+      </div>
+      <p class="muted" style="font-size:12px;margin:2px 0 12px">首营开关打开后，未审核客户下单会被拦下并提示提交证照；经营范围未勾选的品类前台不可见、不可下单。存量客户默认已通过，不受影响。</p>
+      <button class="btn btn-primary" onclick="saveCompliance()">保存合规设置</button>
+      <hr style="border:none;border-top:1px solid #eef2ef;margin:18px 0">
+      <div class="row2">
+        <div class="field"><label><input type="checkbox" id="smsOn" style="width:auto;height:auto;margin-right:6px"${sms.enabled ? ' checked' : ''}>启用短信通知（缺货到货、发货提醒）</label></div>
+        <div class="field"><label>短信签名</label><input id="smsSign" value="${esc(sms.sign || '')}" placeholder="如 华阳药业"></div>
+      </div>
+      <div class="field"><label>短信网关 Webhook（POST JSON：phone / content）</label><input id="smsHook" value="${esc(sms.webhook || '')}" placeholder="留空则只写站内消息与发件箱"></div>
+      <p class="muted" style="font-size:12px;margin:2px 0 12px">未接网关时所有短信进「发件箱」，可在下方查看，不影响站内消息与到货通知。</p>
+      <button class="btn btn-primary" onclick="saveSms()">保存短信设置</button>
+      <button class="btn btn-ghost" onclick="smsFlush()">立即发送待发短信</button>
     </div>
     ${erp ? `
     <div class="panel mt16" style="max-width:760px">
@@ -1792,14 +1841,15 @@ window.savePay = async () => {
   const sec = id => ($('#' + id).value.trim() || '***');
   try {
     await api('/api/admin/pay', { method: 'PUT', body: { pay: {
-      wechat: { appId: $('#payWxId').value.trim(), mchId: $('#payWxMch').value.trim(), appSecret: sec('payWxSecret') },
-      alipay: { appId: $('#payAliId').value.trim(), appSecret: sec('payAliSecret') },
+      wechat: { appId: $('#payWxId').value.trim(), mchId: $('#payWxMch').value.trim(), appSecret: sec('payWxSecret'), apiV3Key: sec('payWxV3'), serialNo: $('#payWxSerial').value.trim(), privateKey: sec('payWxKey') },
+      alipay: { appId: $('#payAliId').value.trim(), appSecret: sec('payAliSecret'), publicKey: sec('payAliPub') },
+      notifyBase: $('#payNotifyBase').value.trim(),
       mode: $('#payMode').value,
       rechargeEnabled: $('#payRcOn').checked,
       rechargeMax: Number($('#payRcMax').value || 50000)
     } } });
     toast('支付配置已保存');
-    $('#payWxSecret').value = ''; $('#payAliSecret').value = '';
+    $('#payWxSecret').value = ''; $('#payAliSecret').value = ''; $('#payWxV3').value = ''; $('#payWxKey').value = ''; $('#payAliPub').value = '';
     await renderSettings($('#page'));
   } catch (e) { toast(e.message); }
 };
@@ -2244,6 +2294,8 @@ const MENU_TEXT = {
 async function renderSystem(page) {
   const tab = S.tab.system || 'logs';
   if (tab === 'accounts') return renderAccounts(page);
+  if (tab === 'monitor') return renderMonitor(page);
+  const SYSTEM_TABS = [['logs', '操作日志'], ['accounts', '子账号'], ['monitor', '运行监控']];
   const qs = new URLSearchParams();
   if (S.cache.logAction) qs.set('action', S.cache.logAction);
   if (S.cache.logKeyword) qs.set('keyword', S.cache.logKeyword);
@@ -2252,7 +2304,7 @@ async function renderSystem(page) {
   qs.set('limit', '200');
   const d = await api('/api/admin/logs?' + qs.toString());
   const actions = ['', 'product', 'product.batch', 'product.import', 'order', 'funds', 'customer', 'settings', 'account', 'auth'];
-  page.innerHTML = setTabs('system', [['logs', '操作日志'], ['accounts', '子账号']], 'logs') + `
+  page.innerHTML = setTabs('system', SYSTEM_TABS, 'logs') + `
     <div class="toolbar">
       <input id="logKeyword" placeholder="搜索操作内容 / 操作人" value="${esc(S.cache.logKeyword || '')}">
       <select id="logAction">
@@ -2285,7 +2337,7 @@ async function renderAccounts(page) {
   const d = await api('/api/admin/accounts');
   S.cache.accounts = d.list;
   const me = S.user || {};
-  page.innerHTML = setTabs('system', [['logs', '操作日志'], ['accounts', '子账号']], 'accounts') + `
+  page.innerHTML = setTabs('system', SYSTEM_TABS, 'accounts') + `
     <div class="toolbar">
       <span class="muted" style="font-size:12.5px">超级管理员拥有全部权限；子账号只看到被授权的菜单，后端接口同步校验。</span>
       <span class="grow"></span>
@@ -2343,4 +2395,505 @@ window.delAccount = async id => {
   if (!confirm('删除后该账号将无法登录，确定删除？')) return;
   try { await api('/api/admin/accounts/' + id, { method: 'DELETE' }); toast('已删除'); renderPage(); }
   catch (e) { toast(e.message); }
+};
+
+/* ==================================================================
+   运营扩展：售后退货 / 电子发票 / 支付对账 / 首营审核 / 库存盘点 /
+   拜访与提成 / 毛利月报 / 合规设置
+   ================================================================== */
+const RET_TEXT = { pending: '待审核', approved: '待收货', done: '已完成', rejected: '已驳回' };
+const RET_BADGE = { pending: 'b-gold', approved: 'b-blue', done: 'b-green', rejected: 'b-red' };
+const INV_TEXT = { pending: '待开票', issued: '已开票', rejected: '已驳回' };
+const QUAL_TEXT = { approved: '已通过', pending: '待审核', rejected: '已驳回' };
+const QUAL_BADGE = { approved: 'b-green', pending: 'b-gold', rejected: 'b-red' };
+const SCOPE_NAME = { drug: '药品', device: '医疗器械', food: '食品保健', cosmetic: '化妆品' };
+
+async function renderReturns(page) {
+  const tab = S.cache.rStatus || 'pending';
+  const d = await api('/api/admin/returns?status=' + tab);
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['shipped', '已发货'], ['completed', '已完成']], 'returns') + `
+    <div class="stat-strip">
+      <span>待审核 <b class="warn">${d.stat.pending}</b> 笔</span>
+      <span>已通过待收货 <b>${d.stat.approved}</b> 笔</span>
+      <span>累计退货金额 <b>${money(d.stat.amount)}</b></span>
+    </div>
+    <div class="toolbar">
+      <div class="seg">
+        ${['pending', 'approved', 'done', 'rejected', 'all'].map(k => `<button class="${tab === k ? 'on' : ''}" onclick="retTab('${k}')">${k === 'all' ? '全部' : RET_TEXT[k]}</button>`).join('')}
+      </div>
+      <span class="grow"></span>
+      <span class="muted" style="font-size:12.5px">退货规则：签收后 ${(S.settings && S.settings.compliance ? S.settings.compliance.returnDays : 7)} 天内可申请</span>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table><thead><tr><th>退货单</th><th>原订单</th><th>客户</th><th>商品</th><th>金额</th><th>原因</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${d.list.map(r => `<tr>
+        <td><b>${r.no}</b><br><small class="muted">${new Date(r.createdAt).toLocaleString('zh-CN', { hour12: false })}</small></td>
+        <td>${r.orderNo}</td>
+        <td>${esc(r.company || r.userName)}</td>
+        <td><small class="muted">${r.items.map(i => esc(i.name) + ' ×' + i.qty).join('<br>')}</small></td>
+        <td class="price">${money(r.amount)}</td>
+        <td><small>${esc(r.reason)}</small></td>
+        <td><span class="badge ${RET_BADGE[r.status]}">${RET_TEXT[r.status]}</span>${r.refundStatus === 'offline' ? '<br><small class="muted">线下退款</small>' : ''}</td>
+        <td style="text-align:right">
+          ${r.status === 'pending' ? `<button class="btn btn-sm btn-primary" onclick="retApprove('${r.id}')">通过</button><button class="btn btn-sm btn-ghost" onclick="retReject('${r.id}')">驳回</button>` : ''}
+          ${r.status === 'approved' ? `<button class="btn btn-sm btn-primary" onclick="retReceive('${r.id}')">收货入库并退款</button>` : ''}
+          ${r.status === 'done' ? `<small class="muted">${esc(r.note || '')}</small>` : ''}
+        </td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">暂无退货单</div></td></tr>'}</tbody></table>
+    </div>`;
+}
+window.retTab = k => { S.cache.rStatus = k; renderPage(); };
+window.retApprove = async id => {
+  if (!confirm('确认通过该退货申请？')) return;
+  try { await api('/api/admin/returns/' + id + '/approve', { method: 'POST', body: { note: '审核通过，请寄回商品' } }); toast('已通过'); renderPage(); } catch (e) { toast(e.message); }
+};
+window.retReject = async id => {
+  const note = prompt('驳回原因', '不符合退货条件');
+  if (note === null) return;
+  try { await api('/api/admin/returns/' + id + '/reject', { method: 'POST', body: { note } }); toast('已驳回'); renderPage(); } catch (e) { toast(e.message); }
+};
+window.retReceive = async id => {
+  if (!confirm('确认已收到退货？将恢复批次库存并退款')) return;
+  try {
+    const d = await api('/api/admin/returns/' + id + '/receive', { method: 'POST', body: {} });
+    toast(d.refund && d.refund.status === 'offline' ? '已入库，线下退款待财务处理' : '已入库并原路退款');
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+async function renderInvoices(page) {
+  const tab = S.cache.iStatus || 'pending';
+  const d = await api('/api/admin/invoices?status=' + tab);
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['shipped', '已发货'], ['completed', '已完成']], 'invoices') + `
+    <div class="stat-strip">
+      <span>待开票 <b class="warn">${d.stat.pending}</b> 张</span>
+      <span>已开票 <b>${d.stat.issued}</b> 张</span>
+      <span>待开金额 <b>${money(d.stat.amount)}</b></span>
+    </div>
+    <div class="toolbar">
+      <div class="seg">${['pending', 'issued', 'all'].map(k => `<button class="${tab === k ? 'on' : ''}" onclick="invTab('${k}')">${k === 'all' ? '全部' : INV_TEXT[k]}</button>`).join('')}</div>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-ghost" onclick="exportInvoices()">导出开票清单</button>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table><thead><tr><th>申请时间</th><th>抬头</th><th>税号</th><th>订单</th><th>金额</th><th>类型</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${d.list.map(i => `<tr>
+        <td><small class="muted">${new Date(i.createdAt).toLocaleString('zh-CN', { hour12: false })}</small></td>
+        <td><b>${esc(i.title)}</b><br><small class="muted">${esc(i.userName)}</small></td>
+        <td><small>${esc(i.taxNo)}</small></td>
+        <td><small class="muted">${i.orderNos.join('<br>')}</small></td>
+        <td class="price">${money(i.amount)}</td>
+        <td>${i.type === 'special' ? '专票' : '普票'}</td>
+        <td><span class="badge ${i.status === 'issued' ? 'b-green' : 'b-gold'}">${INV_TEXT[i.status]}</span>${i.invoiceNo ? `<br><small class="muted">${esc(i.invoiceNo)}</small>` : ''}</td>
+        <td style="text-align:right">${i.status === 'pending' ? `<button class="btn btn-sm btn-primary" onclick="invIssue('${i.id}')">登记开票</button>` : '<small class="muted">已完成</small>'}</td>
+      </tr>`).join('') || '<tr><td colspan="8"><div class="empty">暂无开票申请</div></td></tr>'}</tbody></table>
+    </div>`;
+}
+window.invTab = k => { S.cache.iStatus = k; renderPage(); };
+window.invIssue = async id => {
+  const no = prompt('填写发票号码');
+  if (!no) return;
+  try { await api('/api/admin/invoices/' + id + '/issue', { method: 'POST', body: { invoiceNo: no } }); toast('已登记开票'); renderPage(); } catch (e) { toast(e.message); }
+};
+window.exportInvoices = () => {
+  const tab = S.cache.iStatus || 'pending';
+  api('/api/admin/invoices?status=' + tab).then(d => {
+    const head = ['申请时间', '抬头', '税号', '订单号', '金额', '类型', '状态', '发票号'];
+    const lines = [head.join(',')].concat(d.list.map(i => [new Date(i.createdAt).toLocaleString('zh-CN', { hour12: false }), i.title, i.taxNo, i.orderNos.join(' '), i.amount, i.type === 'special' ? '专票' : '普票', INV_TEXT[i.status], i.invoiceNo].map(x => `"${String(x == null ? '' : x).replace(/"/g, '""')}"`).join(',')));
+    const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = '开票清单.csv'; a.click();
+  });
+};
+
+async function renderReconcile(page) {
+  const d = await api('/api/admin/reconcile');
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['shipped', '已发货'], ['completed', '已完成']], 'reconcile') + `
+    <div class="panel">
+      <div class="panel-head" style="margin-bottom:10px"><h3>导入支付账单</h3><span class="sub">把微信/支付宝后台导出的对账单直接粘贴进来，自动按商城单号匹配</span></div>
+      <div class="toolbar">
+        <select id="rcChannel"><option value="wechat">微信支付</option><option value="alipay">支付宝</option></select>
+        <button class="btn btn-sm btn-primary" onclick="rcImport()">开始对账</button>
+        <span class="muted" style="font-size:12.5px">账单里需包含 HY 开头的商城单号与金额</span>
+      </div>
+      <textarea id="rcText" rows="8" style="width:100%;border:1px solid #e6eae7;border-radius:8px;padding:10px;font-family:Consolas,monospace;font-size:12.5px" placeholder="交易时间,商户订单号,订单金额&#10;2026-12-05 10:00:00,HY2026120500012,108.80"></textarea>
+    </div>
+    <div class="panel mt16" style="padding:0;overflow:hidden">
+      <div style="padding:16px 22px"><h3 style="font-size:15px">对账记录</h3></div>
+      <table><thead><tr><th>时间</th><th>渠道</th><th>账单笔数</th><th>一致</th><th>金额不符</th><th>商城无此单</th><th>商城未收款</th><th>操作</th></tr></thead>
+      <tbody>${d.list.map(r => `<tr>
+        <td class="muted">${new Date(r.createdAt).toLocaleString('zh-CN', { hour12: false })}</td>
+        <td>${r.channel === 'alipay' ? '支付宝' : '微信支付'}</td>
+        <td>${r.total}</td>
+        <td><span class="badge b-green">${r.matched}</span></td>
+        <td>${r.amountDiff ? `<span class="badge b-red">${r.amountDiff}</span>` : 0}</td>
+        <td>${r.missingInMall || 0}</td>
+        <td>${r.unpaidInBill || 0}</td>
+        <td><button class="btn btn-sm btn-ghost" onclick='rcDetail(${JSON.stringify(JSON.stringify(r.detail || []))})'>明细</button></td>
+      </tr>`).join('') || '<tr><td colspan="8"><div class="empty">还没有对账记录</div></td></tr>'}</tbody></table>
+    </div>`;
+}
+window.rcImport = async () => {
+  const text = $('#rcText').value.trim();
+  if (!text) return toast('请先粘贴账单内容');
+  try {
+    const d = await api('/api/admin/reconcile/import', { method: 'POST', body: { channel: $('#rcChannel').value, text } });
+    const s = d.summary;
+    toast(`对账完成：${s.total} 行，一致 ${s.matched} 行，异常 ${s.total - s.matched} 行`);
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.rcDetail = json => {
+  const rows = typeof json === 'string' ? JSON.parse(json) : json;
+  if (!rows.length) return toast('没有差异明细');
+  const box = document.createElement('div');
+  box.className = 'modal-mask';
+  box.innerHTML = `<div class="modal" style="max-width:720px"><div class="modal-head"><h3>对账差异明细</h3><button class="modal-x" onclick="this.closest('.modal-mask').remove()">×</button></div>
+    <table><thead><tr><th>商城单号</th><th>结果</th><th>账单金额</th><th>商城金额</th></tr></thead>
+    <tbody>${rows.map(r => `<tr><td>${r.orderNo}</td><td>${esc(r.result)}</td><td>${r.bill == null ? '-' : money(r.bill)}</td><td>${r.mall == null ? '-' : money(r.mall)}</td></tr>`).join('')}</tbody></table></div>`;
+  document.body.appendChild(box);
+};
+
+async function renderQuals(page) {
+  const tab = S.cache.qStatus || 'pending';
+  const d = await api('/api/admin/qualifications?status=' + tab);
+  page.innerHTML = setTabs('members', [['list', '客户列表'], ['quals', '首营审核']], 'quals') + `
+    <div class="stat-strip">
+      <span>待审核 <b class="warn">${d.pending}</b> 家</span>
+      <span>当前筛选 <b>${d.list.length}</b> 家</span>
+      <span>资质将到期 <b>${d.list.filter(x => x.expiring).length}</b> 家</span>
+    </div>
+    <div class="toolbar">
+      <div class="seg">${['pending', 'approved', 'rejected', 'all'].map(k => `<button class="${tab === k ? 'on' : ''}" onclick="qTab('${k}')">${k === 'all' ? '全部' : QUAL_TEXT[k]}</button>`).join('')}</div>
+      <span class="grow"></span><span class="muted" style="font-size:12.5px">通过后自动开通对应经营范围</span>
+    </div>
+    ${d.list.map(u => `<div class="panel" style="margin-bottom:12px">
+      <div class="panel-head" style="margin-bottom:8px">
+        <h3 style="font-size:15px">${esc(u.company || u.name)} <span class="badge ${QUAL_BADGE[u.status]}">${QUAL_TEXT[u.status]}</span></h3>
+        <span class="sub">${esc(u.name)} · ${esc(u.phone)}${u.expiring ? ' · <span style="color:#c05b4d">有证照将到期</span>' : ''}</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        ${(u.docs || []).map(doc => `<span class="badge ${doc.status === 'approved' ? 'b-green' : doc.status === 'rejected' ? 'b-red' : 'b-gold'}">${esc(doc.name)}${doc.expireDate ? ' 至 ' + doc.expireDate : ''}</span>`).join('') || '<span class="muted" style="font-size:12.5px">尚未提交任何证照</span>'}
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="muted" style="font-size:12.5px">经营范围</span>
+        ${Object.keys(SCOPE_NAME).map(s => `<label style="font-size:12.5px"><input type="checkbox" class="qs-${u.id}" value="${s}" ${(u.scopes || []).includes(s) ? 'checked' : ''}> ${SCOPE_NAME[s]}</label>`).join('')}
+        <span class="grow"></span>
+        <button class="btn btn-sm btn-ghost" onclick="saveScopes('${u.id}')">保存范围</button>
+        <button class="btn btn-sm btn-primary" onclick="qualAudit('${u.id}', true)">通过</button>
+        <button class="btn btn-sm btn-ghost" onclick="qualAudit('${u.id}', false)">驳回</button>
+      </div>
+      ${u.note ? `<div class="muted" style="font-size:12.5px;margin-top:6px">备注：${esc(u.note)}</div>` : ''}
+    </div>`).join('') || '<div class="empty">没有符合条件的客户</div>'}`;
+}
+window.qTab = k => { S.cache.qStatus = k; renderPage(); };
+window.qualAudit = async (id, pass) => {
+  if (!confirm(pass ? '确认该客户首营资料审核通过？' : '确认驳回？')) return;
+  try {
+    await api('/api/admin/qualifications/' + id + '/audit', { method: 'POST', body: { pass, note: pass ? '' : '资料不齐或已过期，请重新提交' } });
+    toast(pass ? '已通过，可正常下单' : '已驳回');
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.saveScopes = async id => {
+  const scopes = Array.from(document.querySelectorAll('.qs-' + id)).filter(x => x.checked).map(x => x.value);
+  try { await api('/api/admin/qualifications/' + id + '/scopes', { method: 'PUT', body: { scopes } }); toast('经营范围已保存'); } catch (e) { toast(e.message); }
+};
+
+async function renderStocktake(body) {
+  const d = await api('/api/admin/stocktakes');
+  const open = S.cache.stOpen ? d.list.find(x => x.id === S.cache.stOpen) : null;
+  body.innerHTML = `
+    <div class="toolbar">
+      <button class="btn btn-sm btn-primary" onclick="stCreate()">新建盘点单</button>
+      <span class="grow"></span>
+      <span class="muted" style="font-size:12.5px">盘点提交后按实际数量调整库存，盘亏自动记报损</span>
+    </div>
+    ${open ? `<div class="panel" style="padding:0;overflow:hidden;margin-bottom:14px">
+      <div style="padding:16px 22px" class="panel-head"><h3>${open.no} 盘点录入</h3><span class="sub">${open.items.length} 个批次 · ${open.status === 'draft' ? '草稿' : '已提交'}</span></div>
+      <table><thead><tr><th>商品</th><th>批号</th><th>效期</th><th>账面</th><th>实盘</th><th>差异</th></tr></thead>
+      <tbody>${open.items.map(it => `<tr>
+        <td>${esc(it.productName)}<br><small class="muted">${esc(it.spec)}</small></td>
+        <td>${esc(it.batchNo)}</td>
+        <td class="muted">${it.expireDate || '-'}</td>
+        <td>${it.systemQty}</td>
+        <td>${open.status === 'draft' ? `<input class="st-in" data-key="${it.key}" type="number" value="${it.actualQty}" style="width:88px;height:30px;border:1px solid #e6eae7;border-radius:6px;padding:0 6px">` : it.actualQty}</td>
+        <td>${it.diff ? `<span class="badge ${it.diff > 0 ? 'b-blue' : 'b-red'}">${it.diff > 0 ? '+' : ''}${it.diff}</span>` : '-'}</td>
+      </tr>`).join('')}</tbody></table>
+      ${open.status === 'draft' ? `<div style="padding:14px 22px;display:flex;gap:8px"><button class="btn btn-sm btn-ghost" onclick="stSave('${open.id}')">保存录入</button><button class="btn btn-sm btn-primary" onclick="stSubmit('${open.id}')">提交盘点</button></div>` : ''}
+    </div>` : ''}
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table><thead><tr><th>盘点单</th><th>状态</th><th>批次数</th><th>盘盈</th><th>盘亏</th><th>操作人</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${d.list.map(s => `<tr>
+        <td><b>${s.no}</b></td>
+        <td><span class="badge ${s.status === 'done' ? 'b-green' : 'b-gold'}">${s.status === 'done' ? '已完成' : '草稿'}</span></td>
+        <td>${s.items.length}</td>
+        <td>${(s.summary && s.summary.plus) || 0}</td>
+        <td>${(s.summary && s.summary.minus) || 0}</td>
+        <td>${esc(s.operator || '')}</td>
+        <td class="muted">${new Date(s.createdAt).toLocaleString('zh-CN', { hour12: false })}</td>
+        <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="stOpen('${s.id}')">查看</button></td>
+      </tr>`).join('') || '<tr><td colspan="8"><div class="empty">还没有盘点单</div></td></tr>'}</tbody></table>
+    </div>`;
+}
+window.stCreate = async () => {
+  try { const d = await api('/api/admin/stocktakes', { method: 'POST', body: {} }); S.cache.stOpen = d.stocktake.id; toast('已生成盘点单，逐行填实盘数'); renderPage(); } catch (e) { toast(e.message); }
+};
+window.stOpen = id => { S.cache.stOpen = id; renderPage(); };
+window.stSave = async id => {
+  const items = Array.from(document.querySelectorAll('.st-in')).map(x => ({ key: x.dataset.key, actualQty: Number(x.value) }));
+  try { await api('/api/admin/stocktakes/' + id + '/save', { method: 'POST', body: { items } }); toast('已保存'); renderPage(); } catch (e) { toast(e.message); }
+};
+window.stSubmit = async id => {
+  if (!confirm('提交后按实盘数调整库存，确认？')) return;
+  try { const d = await api('/api/admin/stocktakes/' + id + '/submit', { method: 'POST', body: {} }); toast(`盘点完成：盘亏 ${d.stocktake.summary.minus}，盘盈 ${d.stocktake.summary.plus}`); renderPage(); } catch (e) { toast(e.message); }
+};
+
+async function renderVisits(body) {
+  const d = await api('/api/admin/visits');
+  body.innerHTML = `<div class="panel" style="padding:0;overflow:hidden">
+    <table><thead><tr><th>时间</th><th>业务员</th><th>客户</th><th>拜访内容</th><th>下次回访</th></tr></thead>
+    <tbody>${d.list.map(v => `<tr>
+      <td class="muted">${new Date(v.createdAt).toLocaleDateString('zh-CN')}</td>
+      <td>${esc(v.salesName)}</td>
+      <td>${esc(v.company || v.customerName)}</td>
+      <td>${esc(v.content)}</td>
+      <td>${esc(v.nextAt || '-')}</td>
+    </tr>`).join('') || '<tr><td colspan="5"><div class="empty">还没有拜访记录</div></td></tr>'}</tbody></table></div>`;
+}
+
+async function renderCommissions(body) {
+  const month = S.cache.cMonth || new Date().toISOString().slice(0, 7);
+  const [d, t] = await Promise.all([api('/api/admin/commissions?month=' + month), api('/api/admin/targets?month=' + month)]);
+  body.innerHTML = `
+    <div class="toolbar">
+      <input type="month" id="cMonth" value="${month}">
+      <button class="btn btn-sm btn-ghost" onclick="cMonthGo()">查询</button>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-primary" onclick="cSettle('${month}')">结算本月提成</button>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table><thead><tr><th>业务员</th><th>编码</th><th>本月回款</th><th>目标</th><th>达成率</th><th>提成率</th><th>提成金额</th><th>状态</th></tr></thead>
+      <tbody>${d.list.map(x => {
+        const tg = t.list.find(y => y.salesId === x.salesId) || {};
+        return `<tr>
+          <td><b>${esc(x.name)}</b></td>
+          <td>${esc(x.salesCode)}</td>
+          <td class="price">${money(x.base)}</td>
+          <td>${tg.target ? money(tg.target) : '-'}</td>
+          <td>${tg.rate == null ? '-' : `<span class="badge ${tg.rate >= 100 ? 'b-green' : tg.rate >= 60 ? 'b-gold' : 'b-red'}">${tg.rate}%</span>`}</td>
+          <td>${Math.round(x.rate * 1000) / 10}%</td>
+          <td class="price">${money(x.amount)}</td>
+          <td>${x.settled ? '<span class="badge b-green">已结算</span>' : '<span class="badge b-gold">待结算</span>'}</td>
+        </tr>`; }).join('') || '<tr><td colspan="8"><div class="empty">暂无数据</div></td></tr>'}</tbody></table>
+    </div>
+    <div class="panel mt16" style="padding:16px 22px">
+      <div class="panel-head" style="margin-bottom:10px"><h3 style="font-size:15px">本月目标</h3><span class="sub">按业务员设置，用于达成率</span></div>
+      ${t.list.map(x => `<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px">
+        <span style="width:110px">${esc(x.name)}</span>
+        <input id="tg-${x.salesId}" type="number" value="${x.target || ''}" placeholder="目标金额" style="width:140px;height:32px;border:1px solid #e6eae7;border-radius:7px;padding:0 8px">
+        <button class="btn btn-sm btn-ghost" onclick="tSave('${x.salesId}','${month}')">保存</button>
+        <small class="muted">已完成 ${money(x.actual)}</small>
+      </div>`).join('')}
+    </div>`;
+}
+window.cMonthGo = () => { S.cache.cMonth = $('#cMonth').value; renderPage(); };
+window.tSave = async (id, month) => {
+  const target = Number($('#tg-' + id).value || 0);
+  try { await api('/api/admin/targets/' + id, { method: 'PUT', body: { month, target } }); toast('目标已保存'); } catch (e) { toast(e.message); }
+};
+window.cSettle = async month => {
+  if (!confirm('确认结算 ' + month + ' 的提成？结算后不能重复结算')) return;
+  try { const d = await api('/api/admin/commissions/settle', { method: 'POST', body: { month } }); toast(`已结算 ${d.settlement.total} 元`); renderPage(); } catch (e) { toast(e.message); }
+};
+
+async function renderProfit(page) {
+  const month = S.cache.pMonth || new Date().toISOString().slice(0, 7);
+  const d = await api('/api/admin/profit?month=' + month);
+  const c = d.current, p = d.previous;
+  page.innerHTML = setTabs('dashboard', [['home', '经营驾驶舱'], ['profit', '毛利月报']], 'profit') + `
+    <div class="toolbar">
+      <input type="month" id="pMonth" value="${month}">
+      <button class="btn btn-sm btn-ghost" onclick="pMonthGo()">查询</button>
+      <span class="grow"></span>
+      <span class="muted" style="font-size:12.5px">成本口径：下单时点快照，无成本按售价 72% 估</span>
+    </div>
+    <div class="kpi-grid kpi-4">
+      <div class="kpi"><div class="label"><i>💰</i>销售额</div><b>${money(c.sales)}</b><small>环比 ${d.delta.sales >= 0 ? '+' : ''}${money(d.delta.sales)}</small></div>
+      <div class="kpi"><div class="label"><i>📈</i>毛利</div><b>${money(c.gross)}</b><small>环比 ${d.delta.gross >= 0 ? '+' : ''}${money(d.delta.gross)}</small></div>
+      <div class="kpi"><div class="label"><i>🎯</i>毛利率</div><b>${c.grossRate}%</b><small>上月 ${p.grossRate}%</small></div>
+      <div class="kpi"><div class="label"><i>🧾</i>订单 / 件数</div><b>${c.orders} / ${c.qty}</b><small>上月 ${p.orders} / ${p.qty}</small></div>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <div style="padding:16px 22px"><h3 style="font-size:15px">品类毛利</h3></div>
+      <table><thead><tr><th>品类</th><th>销售额</th><th>成本</th><th>毛利</th><th>毛利率</th><th>件数</th></tr></thead>
+      <tbody>${c.byCat.map(x => `<tr><td>${esc(x.name)}</td><td class="price">${money(x.amount)}</td><td>${money(x.cost)}</td><td class="price">${money(x.gross)}</td><td><span class="badge ${x.rate >= 25 ? 'b-green' : x.rate >= 15 ? 'b-gold' : 'b-red'}">${x.rate}%</span></td><td>${x.qty}</td></tr>`).join('') || '<tr><td colspan="6"><div class="empty">本月暂无成交</div></td></tr>'}</tbody></table>
+    </div>
+    <div class="panel mt16" style="padding:0;overflow:hidden">
+      <div style="padding:16px 22px"><h3 style="font-size:15px">毛利贡献 TOP 10</h3></div>
+      <table><thead><tr><th>商品</th><th>销售额</th><th>毛利</th><th>毛利率</th><th>件数</th></tr></thead>
+      <tbody>${c.top.map(x => `<tr><td>${esc(x.name)}</td><td class="price">${money(x.amount)}</td><td class="price">${money(x.gross)}</td><td>${x.rate}%</td><td>${x.qty}</td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">本月暂无成交</div></td></tr>'}</tbody></table>
+    </div>`;
+}
+window.pMonthGo = () => { S.cache.pMonth = $('#pMonth').value; renderPage(); };
+
+async function renderTransfers(body) {
+  const [d, inv] = await Promise.all([api('/api/admin/transfers'), api('/api/admin/inventory')]);
+  const batches = [];
+  inv.list.forEach(p => (p.specs || []).forEach(s => (s.batches || []).forEach(b => {
+    if (b.qty > 0) batches.push({ id: b.id, label: `${p.name} · ${s.name} · 批号 ${b.batchNo} · ${b.warehouse || '主仓'} 余 ${b.qty}` });
+  })));
+  body.innerHTML = `
+    <div class="panel" style="margin-bottom:14px">
+      <div class="panel-head" style="margin-bottom:10px"><h3>新建调拨</h3><span class="sub">按批次从当前仓调到目标仓，数量不得超过批次余量</span></div>
+      <div class="toolbar">
+        <select id="tfBatch" style="min-width:340px">${batches.map(b => `<option value="${b.id}">${esc(b.label)}</option>`).join('') || '<option value="">暂无可调拨批次</option>'}</select>
+        <input id="tfQty" type="number" placeholder="数量" min="1" style="width:100px">
+        <input id="tfTo" placeholder="目标仓库，如 冷库/二分仓" style="width:200px">
+        <button class="btn btn-sm btn-primary" onclick="tfGo()">确认调拨</button>
+      </div>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table><thead><tr><th>时间</th><th>商品</th><th>规格</th><th>批号</th><th>数量</th><th>调出</th><th>调入</th><th>操作人</th></tr></thead>
+      <tbody>${d.list.map(t => `<tr>
+        <td class="muted">${new Date(t.createdAt).toLocaleString('zh-CN', { hour12: false })}</td>
+        <td>${esc(t.productName)}</td>
+        <td>${esc(t.spec)}</td>
+        <td>${esc(t.batchNo)}</td>
+        <td>${t.qty}</td>
+        <td>${esc(t.from)}</td>
+        <td><b>${esc(t.to)}</b></td>
+        <td>${esc(t.operator || '')}</td>
+      </tr>`).join('') || '<tr><td colspan="8"><div class="empty">还没有调拨记录</div></td></tr>'}</tbody></table>
+    </div>`;
+}
+window.tfGo = async () => {
+  const batchId = $('#tfBatch').value, qty = Number($('#tfQty').value), toWarehouse = $('#tfTo').value.trim();
+  if (!batchId) return toast('没有可调拨批次');
+  if (!qty) return toast('请填写数量');
+  if (!toWarehouse) return toast('请填写目标仓库');
+  try { await api('/api/admin/transfers', { method: 'POST', body: { batchId, qty, toWarehouse } }); toast('调拨完成'); renderPage(); } catch (e) { toast(e.message); }
+};
+
+window.saveCompliance = async () => {
+  try {
+    await api('/api/admin/settings', { method: 'PUT', body: { settings: { compliance: {
+      requireQual: $('#cmpRequire').checked,
+      enforceScope: $('#cmpScope').checked,
+      returnDays: Number($('#cmpRet').value || 7),
+      qualWarnDays: Number($('#cmpWarn').value || 60)
+    } } } });
+    toast('合规设置已保存');
+  } catch (e) { toast(e.message); }
+};
+window.saveSms = async () => {
+  try {
+    await api('/api/admin/settings', { method: 'PUT', body: { settings: { sms: {
+      enabled: $('#smsOn').checked,
+      webhook: $('#smsHook').value.trim(),
+      sign: $('#smsSign').value.trim() || '华阳药业',
+      provider: $('#smsHook').value.trim() ? 'webhook' : 'mock'
+    } } } });
+    toast('短信设置已保存');
+  } catch (e) { toast(e.message); }
+};
+window.smsFlush = async () => {
+  try {
+    const d = await api('/api/admin/sms/outbox');
+    const rows = d.list.slice(0, 20);
+    const box = document.createElement('div');
+    box.className = 'modal-mask';
+    box.innerHTML = `<div class="modal" style="max-width:680px">
+      <div class="modal-head"><h3>短信发件箱</h3><button class="modal-x" onclick="this.closest('.modal-mask').remove()">×</button></div>
+      <div class="stat-strip" style="margin-bottom:10px"><span>共 <b>${d.stat.total}</b> 条</span><span>待发 <b class="warn">${d.stat.queued}</b></span><span>成功 <b class="good">${d.stat.sent}</b></span><span>失败 <b class="warn">${d.stat.failed}</b></span></div>
+      <table><thead><tr><th>时间</th><th>手机号</th><th>内容</th><th>状态</th></tr></thead>
+      <tbody>${rows.map(s => `<tr><td class="muted">${new Date(s.createdAt).toLocaleString('zh-CN', { hour12: false })}</td><td>${esc(s.phone)}</td><td><small>${esc(s.text)}</small></td><td><span class="badge ${s.status === 'sent' ? 'b-green' : s.status === 'failed' ? 'b-red' : 'b-gold'}">${s.status === 'sent' ? '已发送' : s.status === 'failed' ? '失败' : '待发送'}</span></td></tr>`).join('') || '<tr><td colspan="4"><div class="empty">还没有短信记录</div></td></tr>'}</tbody></table>
+      <div style="margin-top:12px;text-align:right"><button class="btn btn-sm btn-primary" onclick="smsRetry()">补发未发送</button></div>
+    </div>`;
+    document.body.appendChild(box);
+  } catch (e) { toast(e.message); }
+};
+window.smsRetry = async () => {
+  try { const d = await api('/api/admin/sms/flush', { method: 'POST' }); toast(`补发完成 ${d.done}/${d.total}`); document.querySelectorAll('.modal-mask').forEach(x => x.remove()); } catch (e) { toast(e.message); }
+};
+
+async function renderMonitor(page) {
+  const d = await api('/api/admin/monitor');
+  const s = d.server, st = d.storage;
+  const mb = n => (n / 1048576).toFixed(2) + ' MB';
+  page.innerHTML = setTabs('system', [['logs', '操作日志'], ['accounts', '子账号'], ['monitor', '运行监控']], 'monitor') + `
+    <div class="kpi-grid kpi-4">
+      <div class="kpi"><div class="label"><i>🟢</i>运行时长</div><b>${s.uptimeHours} 小时</b><small>启动于 ${new Date(s.startedAt).toLocaleString('zh-CN', { hour12: false })}</small></div>
+      <div class="kpi"><div class="label"><i>📨</i>累计请求</div><b>${s.requests}</b><small>4xx ${s.err4xx} · 5xx ${s.err5xx}</small></div>
+      <div class="kpi"><div class="label"><i>🐢</i>慢请求</div><b>${s.slow.length}</b><small>>1500ms 记一次</small></div>
+      <div class="kpi"><div class="label"><i>💾</i>数据库</div><b>${mb(st.dbSize)}</b><small>${st.orders} 单 · 快照 ${st.snapshots} 份</small></div>
+    </div>
+    <div class="panel mt16">
+      <div class="panel-head" style="margin-bottom:10px"><h3>存储与待办</h3><span class="sub">原子写入 + 每日快照保留 7 份</span></div>
+      <div class="stat-strip">
+        <span>写盘成功 <b class="good">${st.saveCount || 0}</b> 次</span>
+        <span>写盘失败 <b class="${st.saveFails ? 'warn' : ''}">${st.saveFails || 0}</b> 次</span>
+        <span>最近写盘 <b>${st.lastSaveAt ? new Date(st.lastSaveAt).toLocaleTimeString('zh-CN', { hour12: false }) : '-'}</b></span>
+        <span>最近快照 <b>${st.lastSnapshot || '暂无'}</b></span>
+      </div>
+      <div class="stat-strip" style="margin-top:10px">
+        <span>待审首营 <b class="${d.todo.pendingQual ? 'warn' : ''}">${d.todo.pendingQual}</b></span>
+        <span>待审退货 <b class="${d.todo.pendingReturn ? 'warn' : ''}">${d.todo.pendingReturn}</b></span>
+        <span>待开票 <b class="${d.todo.pendingInvoice ? 'warn' : ''}">${d.todo.pendingInvoice}</b></span>
+        <span>资质将到期 <b>${d.todo.expiringQual}</b></span>
+        <span>支付模式 <b>${d.pay.mode === 'live' ? '正式' : '模拟'}</b></span>
+      </div>
+    </div>
+    <div class="panel mt16" style="padding:0;overflow:hidden">
+      <div style="padding:16px 22px"><h3 style="font-size:15px">最近错误</h3></div>
+      <table><thead><tr><th style="width:170px">时间</th><th style="width:160px">来源</th><th>信息</th></tr></thead>
+      <tbody>${(d.errors || []).map(e => `<tr><td class="muted">${new Date(e.time).toLocaleString('zh-CN', { hour12: false })}</td><td>${esc(e.scope || '-')}</td><td><small>${esc(e.message)}</small></td></tr>`).join('') || '<tr><td colspan="3"><div class="empty">没有错误记录</div></td></tr>'}</tbody></table>
+    </div>
+    <div class="panel mt16" style="padding:0;overflow:hidden">
+      <div style="padding:16px 22px"><h3 style="font-size:15px">慢请求 TOP 10</h3></div>
+      <table><thead><tr><th style="width:170px">时间</th><th>接口</th><th style="width:110px">耗时</th></tr></thead>
+      <tbody>${(s.slow || []).map(x => `<tr><td class="muted">${new Date(x.time).toLocaleString('zh-CN', { hour12: false })}</td><td>${esc(x.path)}</td><td><span class="badge b-gold">${x.ms} ms</span></td></tr>`).join('') || '<tr><td colspan="3"><div class="empty">没有慢请求</div></td></tr>'}</tbody></table>
+    </div>`;
+}
+
+window.grantCoupons = async () => {
+  const d = await api('/api/admin/coupons');
+  if (!d.list.length) return toast('请先新建优惠券');
+  openModal(`<h3>批量发券</h3>
+    <div class="field"><label>选择优惠券</label>
+      <select id="gcId">${d.list.map(c => `<option value="${c.id}">${esc(c.name)} · 满${c.min}减${c.amount}</option>`).join('')}</select></div>
+    <div class="field"><label>发放对象</label>
+      <select id="gcTarget" onchange="gcTargetChange()">
+        <option value="all">全部客户</option>
+        <option value="level">指定等级</option>
+        <option value="inactive">沉默客户</option>
+        <option value="users">指定客户</option>
+      </select></div>
+    <div class="field" id="gcLevelBox" style="display:none"><label>客户等级</label>
+      <select id="gcLevel"><option value="A">A 级</option><option value="B">B 级</option><option value="C">C 级</option></select></div>
+    <div class="field" id="gcDaysBox" style="display:none"><label>超过 N 天未下单</label><input id="gcDays" type="number" value="30"></div>
+    <div class="field" id="gcUsersBox" style="display:none"><label>指定客户（可多选）</label><div id="gcUsers" style="max-height:160px;overflow:auto;border:1px solid #eef2ef;border-radius:8px;padding:8px"></div></div>
+    <p class="muted" style="font-size:12px">同一客户已持有同款未使用券时不会重复发放；发券会同时推送站内消息。</p>
+    <button class="btn btn-primary" onclick="gcSubmit()">确认发放</button>`);
+  const users = (await api('/api/admin/users')).list.filter(u => u.role === 'user');
+  const box = document.getElementById('gcUsers');
+  if (box) box.innerHTML = users.map(u => `<label style="display:block;font-size:13px;padding:3px 0"><input type="checkbox" class="gc-ck" value="${u.id}" style="width:auto;height:auto;margin-right:6px">${esc(u.company || u.name)} · ${esc(u.phone)}</label>`).join('');
+  window.__gcUsers = users;
+};
+window.gcTargetChange = () => {
+  const v = document.getElementById('gcTarget').value;
+  document.getElementById('gcLevelBox').style.display = v === 'level' ? '' : 'none';
+  document.getElementById('gcDaysBox').style.display = v === 'inactive' ? '' : 'none';
+  document.getElementById('gcUsersBox').style.display = v === 'users' ? '' : 'none';
+};
+window.gcSubmit = async () => {
+  const target = document.getElementById('gcTarget').value;
+  const body = { couponId: document.getElementById('gcId').value, target };
+  if (target === 'level') body.level = document.getElementById('gcLevel').value;
+  if (target === 'inactive') body.days = Number(document.getElementById('gcDays').value || 30);
+  if (target === 'users') body.userIds = [...document.querySelectorAll('.gc-ck')].filter(x => x.checked).map(x => x.value);
+  try {
+    const r = await api('/api/admin/coupons/grant', { method: 'POST', body });
+    document.querySelectorAll('.modal-mask').forEach(x => x.remove());
+    toast(`已向 ${r.granted} 位客户发放`);
+  } catch (e) { toast(e.message); }
 };

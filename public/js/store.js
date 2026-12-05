@@ -275,14 +275,15 @@ function renderProduct(p, related) {
         <span class="market">${money(p.marketPrice)}</span>
         <span class="off">${off ? off + ' 折' : '自营价'}</span>
       </div>
-      <div class="meta-row"><span>累计销量 ${p.sales} 件</span><span>库存 ${p.stock} 件</span><span>发货地 广东湛江</span></div>
+      <div class="meta-row"><span>累计销量 ${p.sales} 件</span><span>库存 ${p.stock} 件</span><span>发货地 广东湛江</span>${p.coldChain ? '<span>冷链配送</span>' : ''}${p.traceRequired ? '<span>批号可追溯</span>' : ''}</div>
       <div class="spec-block"><div class="label">选择规格</div><div class="spec-opts" id="specOpts">${specs}</div></div>
       <div class="spec-block"><div class="label">购买数量</div>
         <div class="qty"><button id="qMinus">−</button><span id="qNum">1</span><button id="qPlus">+</button></div>
       </div>
       <div class="buy-row">
-        <button class="btn btn-ghost btn-lg" id="addCart">加入购物车</button>
-        <button class="btn btn-primary btn-lg" id="buyNow">立即购买</button>
+        ${p.stock > 0
+          ? '<button class="btn btn-ghost btn-lg" id="addCart">加入购物车</button><button class="btn btn-primary btn-lg" id="buyNow">立即购买</button>'
+          : '<button class="btn btn-primary btn-lg" id="notifyMe">暂时缺货，到货通知我</button>'}
       </div>
       <div class="assure"><span>正品保障</span><span>满 99 包邮</span><span>七天无理由</span><span>自营仓直发</span></div>
     </div>
@@ -313,12 +314,20 @@ function bindProduct(p) {
   $('#qMinus').onclick = () => { qty = Math.max(1, qty - 1); $('#qNum').textContent = qty; };
   $('#qPlus').onclick = () => { qty = Math.min(99, qty + 1); $('#qNum').textContent = qty; };
   const specName = () => p.specs[specIdx].name;
-  $('#addCart').onclick = async () => {
+  const notifyBtn = $('#notifyMe');
+  if (notifyBtn) notifyBtn.onclick = async () => {
+    if (needLogin()) return;
+    try {
+      const r = await api('/api/notify/subscribe', { method: 'POST', body: { productId: p.id, spec: specName() } });
+      toast(r.already ? '你已在到货通知名单中' : '已订阅，到货后站内信通知你');
+    } catch (e) { toast(e.message); }
+  };
+  if ($('#addCart')) $('#addCart').onclick = async () => {
     if (needLogin()) return;
     try { await api('/api/cart', { method: 'POST', body: { productId: p.id, spec: specName(), qty } }); await refreshCartCount(); toast('已加入购物车'); }
     catch (e) { toast(e.message); }
   };
-  $('#buyNow').onclick = () => {
+  if ($('#buyNow')) $('#buyNow').onclick = () => {
     if (needLogin()) return;
     const s = p.specs[specIdx];
     sessionStorage.setItem('hy_buynow', JSON.stringify([{ productId: p.id, name: p.name, spec: s.name, price: s.price, qty, img: p.img }]));
@@ -688,7 +697,7 @@ async function renderOrderDetail(id) {
 }
 
 /* ---------------- 个人中心 ---------------- */
-const MINE_TABS = [['overview', '概览'], ['wallet', '我的钱包'], ['bind', '账号与支付'], ['address', '收货地址'], ['coupon', '我的优惠券']];
+const MINE_TABS = [['overview', '概览'], ['wallet', '我的钱包'], ['bind', '账号与支付'], ['address', '收货地址'], ['coupon', '我的优惠券'], ['message', '消息通知'], ['frequent', '常购复购'], ['service', '售后与发票'], ['qual', '首营资质']];
 const FUND_TYPE_TEXT = { rebate: '满额返利', use: '下单抵扣', refund: '退款退回', adjust: '后台调整', recharge: '充值' };
 const POINTS_TYPE_TEXT = { earn: '消费获得', use: '抵现使用', refund: '退回' };
 
@@ -798,6 +807,14 @@ async function renderMine(query = {}) {
     shipped: orders.filter(o => o.status === 'shipped').length
   };
   let body = '';
+  const extra = {};
+  if (tab === 'message') extra.msg = await api('/api/me/messages').catch(() => null);
+  if (tab === 'frequent') extra.freq = await api('/api/me/frequent').catch(() => null);
+  if (tab === 'service') {
+    extra.ret = await api('/api/returns/mine').catch(() => null);
+    extra.inv = await api('/api/me/invoices').catch(() => null);
+  }
+  if (tab === 'qual') extra.qual = await api('/api/me/qualifications').catch(() => null);
   if (tab === 'wallet') body = walletRes ? walletTabBody(walletRes) : '<div class="empty card">钱包信息加载失败</div>';
   else if (tab === 'bind') body = bindRes ? bindTabBody({ ...bindRes, payPref: (walletRes && walletRes.wallet.payPref) || state.user.payPref }) : '<div class="empty card">加载失败</div>';
   else if (tab === 'address') body = `
@@ -818,6 +835,10 @@ async function renderMine(query = {}) {
         <div class="right"><div><h4>${esc(c.name)}</h4><p>有效期至 ${new Date(c.end).toLocaleDateString('zh-CN')}</p></div><span class="tag ${c.status === 'unused' && couponActive(c) ? 'tag-green' : ''}">${c.status === 'used' ? '已使用' : (couponActive(c) ? '可使用' : '已过期')}</span></div>
       </div>`).join('') || '<div class="muted">还没有优惠券</div>'}
     </div>`;
+  else if (tab === 'message') body = messageTabBody(extra.msg);
+  else if (tab === 'frequent') body = frequentTabBody(extra.freq, orders);
+  else if (tab === 'service') body = serviceTabBody(extra.ret, extra.inv, orders);
+  else if (tab === 'qual') body = qualTabBody(extra.qual);
   else body = `
     <div class="mine-grid">
       ${[['#/orders?status=pending', '⏳', '待付款', stats.pending + ' 笔待处理'],
@@ -825,6 +846,9 @@ async function renderMine(query = {}) {
          ['#/mine?tab=wallet', '💰', '我的钱包', `货款金 ${money(stats.fund)} · 积分 ${stats.points}`],
          ['#/mine?tab=bind', '🔗', '账号与支付', (state.user.bindings && state.user.bindings.wechat ? '微信已绑' : '微信未绑') + ' · ' + (state.user.bindings && state.user.bindings.alipay ? '支付宝已绑' : '支付宝未绑')],
          ['#/mine?tab=coupon', '🎟️', '我的优惠券', stats.coupons + ' 张可用'],
+         ['#/mine?tab=message', '🔔', '消息通知', '到货提醒 / 审核结果 / 发货通知'],
+         ['#/mine?tab=service', '🧾', '售后与发票', '申请退货 · 申请开票'],
+         ['#/mine?tab=qual', '📑', '首营资质', '药品经营许可证 / 营业执照'],
          ['#/orders', '📋', '全部订单', '查看历史购物记录']]
         .map(([href, ico, title, sub]) => `<a class="mine-tile" href="${href}"><div class="ico">${ico}</div><div><b>${title}</b><small>${sub}</small></div></a>`).join('')}
     </div>
@@ -1079,3 +1103,211 @@ function boot() {
   })();
 }
 boot();
+
+/* ---------------- 个人中心：消息 / 复购 / 售后发票 / 首营资质 ---------------- */
+const MSG_ICO = { arrival: '📦', qual: '📑', order: '🧾', return: '↩️', invoice: '🧮', promo: '🎁', system: '🔔' };
+const RET_STATUS_TEXT = { pending: '待审核', approved: '待寄回', done: '已完成', rejected: '已驳回' };
+const INV_STATUS_TEXT = { pending: '待开票', issued: '已开票', rejected: '已驳回' };
+const QUAL_STATUS_TEXT = { approved: '已通过', pending: '审核中', rejected: '已驳回' };
+
+function messageTabBody(msg) {
+  if (!msg) return '<div class="empty card">消息加载失败</div>';
+  return `
+  <div class="section-head" style="margin-top:6px"><h2>消息通知</h2>
+    <span class="muted" style="font-size:12.5px">${msg.unread ? msg.unread + ' 条未读' : '全部已读'}</span>
+    <a class="more" style="cursor:pointer" onclick="readAllMessages()">全部标为已读</a></div>
+  <div class="panel">
+    ${msg.list.length ? msg.list.map(m => `<div class="order-line" style="align-items:flex-start;padding:12px 0;border-bottom:1px dashed #eef0ee${m.read ? '' : ';background:#fbfdfb'}">
+      <span style="font-size:20px;margin-right:10px">${MSG_ICO[m.type] || '🔔'}</span>
+      <span style="flex:1">
+        <b style="font-size:13.5px">${esc(m.title)}${m.read ? '' : ' <span class="tag tag-green" style="transform:scale(.85)">未读</span>'}</b>
+        <br><small class="muted">${esc(m.content || '')}</small>
+        <br><small class="muted">${new Date(m.createdAt).toLocaleString('zh-CN', { hour12: false })}</small>
+      </span>
+      ${m.link ? `<a class="more" href="${m.link}">查看 ›</a>` : ''}
+    </div>`).join('') : '<div class="empty" style="padding:30px 0">还没有消息，到货、审核、发货通知都会出现在这里</div>'}
+  </div>`;
+}
+window.readAllMessages = async () => {
+  try { await api('/api/me/messages/read', { method: 'POST', body: {} }); toast('已全部标为已读'); render(); } catch (e) { toast(e.message); }
+};
+
+function frequentTabBody(freq, orders) {
+  const list = (freq && freq.list) || [];
+  const last = orders.find(o => o.status !== 'cancelled');
+  return `
+  <div class="section-head" style="margin-top:6px"><h2>常购清单</h2><span class="muted" style="font-size:12.5px">按历史购买频次排序</span></div>
+  <div class="panel" style="margin-bottom:20px">
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+      <div style="flex:1"><b>一键复购上一单</b><br><small class="muted">${last ? `按 ${last.orderNo} 的明细重新加入购物车，价格取当前价，缺货自动跳过` : '还没有历史订单'}</small></div>
+      <button class="btn btn-primary btn-sm" onclick="quickReorder()"> ${last ? '再次购买' : '暂无可用订单'}</button>
+    </div>
+  </div>
+  <div class="grid-products" style="grid-template-columns:repeat(4,1fr)">
+    ${list.length ? list.map(x => `<div class="card" style="padding:12px">
+      <img src="${x.img}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px">
+      <b style="display:block;margin-top:8px;font-size:13px">${esc(x.name)}</b>
+      <small class="muted">${esc(x.spec)} · 买过 ${x.times} 次 / ${x.qty} 件</small>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px">
+        <b style="color:#c0392b">${money(x.price)}</b>
+        ${x.available ? `<button class="btn btn-ghost btn-sm" onclick="reorderItem('${x.productId}','${esc(x.spec)}',${Math.max(1, Math.min(x.qty, x.stock))})">加购</button>` : '<span class="muted" style="font-size:12px">缺货</span>'}
+      </div>
+    </div>`).join('') : '<div class="muted" style="font-size:13px">下单后这里会自动生成你的常购清单</div>'}
+  </div>`;
+}
+window.quickReorder = async () => {
+  try {
+    const r = await api('/api/me/reorder', { method: 'POST', body: {} });
+    await refreshCartCount();
+    toast(r.skipped.length ? `已加入 ${r.added.length} 项，缺货跳过：${r.skipped.join('、')}` : `已把 ${r.added.length} 项加入购物车`);
+    render();
+  } catch (e) { toast(e.message); }
+};
+window.reorderItem = async (productId, spec, qty) => {
+  try { await api('/api/cart', { method: 'POST', body: { productId, spec, qty } }); await refreshCartCount(); toast('已加入购物车'); }
+  catch (e) { toast(e.message); }
+};
+
+function serviceTabBody(ret, inv, orders) {
+  const returns = (ret && ret.list) || [];
+  const invoices = (inv && inv.list) || [];
+  const canReturn = orders.filter(o => ['shipped', 'completed'].includes(o.status));
+  const canInvoice = orders.filter(o => !['pending', 'cancelled'].includes(o.status) && !invoices.some(i => i.orderIds.includes(o.id) && i.status !== 'rejected'));
+  return `
+  <div class="section-head" style="margin-top:6px"><h2>售后与发票</h2>
+    <span class="muted" style="font-size:12.5px">签收后 7 天内可申请退货，退款原路返回</span></div>
+  <div class="panel" style="margin-bottom:20px">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <div style="flex:1"><b>申请退货</b><br><small class="muted">${canReturn.length ? `有 ${canReturn.length} 笔订单可申请` : '暂无可退货订单（发货后可申请）'}</small></div>
+      <button class="btn btn-ghost btn-sm" onclick="openReturnApply()" ${canReturn.length ? '' : 'disabled'}>发起退货</button>
+      <button class="btn btn-primary btn-sm" onclick="openInvoiceApply()" ${canInvoice.length ? '' : 'disabled'}>申请开票</button>
+    </div>
+  </div>
+  <div class="section-head"><h2>退货记录</h2><span class="muted" style="font-size:12.5px">${returns.length} 笔</span></div>
+  <div class="panel" style="margin-bottom:20px">
+    ${returns.length ? returns.map(r => `<div class="order-line" style="align-items:flex-start">
+      <span style="flex:1"><b>${r.no}</b> <span class="tag ${r.status === 'rejected' ? '' : 'tag-green'}">${RET_STATUS_TEXT[r.status] || r.status}</span>
+        <br><small class="muted">原订单 ${r.orderNo} · ${r.items.map(i => esc(i.name) + '×' + i.qty).join('、')}</small>
+        <br><small class="muted">原因：${esc(r.reason)}${r.note ? ' · 处理：' + esc(r.note) : ''}</small></span>
+      <span style="text-align:right"><b>${money(r.amount)}</b><br><small class="muted">${new Date(r.createdAt).toLocaleDateString('zh-CN')}</small></span>
+    </div>`).join('') : '<div class="empty" style="padding:22px 0">没有退货记录</div>'}
+  </div>
+  <div class="section-head"><h2>发票记录</h2><span class="muted" style="font-size:12.5px">${invoices.length} 张</span></div>
+  <div class="panel">
+    ${invoices.length ? invoices.map(i => `<div class="order-line" style="align-items:flex-start">
+      <span style="flex:1"><b>${esc(i.title)}</b> <span class="tag ${i.status === 'issued' ? 'tag-green' : ''}">${INV_STATUS_TEXT[i.status] || i.status}</span>
+        <br><small class="muted">${esc(i.taxNo)} · ${i.type === 'special' ? '专票' : '普票'} · 订单 ${i.orderNos.join('、')}</small>
+        ${i.invoiceNo ? `<br><small class="muted">发票号 ${esc(i.invoiceNo)}</small>` : ''}</span>
+      <span style="text-align:right"><b>${money(i.amount)}</b><br><small class="muted">${new Date(i.createdAt).toLocaleDateString('zh-CN')}</small></span>
+    </div>`).join('') : '<div class="empty" style="padding:22px 0">没有开票记录</div>'}
+  </div>`;
+}
+
+window.openReturnApply = async () => {
+  const { list } = await api('/api/orders');
+  const orders = list.filter(o => ['shipped', 'completed'].includes(o.status));
+  if (!orders.length) return toast('暂无可退货订单');
+  openModal(`<h3>申请退货</h3>
+    <div class="field"><label>选择订单</label>
+      <select id="rtOrder">${orders.map(o => `<option value="${o.id}">${o.orderNo} · ${money(o.pay)} · ${o.items.map(i => i.name).join('/').slice(0, 30)}</option>`).join('')}</select>
+    </div>
+    <div class="field"><label>退货原因</label><textarea id="rtReason" placeholder="如：临期、包装破损、发错货"></textarea></div>
+    <p class="muted" style="font-size:12px">默认整单退回；如需部分退货请联系客服处理。</p>
+    <button class="btn btn-primary" id="rtSubmit">提交申请</button>`);
+  $('#rtSubmit').onclick = async () => {
+    const reason = $('#rtReason').value.trim();
+    if (!reason) return toast('请填写退货原因');
+    try {
+      await api('/api/returns', { method: 'POST', body: { orderId: Number($('#rtOrder').value), reason } });
+      closeModal(); toast('退货申请已提交，等待审核'); render();
+    } catch (e) { toast(e.message); }
+  };
+};
+
+window.openInvoiceApply = async () => {
+  const { list } = await api('/api/orders');
+  const inv = await api('/api/me/invoices').catch(() => ({ list: [] }));
+  const orders = list.filter(o => !['pending', 'cancelled'].includes(o.status) && !inv.list.some(i => i.orderIds.includes(o.id) && i.status !== 'rejected'));
+  if (!orders.length) return toast('暂无可开票订单');
+  openModal(`<h3>申请开票</h3>
+    <div class="field"><label>选择订单（可多选）</label>
+      <div style="max-height:160px;overflow:auto;border:1px solid #eef0ee;border-radius:8px;padding:8px">
+      ${orders.map(o => `<label style="display:block;font-size:13px;padding:4px 0"><input type="checkbox" class="inv-ck" value="${o.id}" style="width:auto;height:auto;margin-right:6px">${o.orderNo} · ${money(o.pay)}</label>`).join('')}
+      </div>
+    </div>
+    <div class="field"><label>发票抬头</label><input id="invTitle" value="${esc(state.user.company || state.user.name)}"></div>
+    <div class="field"><label>纳税人识别号</label><input id="invTax" placeholder="15–20 位"></div>
+    <div class="field"><label>接收邮箱</label><input id="invEmail" placeholder="用于接收电子发票"></div>
+    <div class="field"><label>发票类型</label><select id="invType"><option value="normal">增值税普通发票</option><option value="special">增值税专用发票</option></select></div>
+    <button class="btn btn-primary" id="invSubmit">提交申请</button>`);
+  $('#invSubmit').onclick = async () => {
+    const orderIds = [...document.querySelectorAll('.inv-ck')].filter(x => x.checked).map(x => Number(x.value));
+    if (!orderIds.length) return toast('请选择订单');
+    try {
+      await api('/api/me/invoices', { method: 'POST', body: { orderIds, title: $('#invTitle').value.trim(), taxNo: $('#invTax').value.trim(), email: $('#invEmail').value.trim(), type: $('#invType').value } });
+      closeModal(); toast('开票申请已提交'); render();
+    } catch (e) { toast(e.message); }
+  };
+};
+
+function qualTabBody(q) {
+  if (!q) return '<div class="empty card">资质信息加载失败</div>';
+  const ok = q.status === 'approved';
+  return `
+  <div class="section-head" style="margin-top:6px"><h2>首营资质</h2>
+    <span class="tag ${ok ? 'tag-green' : ''}">${QUAL_STATUS_TEXT[q.status] || q.status}</span></div>
+  <div class="panel" style="margin-bottom:18px">
+    <b>当前状态：${QUAL_STATUS_TEXT[q.status] || q.status}</b>
+    <p class="muted" style="font-size:12.5px;margin-top:8px">
+      ${ok ? '资料已通过审核，可正常下单。证照到期前 60 天会收到提醒，请及时换证。' : '审核通过前，下单可能会被限制（以平台设置为准）。请上传清晰的证照照片。'}
+      ${q.note ? `<br>审核说明：${esc(q.note)}` : ''}
+    </p>
+    <p class="muted" style="font-size:12.5px">已开通经营范围：${(q.scopes || []).map(s => q.scopeText[s] || s).join('、') || '暂未开通'}</p>
+  </div>
+  <div class="panel" style="margin-bottom:18px">
+    <b>上传证照</b>
+    <div class="field" style="margin-top:10px"><label>资料类型</label>
+      <select id="qType">${Object.entries(q.types).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+    <div class="field"><label>有效期至（可不填）</label><input id="qExpire" type="date"></div>
+    <div class="field"><label>证照照片</label><input id="qFile" type="file" accept="image/*"></div>
+    <button class="btn btn-primary" id="qSubmit">提交审核</button>
+  </div>
+  <div class="section-head"><h2>已提交资料</h2><span class="muted" style="font-size:12.5px">${(q.docs || []).length} 份</span></div>
+  <div class="panel">
+    ${(q.docs || []).length ? q.docs.map(d => `<div class="order-line">
+      <span style="flex:1"><b>${esc(d.name)}</b> <span class="tag ${d.status === 'approved' ? 'tag-green' : ''}">${QUAL_STATUS_TEXT[d.status] || d.status}</span>
+        <br><small class="muted">${d.expireDate ? '有效期至 ' + d.expireDate + ' · ' : ''}提交于 ${new Date(d.createdAt).toLocaleDateString('zh-CN')}</small></span>
+      ${d.url && d.url.startsWith('data:') ? `<img src="${d.url}" style="width:56px;height:56px;object-fit:cover;border-radius:8px">` : (d.url ? `<img src="${d.url}" style="width:56px;height:56px;object-fit:cover;border-radius:8px">` : '')}
+    </div>`).join('') : '<div class="empty" style="padding:22px 0">还没有提交证照</div>'}
+  </div>`;
+}
+
+function readImageDataUrl(file, max = 1400) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = reject;
+      img.src = fr.result;
+    };
+    fr.onerror = reject;
+    fr.readAsDataURL(file);
+  });
+}
+document.addEventListener('click', async e => {
+  if (!e.target || e.target.id !== 'qSubmit') return;
+  const f = $('#qFile').files[0];
+  if (!f) return toast('请选择证照图片');
+  try {
+    const url = await readImageDataUrl(f);
+    await api('/api/me/qualifications', { method: 'POST', body: { type: $('#qType').value, expireDate: $('#qExpire').value, url } });
+    toast('已提交，等待审核'); render();
+  } catch (err) { toast(err.message || '上传失败'); }
+});

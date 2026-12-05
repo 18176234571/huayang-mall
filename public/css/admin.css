@@ -271,3 +271,26 @@ td.table-ops .btn{margin-left:6px}
 .table td .badge{white-space:nowrap}
 
 .table th{white-space:nowrap}
+
+/* ---------------- 移动端适配补丁 ---------------- */
+@media (max-width:900px){
+  .tabs{display:flex;overflow-x:auto;white-space:nowrap;gap:6px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tabs .tab{flex:0 0 auto}
+  .toolbar{flex-wrap:wrap;gap:8px}
+  .toolbar > *{max-width:100%}
+  .toolbar input,.toolbar select{flex:1 1 140px;min-width:0}
+  .stat-strip{flex-wrap:wrap;gap:6px 16px}
+  .panel{overflow-x:auto}
+  .panel table{min-width:760px}
+  .kpi-grid.kpi-4{grid-template-columns:1fr 1fr}
+  .seg{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}
+  .seg::-webkit-scrollbar{display:none}
+  .content{padding-bottom:24px}
+}
+@media (max-width:600px){
+  .kpi-grid,.kpi-grid.kpi-4{grid-template-columns:1fr}
+  .page{padding:14px}
+  .panel{padding:14px}
+  .toolbar .btn{flex:1 1 auto}
+}

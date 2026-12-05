@@ -347,3 +347,23 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
 .pay-choice b{font-size:14px;display:block}
 .pay-choice small{display:block;color:#7d8b85;font-size:12px;margin-top:3px;line-height:1.5}
 .credit-note{margin-top:14px;background:#fff8e8;border:1px solid #f4dfae;color:#8a5b10;padding:10px 14px;border-radius:9px;font-size:12.5px}
+
+/* ---------------- 移动端适配补丁 ---------------- */
+@media (max-width:760px){
+  .tabs{display:flex;overflow-x:auto;white-space:nowrap;gap:6px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tabs .tab{flex:0 0 auto}
+  .mine-grid{grid-template-columns:1fr 1fr !important}
+  .grid-products{grid-template-columns:repeat(2,1fr) !important;gap:10px}
+  .panel table{min-width:600px}
+  .panel{overflow-x:auto}
+  .mine-head{flex-wrap:wrap;gap:12px}
+  .mine-stats{width:100%;justify-content:space-between;gap:8px}
+  .buy-row{flex-direction:column}
+  .buy-row .btn{width:100%}
+  .order-line{flex-wrap:wrap;gap:6px}
+}
+@media (max-width:480px){
+  .mine-grid{grid-template-columns:1fr !important}
+  .grid-products{grid-template-columns:repeat(2,1fr) !important}
+}
