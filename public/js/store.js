@@ -472,7 +472,7 @@ async function renderCheckout(mode) {
       ${state.checkout.fund > 0 ? `<label class="order-line" style="cursor:pointer;align-items:center"><span style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="useFundChk"> 货款金抵扣</span><span id="fundText">-¥0.00</span></label>
       <p class="muted" style="font-size:11.5px;margin:-6px 0 8px">余额 ${money(state.checkout.fund)} · 单笔最多抵商品金额的 ${Math.round(Number(state.checkout.promo.rebate && state.checkout.promo.rebate.maxRatio || 0.3) * 100)}%</p>` : ''}
       ${state.checkout.points > 0 ? `<div class="order-line"><span>积分抵现（${state.checkout.points} 分）</span><span>100 分抵 ¥${state.checkout.promo.points ? state.checkout.promo.points.redeem : 3} <input id="pointsUse" type="number" min="0" step="100" value="0" style="width:74px;padding:2px 6px;margin-left:6px"></span></div>` : ''}
-      <div class="order-line"><span>支付方式</span><span id="payMethodText">在线支付</span></div>
+      <div class="order-line"><span>支付方式</span><span id="payMethodText">${payPref === 'alipay' ? '支付宝' : payPref === 'wechat' ? '微信支付' : '在线支付（模拟）'}</span></div>
       <div class="order-line" id="cashRow" style="display:none"><span>现结立减</span><span id="cashText">-¥0.00</span></div>
       <div class="order-line total"><span>应付金额</span><b id="payText">${money(total + freight)}</b></div>
       <button class="btn btn-primary btn-lg" style="width:100%;margin-top:18px" id="submitOrder">提交订单</button>
@@ -739,7 +739,7 @@ function walletTabBody(w) {
     ${pts.length ? pts.map(f => `<div class="order-line" style="align-items:flex-start;padding:10px 0;border-bottom:1px dashed #eef0ee">
       <span style="flex:1"><b style="font-size:13.5px">${esc(POINTS_TYPE_TEXT[f.type] || f.type)}</b><br><small class="muted">${esc(f.note || '')} · ${new Date(f.time).toLocaleString('zh-CN', { hour12: false })}</small></span>
       <span style="text-align:right"><b style="color:${Number(f.amount) >= 0 ? '#1f7a4d' : '#c0392b'}">${Number(f.amount) >= 0 ? '+' : ''}${Number(f.amount)} 分</b><br><small class="muted">余额 ${f.balance} 分</small></span>
-    </div>`).join('') : '<div class="empty" style="padding:24px 0">暂无积分流水</div>'}
+    </div>`).join('') : `<div class="empty" style="padding:24px 0">暂无积分流水${w.wallet.points > 0 ? '（现有积分为历史累计，逐笔流水自本版上线起记录）' : ''}</div>`}
   </div>
 
   ${rcs.length ? `<div class="section-head" style="margin-top:28px"><h2>充值记录</h2></div>
