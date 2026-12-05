@@ -1482,7 +1482,7 @@ async function renderMembers(page) {
         <td>${u.phone}</td><td><span class="badge ${u.role === 'admin' ? 'b-gold' : (u.role === 'sales' ? 'b-blue' : 'b-green')}">${u.role === 'admin' ? '管理员' : (u.role === 'sales' ? '业务员' : '会员')}</span>${u.role === 'user' ? `<br><small class="muted">${esc(u.salesName || '未分配业务员')}</small>` : ''}</td>
         <td>${u.orderCount}${u.orderCount >= 2 ? ' <span class="badge b-green">复购</span>' : ''}</td>
         <td class="price">${money(u.amount)}</td><td>${money(u.fund || 0)}</td><td>${u.points}</td>
-        <td>${u.role === 'user' ? (u.monthlyEnabled ? `<span class="badge b-green">月结</span><br><small class="credit-text">可用 ${money(u.creditAvailable)} / ${money(u.creditLimit)} · ${u.creditDays}天</small>` : '<span class="badge b-gray">现款</span>') + `<br><button class="btn btn-sm btn-ghost" onclick="openCredit('${u.id}')">设置</button>` : '-'}</td>
+        <td>${u.role === 'user' ? (u.monthlyEnabled ? `<span class="badge b-green">月结</span> <small class="credit-text">可用 ${money(u.creditAvailable)} / ${money(u.creditLimit)} · ${u.creditDays}天</small>` : '<span class="badge b-gray">现款</span>') + ` <button class="btn btn-sm btn-ghost" onclick="openCredit('${u.id}')">设置</button>` : '-'}</td>
         <td class="muted">${u.lastOrderAt ? new Date(u.lastOrderAt).toLocaleDateString('zh-CN') : '—'}</td>
         <td class="muted">${new Date(u.createdAt).toLocaleDateString('zh-CN')}</td></tr>`).join('') || '<tr><td colspan="10"><div class="empty">暂无会员</div></td></tr>'}</tbody></table>
       <div class="pager"><span class="muted">共 ${rows.length} 条 · 第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
