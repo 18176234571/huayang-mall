@@ -1678,27 +1678,26 @@ window.saveGeo = async id => {
 
 /* ---------------- 店铺设置 ---------------- */
 async function renderSettings(page) {
-  const [d, payRes, erpRes, chk] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null), api('/api/admin/integration').catch(() => null), api('/api/admin/pay/check').catch(() => null)]);
+  const [d, payRes, erpRes, chk, prodRes] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null), api('/api/admin/integration').catch(() => null), api('/api/admin/pay/check').catch(() => null), api('/api/products?size=50').catch(() => null)]);
   const comp = (d.settings.compliance) || { requireQual: false, enforceScope: false, returnDays: 7, qualWarnDays: 60 };
   const sms = (d.settings.sms) || { enabled: false, provider: 'mock', webhook: '', sign: '' };
   const erp = erpRes && erpRes.key ? erpRes : null;
   const pay = (payRes && payRes.pay) || { wechat: {}, alipay: {}, mode: 'mock', rechargeEnabled: true, rechargeMax: 50000 };
   page.innerHTML = `
-    <div class="grid-2" style="grid-template-columns:1fr 1fr">
-      <div class="panel">
-        <div class="panel-head"><h3>店铺基础信息</h3></div>
-        <div class="field"><label>店铺名称</label><input id="sName" value="${esc(d.settings.shopName)}"></div>
-        <div class="field"><label>品牌口号</label><input id="sSlogan" value="${esc(d.settings.slogan)}"></div>
-        <div class="field"><label>客服电话</label><input id="sPhone" value="${esc(d.settings.servicePhone)}"></div>
-        <button class="btn btn-primary" onclick="saveSettings()">保存信息</button>
-      </div>
-      <div class="panel">
-        <div class="panel-head"><h3>首页轮播</h3><span class="sub">共 ${d.banners.length} 张</span></div>
-        ${d.banners.map((b, i) => `<div style="display:flex;gap:12px;padding:10px 0;border-bottom:1px solid #f1f4f2">
-          <img src="${b.img}" style="width:88px;height:60px;border-radius:8px;object-fit:cover">
-          <div style="flex:1"><b style="font-size:13.5px">${esc(b.title)}</b><br><small class="muted">${esc(b.sub)}</small></div>
-        </div>`).join('')}
-        <p class="muted" style="font-size:12px;margin-top:14px">轮播图片建议 800×800，前台按横幅裁切展示。</p>
+    <div class="panel" style="max-width:560px">
+      <div class="panel-head"><h3>店铺基础信息</h3></div>
+      <div class="field"><label>店铺名称</label><input id="sName" value="${esc(d.settings.shopName)}"></div>
+      <div class="field"><label>品牌口号</label><input id="sSlogan" value="${esc(d.settings.slogan)}"></div>
+      <div class="field"><label>客服电话</label><input id="sPhone" value="${esc(d.settings.servicePhone)}"></div>
+      <button class="btn btn-primary" onclick="saveSettings()">保存信息</button>
+    </div>
+    <div class="panel mt16">
+      <div class="panel-head"><h3>首页轮播</h3><span class="sub">共 <b id="bnCount">0</b> 张 · 每张可单独设置点击跳转的页面</span></div>
+      <div id="bnList"></div>
+      <div class="bn-bar">
+        <button class="btn btn-ghost" style="width:auto" onclick="bnAdd()">+ 新增一张</button>
+        <span class="muted" style="font-size:12px;flex:1">图片建议 800×800，前台按横幅裁切；↑↓ 调整播放顺序，最多 8 张。</span>
+        <button class="btn btn-primary" style="width:auto" onclick="saveBanners()">保存轮播</button>
       </div>
     </div>
     <div class="panel mt16" style="max-width:560px">
@@ -1810,6 +1809,9 @@ async function renderSettings(page) {
   orgPreview();
   $('#orgName').addEventListener('input', orgPreview);
   $('#orgLicense').addEventListener('input', orgPreview);
+  S.cache.bnCats = d.categories || [];
+  S.cache.bnProds = (prodRes && prodRes.list) || [];
+  bnLoad(d.banners || []);
 }
 window.copyErpKey = async () => {
   const v = $('#erpKey').value;
@@ -1828,6 +1830,157 @@ window.savePassword = async () => {
     await api('/api/auth/password', { method: 'POST', body: { oldPassword, newPassword } });
     $('#pwdOld').value = ''; $('#pwdNew').value = ''; $('#pwdNew2').value = '';
     toast('密码已修改，下次登录请使用新密码');
+  } catch (e) { toast(e.message); }
+};
+/* ---------------- 首页轮播：跳转配置 ---------------- */
+const BN_TYPES = [
+  ['none', '不跳转'], ['list', '全部商品'], ['cat', '指定分类'], ['product', '指定商品'],
+  ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['coupons', '领券中心'], ['mine', '个人中心'], ['custom', '自定义链接']
+];
+/* 把库里的链接反解成「类型 + 目标」，方便后台用下拉框改 */
+function bnParse(link) {
+  const s = String(link || '').trim();
+  if (!s) return { type: 'none', value: '' };
+  if (s === '#/list') return { type: 'list', value: '' };
+  let m = /^#\/list\?cat=([\w-]+)$/.exec(s);
+  if (m) return { type: 'cat', value: m[1] };
+  m = /^#\/product\/([\w-]+)$/.exec(s);
+  if (m) return { type: 'product', value: m[1] };
+  if (s === '#/bundles') return { type: 'bundles', value: '' };
+  if (s === '#/expiring') return { type: 'expiring', value: '' };
+  if (s === '#/coupons') return { type: 'coupons', value: '' };
+  if (s === '#/mine') return { type: 'mine', value: '' };
+  return { type: 'custom', value: s };
+}
+function bnLink(b) {
+  const v = String(b.linkValue || '').trim();
+  switch (b.linkType) {
+    case 'list': return '#/list';
+    case 'cat': return v ? '#/list?cat=' + v : '#/list';
+    case 'product': return v ? '#/product/' + v : '';
+    case 'bundles': return '#/bundles';
+    case 'expiring': return '#/expiring';
+    case 'coupons': return '#/coupons';
+    case 'mine': return '#/mine';
+    case 'custom': return v;
+    default: return '';
+  }
+}
+function bnLoad(list) {
+  S.cache.bn = (list || []).map(b => {
+    const p = bnParse(b.link);
+    return { id: b.id, title: b.title || '', sub: b.sub || '', img: b.img || '', cta: b.cta || '立即选购', linkType: p.type, linkValue: p.value };
+  });
+  if (!S.cache.bn.length) S.cache.bn = [{ id: 'b1', title: '', sub: '', img: '/images/banner1.jpg', cta: '立即选购', linkType: 'list', linkValue: '' }];
+  renderBanners();
+}
+function bnTargetHtml(b, i) {
+  if (b.linkType === 'cat') {
+    return `<select onchange="bnSet(${i},'linkValue',this.value)">${(S.cache.bnCats || []).map(c => `<option value="${c.id}"${c.id === b.linkValue ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
+  }
+  if (b.linkType === 'product') {
+    return `<select onchange="bnSet(${i},'linkValue',this.value)"><option value="">请选择商品</option>${(S.cache.bnProds || []).map(p => `<option value="${p.id}"${p.id === b.linkValue ? ' selected' : ''}>${esc(p.name)}（¥${p.price}）</option>`).join('')}</select>`;
+  }
+  if (b.linkType === 'custom') {
+    return `<input value="${esc(b.linkValue || '')}" placeholder="#/list?q=布洛芬 或 https://…" oninput="bnSet(${i},'linkValue',this.value)">`;
+  }
+  const map = { none: '整张图只展示，不跳转', list: '全部商品列表页', bundles: '组合套餐页', expiring: '临期特惠页', coupons: '领券中心', mine: '个人中心' };
+  return `<div class="bn-static">${map[b.linkType] || '—'}</div>`;
+}
+function renderBanners() {
+  const box = $('#bnList');
+  if (!box) return;
+  $('#bnCount').textContent = S.cache.bn.length;
+  box.innerHTML = S.cache.bn.map((b, i) => {
+    const link = bnLink(b);
+    return `<div class="bn-row">
+      <div class="bn-media">
+        <img src="${b.img || '/images/banner1.jpg'}" alt="">
+        <label class="bn-up">换图<input type="file" accept="image/png,image/jpeg,image/webp" hidden onchange="bnUpload(${i},this.files[0])"></label>
+      </div>
+      <div class="bn-main">
+        <div class="bn-grid3">
+          <div class="field"><label>标题</label><input value="${esc(b.title)}" maxlength="20" placeholder="主标题，≤20 字" oninput="bnSet(${i},'title',this.value)"></div>
+          <div class="field"><label>副标题</label><input value="${esc(b.sub)}" maxlength="40" placeholder="一句话卖点，≤40 字" oninput="bnSet(${i},'sub',this.value)"></div>
+          <div class="field"><label>按钮文案</label><input value="${esc(b.cta)}" maxlength="10" placeholder="立即选购" oninput="bnSet(${i},'cta',this.value)"></div>
+        </div>
+        <div class="bn-grid2">
+          <div class="field"><label>点击跳转到</label>
+            <select onchange="bnType(${i},this.value)">${BN_TYPES.map(([v, t]) => `<option value="${v}"${v === b.linkType ? ' selected' : ''}>${t}</option>`).join('')}</select>
+          </div>
+          <div class="field"><label>目标页面</label>${bnTargetHtml(b, i)}</div>
+        </div>
+        <div class="bn-foot">
+          <span class="bn-link">实际跳转：<b data-bn-link="${i}">${link || '不跳转'}</b></span>
+          <span style="flex:1"></span>
+          <button class="btn btn-sm btn-ghost" onclick="bnMove(${i},-1)"${i === 0 ? ' disabled' : ''}>↑ 上移</button>
+          <button class="btn btn-sm btn-ghost" onclick="bnMove(${i},1)"${i === S.cache.bn.length - 1 ? ' disabled' : ''}>↓ 下移</button>
+          <button class="btn btn-sm btn-ghost" onclick="bnDel(${i})">删除</button>
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+}
+window.bnSet = (i, k, v) => {
+  const b = S.cache.bn[i];
+  if (!b) return;
+  b[k] = v;
+  if (k === 'linkValue') {
+    const el = document.querySelector(`[data-bn-link="${i}"]`);
+    if (el) el.textContent = bnLink(b) || '不跳转';
+  }
+};
+window.bnType = (i, v) => {
+  const b = S.cache.bn[i];
+  if (!b) return;
+  b.linkType = v;
+  b.linkValue = '';
+  renderBanners();
+};
+window.bnMove = (i, d) => {
+  const n = i + d;
+  if (n < 0 || n >= S.cache.bn.length) return;
+  const arr = S.cache.bn;
+  [arr[i], arr[n]] = [arr[n], arr[i]];
+  renderBanners();
+};
+window.bnDel = i => {
+  if (S.cache.bn.length <= 1) return toast('至少保留一张轮播');
+  S.cache.bn.splice(i, 1);
+  renderBanners();
+};
+window.bnAdd = () => {
+  if (S.cache.bn.length >= 8) return toast('首页轮播最多 8 张');
+  const img = (S.cache.bn[0] && S.cache.bn[0].img) || '/images/banner1.jpg';
+  S.cache.bn.push({ id: 'b' + Date.now().toString(36), title: '新轮播', sub: '', img, cta: '立即选购', linkType: 'list', linkValue: '' });
+  renderBanners();
+};
+window.bnUpload = (i, file) => {
+  if (!file) return;
+  if (file.size > 3 * 1024 * 1024) return toast('图片不超过 3MB');
+  const fr = new FileReader();
+  fr.onload = async () => {
+    try {
+      const r = await api('/api/admin/upload', { method: 'POST', body: { data: fr.result } });
+      S.cache.bn[i].img = r.url;
+      renderBanners();
+      toast('图片已上传，记得点「保存轮播」');
+    } catch (e) { toast(e.message); }
+  };
+  fr.readAsDataURL(file);
+};
+window.saveBanners = async () => {
+  try {
+    const list = S.cache.bn.map((b, i) => {
+      const link = bnLink(b);
+      if (!String(b.title || '').trim()) throw new Error(`第 ${i + 1} 张缺少标题`);
+      if (link && !/^(?:#\/|https?:\/\/)/.test(link)) throw new Error(`第 ${i + 1} 张跳转地址需以 #/ 或 http(s):// 开头`);
+      return { id: b.id || 'b' + (i + 1), title: b.title.trim(), sub: (b.sub || '').trim(), img: b.img, link, cta: (b.cta || '').trim() || '立即选购' };
+    });
+    const r = await api('/api/admin/settings', { method: 'PUT', body: { settings: {}, banners: list } });
+    S.cache.bn = (r.banners || list).map(b => { const p = bnParse(b.link); return { id: b.id, title: b.title, sub: b.sub, img: b.img, cta: b.cta, linkType: p.type, linkValue: p.value }; });
+    renderBanners();
+    toast('轮播已保存，前台首页立即生效');
   } catch (e) { toast(e.message); }
 };
 window.saveSettings = async () => {

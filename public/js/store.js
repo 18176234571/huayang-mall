@@ -132,16 +132,22 @@ function orderStatusText(o) {
 function renderHome() {
   const h = state.home;
   if (!h) return '<div class="empty">加载中…</div>';
-  const bannerHtml = h.banners.map((b, i) => `
-    <div class="hero-slide${i === 0 ? ' on' : ''}">
-      <img src="${b.img}" alt="${esc(b.title)}"><div class="veil"></div>
+  const bannerHtml = h.banners.map((b, i) => {
+    const link = String(b.link || '').trim();
+    const ext = /^https?:\/\//.test(link);
+    const hit = link ? `<a class="hero-hit" href="${esc(link)}"${ext ? ' target="_blank" rel="noopener"' : ''} aria-label="${esc(b.title)}"></a>` : '';
+    const btn = link ? `<a class="btn btn-primary btn-lg" href="${esc(link)}"${ext ? ' target="_blank" rel="noopener"' : ''}>${esc(b.cta || '立即选购')}</a>` : '';
+    return `
+    <div class="hero-slide${i === 0 ? ' on' : ''}${link ? ' linkable' : ''}">
+      <img src="${b.img}" alt="${esc(b.title)}"><div class="veil"></div>${hit}
       <div class="hero-copy">
         <div class="eyebrow">HUAYANG SELF-OPERATED</div>
         <h1>${esc(b.title)}</h1>
         <p>${esc(b.sub)}</p>
-        <a class="btn btn-primary btn-lg" href="${b.link}">${esc(b.cta || '立即选购')}</a>
+        ${btn}
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
   const dots = h.banners.map((b, i) => `<i class="${i === 0 ? 'on' : ''}" data-i="${i}"></i>`).join('');
   const cats = h.categories.map(c => `
     <a class="cat-card" href="#/list?cat=${c.id}">

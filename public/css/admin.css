@@ -303,3 +303,23 @@ td.table-ops .btn{margin-left:6px}
 .opt-nums{margin-top:6px;font-size:13px;color:#3c4d46;display:flex;gap:10px;flex-wrap:wrap}
 .opt-nums b{font-size:15px;color:#0f6b57}
 .opt-path{margin-top:6px;font-size:12px;color:#7c8a83;line-height:1.7}
+
+/* ---------- 首页轮播配置 ---------- */
+.bn-row{display:flex;gap:16px;padding:16px 0;border-bottom:1px solid #eef2f0}
+.bn-row:first-child{padding-top:4px}
+.bn-media{width:150px;flex:0 0 150px}
+.bn-media img{width:150px;height:100px;object-fit:cover;border-radius:10px;display:block;background:#f2f5f3}
+.bn-up{display:block;margin-top:8px;text-align:center;font-size:12px;color:var(--green);border:1px dashed #c8dcd3;border-radius:8px;padding:5px 0;cursor:pointer}
+.bn-up:hover{background:#f3faf7}
+.bn-main{flex:1;min-width:0}
+.bn-grid3{display:grid;grid-template-columns:1.1fr 1.6fr .8fr;gap:12px}
+.bn-grid2{display:grid;grid-template-columns:.9fr 1.6fr;gap:12px}
+.bn-main .field{margin-bottom:12px}
+.bn-static{height:42px;display:flex;align-items:center;padding:0 14px;border:1px dashed #dce7e1;border-radius:10px;background:#f8fbf9;color:#6b7a73;font-size:13px}
+.bn-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
+.bn-foot .btn{width:auto}
+.bn-link{font-size:12px;color:#7a8a82}
+.bn-link b{color:var(--green);font-weight:600;word-break:break-all}
+.bn-bar{display:flex;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
+.bn-bar .btn{width:auto}
+@media (max-width:900px){.bn-row{flex-direction:column}.bn-media{width:100%;flex:auto;display:flex;gap:12px;align-items:center}.bn-media img{width:120px;height:80px}.bn-up{margin-top:0;width:110px}.bn-grid3,.bn-grid2{grid-template-columns:1fr}}

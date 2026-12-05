@@ -3668,8 +3668,33 @@ route('PUT', '/api/admin/settings', async (req, res) => {
     };
   }
   Object.assign(db.settings, patch);
-  if (Array.isArray(b.banners)) db.banners = b.banners;
-  audit(req, 'settings.update', `更新店铺设置${Array.isArray(b.banners) ? '与首页轮播' : ''}`);
+  /* 首页轮播：每条都要有标题和可用图片，跳转地址只允许站内 hash 路由或外链，避免写入 javascript: 之类的脏链接 */
+  if (b.banners !== undefined) {
+    if (!Array.isArray(b.banners)) return fail(res, '轮播数据格式不正确');
+    if (b.banners.length > 8) return fail(res, '首页轮播最多 8 张');
+    const list = [];
+    for (let i = 0; i < b.banners.length; i++) {
+      const raw = b.banners[i] || {};
+      const no = i + 1;
+      const title = String(raw.title || '').trim();
+      if (!title) return fail(res, `第 ${no} 张轮播缺少标题`);
+      if (title.length > 20) return fail(res, `第 ${no} 张标题不超过 20 字`);
+      const sub = String(raw.sub || '').trim();
+      if (sub.length > 40) return fail(res, `第 ${no} 张副标题不超过 40 字`);
+      const cta = String(raw.cta || '').trim() || '立即选购';
+      if (cta.length > 10) return fail(res, `第 ${no} 张按钮文案不超过 10 字`);
+      const img = String(raw.img || '').trim();
+      if (!/^(?:\/images\/|data:image\/|https?:\/\/)/.test(img)) return fail(res, `第 ${no} 张图片地址无效`);
+      const link = String(raw.link || '').trim();
+      if (link) {
+        if (link.length > 240) return fail(res, `第 ${no} 张跳转地址过长`);
+        if (!/^(?:#\/|https?:\/\/)/.test(link)) return fail(res, `第 ${no} 张跳转地址需以 #/ 开头（站内页面）或 http(s):// 开头（外部链接）`);
+      }
+      list.push({ id: String(raw.id || ('b' + no)).slice(0, 20), title, sub, img, link, cta });
+    }
+    db.banners = list;
+  }
+  audit(req, 'settings.update', `更新店铺设置${b.banners !== undefined ? '与首页轮播' : ''}`);
   save(); ok(res, { settings: db.settings, banners: db.banners });
 });
 
