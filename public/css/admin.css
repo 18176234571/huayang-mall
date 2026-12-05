@@ -269,3 +269,5 @@ td.table-ops .btn{margin-left:6px}
 
 .table td .btn{white-space:nowrap}
 .table td .badge{white-space:nowrap}
+
+.table th{white-space:nowrap}

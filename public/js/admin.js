@@ -191,7 +191,7 @@ async function renderDashboard(page) {
         <div class="chart" style="height:250px">
           ${ins.trend.map((x, i) => `<div class="bar-wrap" title="销售额 ${x.sales} 元 / 毛利 ${x.gross} 元">
             <div class="bar" style="height:${Math.max(2, Math.round(x.sales / maxSales * 100))}%"><span class="val">${x.sales ? Math.round(x.sales) : ''}</span></div>
-            <span class="day">${(i % (ins.trend.length > 12 ? 3 : 1) === 0 || i === ins.trend.length - 1) ? x.label : ''}</span></div>`).join('') || '<div class="empty">区间内暂无订单</div>'}
+            <span class="day">${(i % (ins.trend.length > 20 ? 5 : (ins.trend.length > 12 ? 3 : 1)) === 0 || i === ins.trend.length - 1) ? x.label : ''}</span></div>`).join('') || '<div class="empty">区间内暂无订单</div>'}
         </div>
         <div class="trend-foot">毛利合计 <b>${money(k.gross)}</b> · 日均销售 <b>${money(ins.range.days ? k.sales / ins.range.days : 0)}</b></div>
       </div>
