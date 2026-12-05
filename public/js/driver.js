@@ -231,9 +231,18 @@ function routeMapSvg(d) {
   const legs = mapped.map((s, i) => {
     const prev = i === 0 ? pts[0] : mapped[i - 1];
     return { x: (px(prev.lng) + px(s.lng)) / 2, y: (py(prev.lat) + py(s.lat)) / 2, km: s.legM != null ? (s.legM / 1000).toFixed(1) : '' };
-  }).filter(l => l.km);
+  }).filter(l => l.km && l.km !== '0.0');
+  /* 同一客户多单时坐标会重合，编号按扇形错开，避免两个圈叠在一起 */
+  const placed = [];
   const dots = mapped.map(s => {
-    const x = px(s.lng), y = py(s.lat);
+    let x = px(s.lng), y = py(s.lat), k = 0;
+    while (k < 6 && placed.some(p => Math.hypot(p.x - x, p.y - y) < 13)) {
+      k++;
+      const a = (Math.PI / 3) * k - Math.PI / 2;
+      x = px(s.lng) + Math.cos(a) * 16;
+      y = py(s.lat) + Math.sin(a) * 16;
+    }
+    placed.push({ x, y });
     const cls = s.status === 'signed' ? 'ok' : (s.status === 'delivering' ? 'go' : '');
     return `<g class="rm-dot ${cls}" onclick="navGeo(${s.id})">
       <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11"></circle>
@@ -243,7 +252,7 @@ function routeMapSvg(d) {
   }).join('');
   /* 起点与首站贴得太近时把「仓」标挪开一点，避免盖住编号 */
   let ox = px(pts[0].lng), oy = py(pts[0].lat);
-  const near = mapped.some(s => Math.hypot(px(s.lng) - ox, py(s.lat) - oy) < 24);
+  const near = placed.some(p => Math.hypot(p.x - ox, p.y - oy) < 24);
   if (near) { ox -= 17; oy -= 15; }
   return `<svg class="route-svg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
     <rect x="0" y="0" width="${W}" height="${H}" rx="14" class="rm-bg"></rect>
