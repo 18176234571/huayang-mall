@@ -26,6 +26,7 @@ $('#modalMask').addEventListener('click', e => { if (e.target.id === 'modalMask'
 
 const MENU = [
   ['dashboard', '📊', '工作台'],
+  ['radar', '📍', '客户雷达'],
   ['customers', '👥', '客户管理'],
   ['place', '🛒', '代客下单'],
   ['orders', '🧾', '我的订单'],
@@ -35,6 +36,7 @@ const MENU = [
 ];
 const TITLES = {
   dashboard: ['工作台', '我的客户、订单与今日待办'],
+  radar: ['客户雷达', '就近找客户，拜访路上不空跑'],
   customers: ['客户管理', '维护客户档案、资质与归属'],
   place: ['代客下单', '帮客户选货、填地址并提交订单'],
   orders: ['我的订单', '跟踪代客订单与收款状态'],
@@ -106,6 +108,7 @@ async function renderPage() {
   page.innerHTML = '<div class="empty">加载中…</div>';
   try {
     if (S.page === 'dashboard') await renderDashboard(page);
+    else if (S.page === 'radar') await renderRadar(page);
     else if (S.page === 'customers') await renderCustomers(page);
     else if (S.page === 'place') await renderPlace(page);
     else if (S.page === 'orders') await renderOrders(page);
@@ -133,6 +136,7 @@ async function renderDashboard(page) {
       <div class="kpi"><div class="label"><i>🎯</i>预估提成</div><b>${money(c.commission)}</b><small>按已回款 ${d.stats.rate}% 计算</small></div>
     </div>
     <div class="quick-grid">
+      <div class="quick-card" onclick="go('radar')"><span class="qico">📍</span><div><b>客户雷达</b><small>看看附近还有哪些诊所</small></div></div>
       <div class="quick-card" onclick="go('place')"><span class="qico">🛒</span><div><b>代客下单</b><small>帮客户快速补货</small></div></div>
       <div class="quick-card" onclick="go('customers')"><span class="qico">👤</span><div><b>新增客户</b><small>建档并分配归属</small></div></div>
       <div class="quick-card" onclick="go('visits')"><span class="qico">📝</span><div><b>登记拜访</b><small>记录问题与下次跟进</small></div></div>
@@ -169,6 +173,182 @@ function licenseTag(c) {
   if (days <= 30) return `<small class="license-warn">${days} 天后到期</small>`;
   return `<small class="license-ok">有效期至 ${esc(c.licenseExpiry)}</small>`;
 }
+/* ---------------- 客户雷达 ---------------- */
+const GEO_KEY = 'hy_sales_geo';
+function loadGeo() {
+  try {
+    const g = JSON.parse(localStorage.getItem(GEO_KEY) || 'null');
+    if (g && Number.isFinite(g.lat) && Date.now() - (g.at || 0) < 30 * 60000) return g;
+  } catch (e) { /* 忽略 */ }
+  return null;
+}
+function getPos(force) {
+  return new Promise((resolve, reject) => {
+    const cached = loadGeo();
+    if (cached && !force) return resolve(cached);
+    if (!navigator.geolocation) return reject(new Error('当前浏览器不支持定位，请用手机浏览器打开本页'));
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        const g = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy || 0), at: Date.now() };
+        localStorage.setItem(GEO_KEY, JSON.stringify(g));
+        resolve(g);
+      },
+      err => reject(new Error(err.code === 1 ? '定位权限被拒绝，请在浏览器设置里允许本站获取位置' : '定位失败，请到室外或开阔处重试')),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+    );
+  });
+}
+const kmText = m => (m == null ? '-' : (m < 1000 ? m + ' m' : (m / 1000).toFixed(1) + ' km'));
+/* WGS84 → GCJ-02，用于高德导航，避免国内地图偏移 100~500 米 */
+function wgs2gcj(lat, lng) {
+  const a = 6378245.0, ee = 0.00669342162296594323;
+  const outChina = lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
+  if (outChina) return { lat, lng };
+  const tLat = (x, y) => {
+    let r = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    r += (20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2 / 3;
+    r += (20 * Math.sin(y * Math.PI) + 40 * Math.sin(y / 3 * Math.PI)) * 2 / 3;
+    r += (160 * Math.sin(y / 12 * Math.PI) + 320 * Math.sin(y * Math.PI / 30)) * 2 / 3;
+    return r;
+  };
+  const tLng = (x, y) => {
+    let r = 300 + x + 2 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    r += (20 * Math.sin(6 * x * Math.PI) + 20 * Math.sin(2 * x * Math.PI)) * 2 / 3;
+    r += (20 * Math.sin(x * Math.PI) + 40 * Math.sin(x / 3 * Math.PI)) * 2 / 3;
+    r += (150 * Math.sin(x / 12 * Math.PI) + 300 * Math.sin(x / 30 * Math.PI)) * 2 / 3;
+    return r;
+  };
+  let dLat = tLat(lng - 105, lat - 35), dLng = tLng(lng - 105, lat - 35);
+  const radLat = lat / 180 * Math.PI;
+  let magic = Math.sin(radLat);
+  magic = 1 - ee * magic * magic;
+  const sq = Math.sqrt(magic);
+  dLat = (dLat * 180) / ((a * (1 - ee)) / (magic * sq) * Math.PI);
+  dLng = (dLng * 180) / (a / sq * Math.cos(radLat) * Math.PI);
+  return { lat: lat + dLat, lng: lng + dLng };
+}
+
+async function renderRadar(page) {
+  const radius = S.cache.radarRadius || 3000;
+  const scope = S.cache.radarScope || 'all';
+  page.innerHTML = `
+    <div class="radar-loc" id="radarLoc"><span class="dot off"></span><span id="radarLocTxt">正在获取定位…</span><span class="grow"></span><button class="btn btn-sm btn-ghost" onclick="radarRelocate()">重新定位</button></div>
+    <div class="radar-bar">
+      <div class="radar-seg">${[1000, 3000, 5000, 10000].map(r => `<button class="${radius === r ? 'on' : ''}" onclick="setRadarRadius(${r})">${r / 1000} km</button>`).join('')}</div>
+      <div class="radar-seg"><button class="${scope === 'all' ? 'on' : ''}" onclick="setRadarScope('all')">全部客户</button><button class="${scope === 'mine' ? 'on' : ''}" onclick="setRadarScope('mine')">只看我的</button></div>
+      <span class="grow"></span>
+      <span class="muted" id="radarStat" style="font-size:12.5px"></span>
+    </div>
+    <div class="radar-grid">
+      <div class="panel radar-canvas" id="radarMap"><div class="empty-compact">雷达图加载中…</div></div>
+      <div class="panel radar-list" id="radarList"><div class="empty-compact">加载中…</div></div>
+    </div>
+    <div class="panel" id="radarSuggest" style="margin-top:14px"></div>`;
+  try {
+    const geo = await getPos(false);
+    await loadRadar(geo);
+  } catch (e) {
+    $('#radarLocTxt').innerHTML = `<b>未获取定位</b> · ${esc(e.message)}`;
+    $('#radarList').innerHTML = `<div class="empty-compact">${esc(e.message)}<div style="margin-top:12px"><button class="btn btn-sm btn-primary" onclick="radarRelocate()">再试一次</button></div></div>`;
+  }
+}
+
+async function loadRadar(geo) {
+  const radius = S.cache.radarRadius || 3000;
+  const scope = S.cache.radarScope || 'all';
+  const d = await api(`/api/sales/radar?lat=${geo.lat}&lng=${geo.lng}&radius=${radius}&scope=${scope}`);
+  S.cache.radar = d;
+  $('#radarLocTxt').innerHTML = `<b>已定位</b> · ${d.origin.lat.toFixed(5)}, ${d.origin.lng.toFixed(5)}${geo.accuracy ? ` · 精度 ±${geo.accuracy} 米` : ''} · 缓存 30 分钟`;
+  page_dot_on();
+  $('#radarStat').textContent = `半径 ${radius / 1000} km 内 ${d.stats.count} 家 · 我的 ${d.stats.mine} · 他人 ${d.stats.other} · 最近 ${kmText(d.stats.nearest)}`;
+  const map = $('#radarMap');
+  if (map) map.innerHTML = radarSvg(d) + `<div class="radar-legend"><span><i style="background:#0f6b57"></i>我的客户</span><span><i style="background:#c9a35a"></i>他人客户</span><span><i style="background:#fff;border:1px dashed #9fb3ab"></i>坐标估算</span></div>`;
+  const list = $('#radarList');
+  if (list) {
+    list.innerHTML = `<div class="panel-head"><h3>附近客户</h3><span class="sub">按距离由近到远</span></div>` + (d.list.map(r => radarRow(r)).join('') || '<div class="empty-compact">这个范围内没有客户，试试放大半径</div>');
+  }
+  const sug = $('#radarSuggest');
+  if (sug) {
+    sug.innerHTML = d.suggest.length
+      ? `<div class="panel-head"><h3>顺路推荐</h3><span class="sub">他人负责、久未拜访、距离近</span></div>` + d.suggest.map(s => `<div class="sug-item"><div class="r"><b>${esc(s.name)}${s.company ? ' · ' + esc(s.company) : ''}</b><span>${esc(s.reason)}</span></div><button class="btn btn-sm btn-ghost" onclick="radarNavFor('${s.id}')">导航过去</button></div>`).join('')
+      : `<div class="panel-head"><h3>顺路推荐</h3><span class="sub">暂无</span></div><div class="empty-compact">附近没有他人负责的客户${d.stats.unlocatedMine ? `；另有 ${d.stats.unlocatedMine} 家我的客户未定位` : ''}</div>`;
+  }
+}
+function page_dot_on() { const dot = document.querySelector('#radarLoc .dot'); if (dot) dot.classList.remove('off'); }
+function radarRow(r) {
+  const est = r.precision === 'region';
+  const tag = r.mine ? '<em>我的客户</em>' : `<em class="other">${esc(r.salesName)}</em>`;
+  const estTag = est ? '<em class="est">坐标估算</em>' : '';
+  const visit = r.lastVisitAt ? `${r.visitDays === 0 ? '今天' : r.visitDays + ' 天前'}拜访` : '从未拜访';
+  return `<div class="row-d">
+    <div class="dist"><b>${kmText(r.distance)}</b><small>${r.bearing}°</small></div>
+    <div class="radar-info">
+      <div class="nm">${esc(r.name)}${r.company ? ' · ' + esc(r.company) : ''}${tag}${estTag}</div>
+      <p>${esc(r.region || '未填区域')}${r.detail ? ' ' + esc(r.detail) : ''}</p>
+      <p>${visit} · ${r.orderCount} 单${r.amount != null ? ' · 累计 ' + money(r.amount) : ''}</p>
+    </div>
+    <div class="radar-acts">
+      <button class="btn btn-sm btn-ghost" onclick="radarNavFor('${r.id}')">导航</button>
+      ${r.mine ? `<button class="btn btn-sm btn-ghost" onclick="openVisit('${r.id}')">拜访</button><button class="btn btn-sm btn-primary" onclick="startOrder('${r.id}')">代下单</button>` : ''}
+      ${r.mine && r.precision !== 'gps' ? `<button class="btn btn-sm btn-ghost" onclick="radarFix('${r.id}')">校准坐标</button>` : ''}
+    </div>
+  </div>`;
+}
+function radarSvg(d) {
+  const C = 165, R = 138;
+  const rings = [1, 2, 3].map(i => {
+    const rr = R * i / 3;
+    const km = (d.radius * i / 3) / 1000;
+    return `<circle cx="${C}" cy="${C}" r="${rr.toFixed(1)}" fill="none" stroke="#e8efeb" stroke-dasharray="${i === 3 ? '0' : '3 4'}"/>
+      <text x="${C + 5}" y="${(C - rr + 11).toFixed(1)}" font-size="9.5" fill="#a8b5af">${km >= 1 ? km.toFixed(km % 1 ? 1 : 0) + 'km' : Math.round(km * 1000) + 'm'}</text>`;
+  }).join('');
+  const pts = d.list.map(r => {
+    const th = Number(r.bearing || 0) * Math.PI / 180;
+    const rr = R * Math.min(1, r.distance / d.radius);
+    const x = C + rr * Math.sin(th), y = C - rr * Math.cos(th);
+    const est = r.precision === 'region';
+    const fill = r.mine ? '#0f6b57' : '#c9a35a';
+    const style = est ? `fill="#fff" stroke="${fill}" stroke-dasharray="2 2"` : `fill="${fill}" stroke="#fff" stroke-width="1"`;
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.mine ? 5 : 4.2}" ${style}><title>${esc(r.name)} · ${kmText(r.distance)}</title></circle>`;
+  }).join('');
+  return `<svg viewBox="0 0 330 330" xmlns="http://www.w3.org/2000/svg">
+    ${rings}
+    <line x1="${C - R}" y1="${C}" x2="${C + R}" y2="${C}" stroke="#f2f6f4"/>
+    <line x1="${C}" y1="${C - R}" x2="${C}" y2="${C + R}" stroke="#f2f6f4"/>
+    <text x="${C}" y="${C - R - 8}" font-size="10" fill="#b8c4be" text-anchor="middle">北</text>
+    <circle cx="${C}" cy="${C}" r="9" fill="rgba(47,154,125,.14)"/>
+    <circle cx="${C}" cy="${C}" r="4" fill="#2f9a7d" stroke="#fff" stroke-width="1.5"/>
+    ${pts}
+  </svg>`;
+}
+window.setRadarRadius = r => { S.cache.radarRadius = r; renderPage(); };
+window.setRadarScope = s => { S.cache.radarScope = s; renderPage(); };
+window.radarRelocate = async () => {
+  try { const g = await getPos(true); toast('已重新定位'); await loadRadar(g); }
+  catch (e) { toast(e.message); }
+};
+window.radarNavFor = id => {
+  const r = ((S.cache.radar || {}).list || []).find(x => x.id === id);
+  if (!r || r.lat == null) return toast('该客户还没有坐标');
+  const g = wgs2gcj(Number(r.lat), Number(r.lng));
+  const nm = encodeURIComponent((r.company || r.name) + (r.precision === 'region' ? '（区级估算，可能不准）' : ''));
+  window.open(`https://uri.amap.com/marker?position=${g.lng.toFixed(6)},${g.lat.toFixed(6)}&name=${nm}&coordinate=gaode&callnative=1`, '_blank');
+};
+window.radarNav = (distance, name) => {
+  const near = ((S.cache.radar || {}).list || []).filter(x => Math.abs(x.distance - distance) < 5)[0];
+  if (!near) return toast('未找到该客户坐标');
+  radarNavFor(near.id);
+};
+/* 校准：把当前定位写回客户档案 */
+window.radarFix = async id => {
+  try {
+    const g = await getPos(true);
+    const d = await api('/api/sales/customers/' + id + '/geo', { method: 'PUT', body: { lat: g.lat, lng: g.lng, accuracy: g.accuracy, src: 'gps' } });
+    toast('客户坐标已校准');
+    await loadRadar(g);
+  } catch (e) { toast(e.message); }
+};
+
 async function renderCustomers(page) {
   const d = await api('/api/sales/customers');
   S.cache.customers = d.list;
@@ -201,6 +381,9 @@ window.filterCustomers = keyword => {
 };
 function customerForm(c) {
   const v = c || {};
+  const hasGeo = v.lat != null && v.lng != null;
+  S.cache.formGeo = hasGeo ? { lat: Number(v.lat), lng: Number(v.lng), src: v.geoSrc || 'manual' } : null;
+  const geoText = hasGeo ? `${Number(v.lat).toFixed(5)}, ${Number(v.lng).toFixed(5)}${v.geoSrc === 'region' ? '（区级估算）' : ''}` : '';
   openModal(`<h3>${c ? '编辑客户' : '新增客户'}</h3>
     ${c ? `<div class="mini-note">支付方式：${c.monthlyEnabled ? `月结 · 额度 ${money(c.creditLimit)} · 已用 ${money(c.creditUsed)} · 账期 ${c.creditDays} 天` : '现款结算'}（月结由后台授信，业务员不可修改）</div>` : '<div class="mini-note">新客户默认现款结算，如需月结请由管理员在后台授信。</div>'}
     <div class="row2">
@@ -217,17 +400,34 @@ function customerForm(c) {
       <div class="field"><label>区域</label><input id="cuRegion" value="${esc(v.region || '')}" placeholder="如 广东省 湛江市 赤坎区"></div>
     </div>
     <div class="field"><label>详细地址</label><input id="cuDetail" value="${esc(v.detail || '')}" placeholder="街道、门牌、楼层"></div>
+    <div class="field"><label>坐标（客户雷达就近排序用）</label>
+      <div style="display:flex;gap:8px">
+        <input id="cuGeo" readonly value="${geoText}" placeholder="到店后点右侧按钮取一次即可">
+        <button class="btn btn-sm btn-ghost" style="flex:none" onclick="useMyPos()">取当前位置</button>
+      </div>
+      <p class="muted" style="font-size:11.5px;margin-top:6px">只填到手会按区域估一个点；在客户店里点「取当前位置」最准，误差 10 米内。</p>
+    </div>
     <div class="field"><label>备注</label><textarea id="cuNote" placeholder="经营品类、账期、注意事项等">${esc(v.note || '')}</textarea></div>
     <button class="btn btn-primary" onclick="saveCustomer(${c ? `'${c.id}'` : 'null'})">${c ? '保存修改' : '创建客户'}</button>`);
 }
 window.openCustomer = () => customerForm(null);
 window.editCustomer = id => customerForm((S.cache.customers || []).find(c => c.id === id));
+window.useMyPos = async () => {
+  try {
+    const g = await getPos(true);
+    S.cache.formGeo = { lat: g.lat, lng: g.lng, src: 'gps' };
+    const el = $('#cuGeo'); if (el) el.value = `${g.lat.toFixed(5)}, ${g.lng.toFixed(5)} · 精度 ±${g.accuracy} 米`;
+    toast('已取当前位置');
+  } catch (e) { toast(e.message); }
+};
 window.saveCustomer = async id => {
   const body = {
     name: $('#cuName').value.trim(), phone: $('#cuPhone').value.trim(), company: $('#cuCompany').value.trim(),
     licenseNo: $('#cuLicense').value.trim(), licenseExpiry: $('#cuExpiry').value,
     region: $('#cuRegion').value.trim(), detail: $('#cuDetail').value.trim(), note: $('#cuNote').value.trim()
   };
+  const g = S.cache.formGeo;
+  if (g && Number.isFinite(g.lat) && Number.isFinite(g.lng)) { body.lat = g.lat; body.lng = g.lng; body.geoSrc = g.src; }
   if (!id && $('#cuPwd').value.trim()) body.password = $('#cuPwd').value.trim();
   try {
     const d = id ? await api('/api/sales/customers/' + id, { method: 'PUT', body }) : await api('/api/sales/customers', { method: 'POST', body });
@@ -590,13 +790,32 @@ window.openVisit = async customerId => {
     <div class="field"><label>拜访客户</label><select id="vCustomer"><option value="">不关联客户</option>${options}</select></div>
     <div class="field"><label>拜访内容</label><textarea id="vContent" placeholder="客户反馈、库存情况、政策沟通、需要协调的问题"></textarea></div>
     <div class="field"><label>下次跟进日期</label><input id="vNext" type="date" value="${todayText()}"></div>
+    <div class="radar-loc" style="margin-bottom:14px"><span class="dot off" id="vDot"></span><span id="vGeoTxt">正在取到店位置…</span><span class="grow"></span><button class="btn btn-sm btn-ghost" onclick="visitGeoTry()">重试</button></div>
     <button class="btn btn-primary" onclick="saveVisit()">保存记录</button>`);
+  S.cache.visitGeo = null;
+  visitGeoTry();
+};
+window.visitGeoTry = async () => {
+  try {
+    const g = await getPos(true);
+    S.cache.visitGeo = g;
+    const dot = $('#vDot'); if (dot) dot.classList.remove('off');
+    const t = $('#vGeoTxt'); if (t) t.innerHTML = `<b>已记录到店位置</b> · 精度 ±${g.accuracy} 米，保存时自动校准客户坐标`;
+  } catch (e) {
+    const t = $('#vGeoTxt'); if (t) t.innerHTML = `未获取位置：${esc(e.message)}（仍可保存拜访，不影响记录）`;
+  }
 };
 window.saveVisit = async () => {
   const body = { customerId: $('#vCustomer').value, content: $('#vContent').value.trim(), nextAt: $('#vNext').value };
   if (!body.content) return toast('请填写拜访内容');
-  try { await api('/api/sales/visits', { method: 'POST', body }); closeModal(); toast('拜访记录已保存'); renderPage(); }
-  catch (e) { toast(e.message); }
+  const g = S.cache.visitGeo;
+  if (g) { body.lat = g.lat; body.lng = g.lng; body.accuracy = g.accuracy; }
+  try {
+    const d = await api('/api/sales/visits', { method: 'POST', body });
+    closeModal();
+    toast(d.geoFixed ? '拜访已保存，客户坐标已一并校准' : '拜访记录已保存');
+    renderPage();
+  } catch (e) { toast(e.message); }
 };
 
 boot();

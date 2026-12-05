@@ -3271,7 +3271,9 @@ route('GET', '/api/admin/users', (req, res) => {
     const orders = db.orders.filter(o => o.userId === u.id && o.status !== 'cancelled');
     const sales = salesById(u.salesId);
     const last = orders.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
-    return { id: u.id, phone: u.phone, name: u.name, role: u.role, points: u.points, tier: u.tier || 'C', fund: fundOf(u), orderCount: orders.length, amount: round(orders.reduce((s, o) => s + o.pay, 0)), createdAt: u.createdAt, company: u.company || '', licenseNo: u.licenseNo || '', licenseExpiry: u.licenseExpiry || '', salesId: u.salesId || '', salesName: sales ? sales.name : '', lastOrderAt: last ? last.createdAt : null, ...creditInfo(u) };
+    return { id: u.id, phone: u.phone, name: u.name, role: u.role, points: u.points, tier: u.tier || 'C', fund: fundOf(u), orderCount: orders.length, amount: round(orders.reduce((s, o) => s + o.pay, 0)), createdAt: u.createdAt, company: u.company || '', licenseNo: u.licenseNo || '', licenseExpiry: u.licenseExpiry || '', region: u.region || '', detail: u.detail || '',
+      lat: u.lat == null ? null : Number(u.lat), lng: u.lng == null ? null : Number(u.lng), geoSrc: u.geoSrc || '',
+      salesId: u.salesId || '', salesName: sales ? sales.name : '', lastOrderAt: last ? last.createdAt : null, ...creditInfo(u) };
   });
   ok(res, { list });
 });
@@ -3740,6 +3742,8 @@ function salesCustomerView(c) {
   return {
     id: c.id, name: c.name, phone: c.phone, company: c.company || '', licenseNo: c.licenseNo || '',
     licenseExpiry: c.licenseExpiry || '', region: c.region || '', detail: c.detail || '', note: c.note || '',
+    lat: c.lat == null ? null : Number(c.lat), lng: c.lng == null ? null : Number(c.lng),
+    geoSrc: c.geoSrc || '', geoLabel: c.geoLabel || '', geoAt: c.geoAt || '',
     points: c.points || 0, createdAt: c.createdAt, ...summary, ...creditInfo(c)
   };
 }
@@ -3823,6 +3827,13 @@ route('POST', '/api/sales/customers', async (req, res) => {
     };
     db.users.push(customer);
   }
+  /* 业务雷达坐标：表单里填/取到的经纬度直接落库，来源记为 gps 或 manual */
+  const gLat = Number(b.lat), gLng = Number(b.lng);
+  if (Number.isFinite(gLat) && Number.isFinite(gLng) && Math.abs(gLat) <= 90 && Math.abs(gLng) <= 180) {
+    customer.lat = Number(gLat.toFixed(6)); customer.lng = Number(gLng.toFixed(6));
+    customer.geoSrc = b.geoSrc === 'manual' ? 'manual' : 'gps';
+    customer.geoAt = new Date().toISOString(); customer.geoLabel = '';
+  }
   save();
   ok(res, { customer: salesCustomerView(customer), initialPassword });
 });
@@ -3844,6 +3855,12 @@ route('PUT', '/api/sales/customers/:id', async (req, res, p) => {
   ['company', 'licenseNo', 'licenseExpiry', 'region', 'detail', 'note'].forEach(k => {
     if (b[k] !== undefined) customer[k] = String(b[k]).trim();
   });
+  const gLat = Number(b.lat), gLng = Number(b.lng);
+  if (Number.isFinite(gLat) && Number.isFinite(gLng) && Math.abs(gLat) <= 90 && Math.abs(gLng) <= 180) {
+    customer.lat = Number(gLat.toFixed(6)); customer.lng = Number(gLng.toFixed(6));
+    customer.geoSrc = b.geoSrc === 'manual' ? 'manual' : 'gps';
+    customer.geoAt = new Date().toISOString(); customer.geoLabel = '';
+  }
   save(); ok(res, { customer: salesCustomerView(customer) });
 });
 
@@ -4012,8 +4029,22 @@ route('POST', '/api/sales/visits', async (req, res) => {
     content: String(b.content).trim(), nextAt: String(b.nextAt || '').slice(0, 10),
     createdAt: new Date().toISOString()
   };
+  /* 到店打卡：记录拜访位置，并顺带把区级估算的客户坐标校准为 GPS 精确值 */
+  const vLat = Number(b.lat), vLng = Number(b.lng);
+  const hasGeo = Number.isFinite(vLat) && Number.isFinite(vLng) && Math.abs(vLat) <= 90 && Math.abs(vLng) <= 180;
+  let geoFixed = false;
+  if (hasGeo) {
+    visit.lat = vLat; visit.lng = vLng; visit.geoAccuracy = Number(b.accuracy) || null;
+    if (customer && customer.geoSrc !== 'gps') {
+      customer.lat = Number(vLat.toFixed(6)); customer.lng = Number(vLng.toFixed(6));
+      customer.geoSrc = 'gps'; customer.geoAt = visit.createdAt; customer.geoLabel = '';
+      customer.geoAccuracy = Number(b.accuracy) || null;
+      customer.geoUpdatedBy = s.name || '';
+      geoFixed = true;
+    }
+  }
   db.visits.push(visit); save();
-  ok(res, { visit: { ...visit, customerName: customer ? customer.name : '客户', company: customer ? customer.company || '' : '' } });
+  ok(res, { visit: { ...visit, customerName: customer ? customer.name : '客户', company: customer ? customer.company || '' : '' }, geoFixed });
 });
 
 /* ------------------------------------------------------------------ 后台业务员管理 */

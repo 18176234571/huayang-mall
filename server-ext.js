@@ -68,6 +68,25 @@ module.exports = function install(ctx) {
     if (!Array.isArray(u.scopes)) { u.scopes = ['drug', 'device', 'food', 'cosmetic']; dirty = true; }
   });
 
+  /* 客户坐标：业务雷达用。无坐标时按区域粗定位，geoSrc='region' 标注为估算，业务员到店可校准 */
+  const REGION_GEO = [
+    ['赤坎', 21.2707, 110.3656], ['霞山', 21.1917, 110.4025], ['坡头', 21.2450, 110.4700],
+    ['麻章', 21.2640, 110.3230], ['开发区', 21.2200, 110.4100], ['遂溪', 21.3770, 110.2500],
+    ['雷州', 20.9140, 110.0960], ['廉江', 21.6090, 110.2860], ['吴川', 20.7790, 110.7780],
+    ['徐闻', 20.3260, 110.1760], ['湛江', 21.2707, 110.3590]
+  ];
+  db.users.forEach(u => {
+    if (u.role !== 'user') return;
+    const la = Number(u.lat), ln = Number(u.lng);
+    if (Number.isFinite(la) && Number.isFinite(ln) && u.lat !== null && u.lng !== null) return;
+    const addr = String(u.region || '') + ' ' + String(u.detail || '');
+    const hit = REGION_GEO.find(([k]) => addr.includes(k));
+    if (!hit) return;
+    u.lat = hit[1]; u.lng = hit[2]; u.geoSrc = 'region';
+    u.geoAt = nowStr(); u.geoLabel = hit[0] + '中心（区级估算）';
+    dirty = true;
+  });
+
   if (dirty) save();
 
   const customers = () => db.users.filter(u => u.role === 'user');
@@ -989,29 +1008,9 @@ module.exports = function install(ctx) {
   });
 
   /* ================================================================
-     11. 业务员：拜访 / 目标 / 提成结算
+     11. 业务员：目标 / 提成结算
+     拜访（含到店定位校准）由 server.js 的 /api/sales/visits 实现，此处不再重复注册
      ================================================================ */
-  route('GET', '/api/sales/visits', (req, res) => {
-    const u = currentUser(req); if (!u || u.role !== 'sales') return fail(res, '无业务员权限', 401);
-    ok(res, { list: db.visits.filter(v => v.salesId === u.id).slice(0, 50) });
-  });
-
-  route('POST', '/api/sales/visits', async (req, res) => {
-    const u = currentUser(req); if (!u || u.role !== 'sales') return fail(res, '无业务员权限', 401);
-    const b = await readBody(req);
-    const customer = userOf(String(b.customerId || ''));
-    if (!customer || customer.role !== 'user' || customer.salesId !== u.id) return fail(res, '客户不存在或不属于你', 403);
-    const content = String(b.content || '').trim();
-    if (!content) return fail(res, '请填写拜访内容');
-    const rec = {
-      id: 'v' + (++db.seq.visit), salesId: u.id, customerId: customer.id,
-      content, nextAt: String(b.nextAt || ''), photos: Array.isArray(b.photos) ? b.photos.slice(0, 4) : [],
-      createdAt: nowStr()
-    };
-    db.visits.unshift(rec);
-    save(); ok(res, { visit: rec });
-  });
-
   route('GET', '/api/admin/visits', (req, res, p, query) => {
     if (!adminGuard(req, res)) return;
     let list = db.visits.slice(0, 200).map(v => {
@@ -1241,6 +1240,146 @@ module.exports = function install(ctx) {
   setTimeout(dailyJob, 8000);
   setInterval(() => { try { flushArrivalNotices(); } catch (e) { /* 忽略 */ } }, 5 * 60 * 1000);
   setInterval(dailyJob, 60 * 60 * 1000);
+
+  /* ================================================================
+     15. 业务雷达：拜访时就近拓客
+     ================================================================ */
+  if (!db.settings.radar || typeof db.settings.radar !== 'object') {
+    db.settings.radar = { showOthers: true, hideOthersAmount: true, defaultRadius: 3000 };
+    save();
+  }
+
+  const RADIUS_MAX = 50000;
+  const validCoord = (la, ln) => Number.isFinite(la) && Number.isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180;
+  function distanceM(lat1, lng1, lat2, lng2) {
+    const R = 6371000, rad = Math.PI / 180;
+    const dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
+    return Math.round(2 * R * Math.asin(Math.min(1, Math.sqrt(a))));
+  }
+  function bearingDeg(lat1, lng1, lat2, lng2) {
+    const rad = Math.PI / 180;
+    const dLng = (lng2 - lng1) * rad;
+    const y = Math.sin(dLng) * Math.cos(lat2 * rad);
+    const x = Math.cos(lat1 * rad) * Math.sin(lat2 * rad) - Math.sin(lat1 * rad) * Math.cos(lat2 * rad) * Math.cos(dLng);
+    return Math.round((Math.atan2(y, x) * 180 / Math.PI + 360) % 360);
+  }
+  const geoOf = u => {
+    const la = Number(u.lat), ln = Number(u.lng);
+    return validCoord(la, ln) ? { lat: la, lng: ln } : null;
+  };
+  const maskPhone = p => String(p || '').replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2');
+  function lastVisitOf(customerId) {
+    const vs = db.visits.filter(v => v.customerId === customerId);
+    if (!vs.length) return { at: null, days: null, count: 0 };
+    const at = vs.map(v => v.createdAt).sort().slice(-1)[0];
+    return { at, days: daysBetween(ymd(at), today()), count: vs.length };
+  }
+  const geoPrecisionOf = u => (u.geoSrc === 'gps' ? 'gps' : (u.geoSrc === 'region' ? 'region' : 'manual'));
+
+  route('GET', '/api/sales/radar', (req, res, p, query) => {
+    const u = currentUser(req); if (!u || u.role !== 'sales') return fail(res, '无业务员权限', 401);
+    const lat = Number(query.lat), lng = Number(query.lng);
+    if (!validCoord(lat, lng)) return fail(res, '缺少有效定位，请允许浏览器获取位置后重试', 400);
+    const cfg = db.settings.radar;
+    const radius = Math.min(RADIUS_MAX, Math.max(200, Number(query.radius) || Number(cfg.defaultRadius) || 3000));
+    let scope = String(query.scope || 'all') === 'mine' ? 'mine' : 'all';
+    if (scope === 'all' && cfg.showOthers === false) scope = 'mine';
+    let list = [];
+    let unlocatedMine = 0, unlocatedAll = 0;
+    customers().forEach(c => {
+      const mine = c.salesId === u.id;
+      const g = geoOf(c);
+      if (!g) {
+        if (mine) unlocatedMine++;
+        unlocatedAll++;
+        return;
+      }
+      if (scope === 'mine' && !mine) return;
+      const d = distanceM(lat, lng, g.lat, g.lng);
+      if (d > radius) return;
+      const os = db.orders.filter(o => o.userId === c.id && o.status !== 'cancelled');
+      const lv = lastVisitOf(c.id);
+      const owner = mine ? null : db.users.find(x => x.id === c.salesId);
+      const hideAmount = !mine && cfg.hideOthersAmount !== false;
+      list.push({
+        id: c.id, name: c.name, company: c.company || '', region: c.region || '', detail: c.detail || '',
+        mine, salesId: c.salesId || '', salesName: mine ? (u.name || '') : ((owner && owner.name) || '未分配'),
+        phone: mine ? c.phone : maskPhone(c.phone),
+        distance: d, bearing: bearingDeg(lat, lng, g.lat, g.lng), precision: geoPrecisionOf(c), geoLabel: c.geoLabel || '',
+        lat: Number(g.lat.toFixed(4)), lng: Number(g.lng.toFixed(4)),
+        orderCount: os.length, amount: hideAmount ? null : round(os.reduce((s, o) => s + Number(o.pay || 0), 0)),
+        lastOrderAt: os.length ? os.map(o => o.createdAt).sort().slice(-1)[0] : null,
+        lastVisitAt: lv.at, visitDays: lv.days, visitCount: lv.count
+      });
+    });
+    list.sort((a, b) => a.distance - b.distance);
+    /* 顺路推荐：他人客户优先，按「距离 + 久未拜访」综合评分，估算点降权 */
+    const score = r => r.distance + Math.min(180, r.visitDays == null ? 180 : r.visitDays) * 60 + (r.precision === 'region' ? 400 : 0);
+    const suggest = list.filter(r => !r.mine).slice().sort((a, b) => score(a) - score(b)).slice(0, 3).map(r => ({
+      id: r.id, name: r.name, company: r.company, distance: r.distance, visitDays: r.visitDays,
+      reason: [r.distance < 1000 ? '不到 1 公里' : `约 ${(r.distance / 1000).toFixed(1)} 公里`,
+        r.visitDays == null ? '从未拜访' : (r.visitDays >= 30 ? `${r.visitDays} 天未拜访` : ''),
+        r.salesName && r.salesName !== '未分配' ? `负责人 ${r.salesName}` : '未分配业务员'].filter(Boolean).join(' · ')
+    }));
+    ok(res, {
+      origin: { lat, lng }, radius, scope,
+      stats: {
+        count: list.length,
+        mine: list.filter(r => r.mine).length,
+        other: list.filter(r => !r.mine).length,
+        unlocatedMine, unlocatedAll,
+        nearest: list.length ? list[0].distance : null
+      },
+      list, suggest,
+      config: { showOthers: cfg.showOthers !== false, hideOthersAmount: cfg.hideOthersAmount !== false, defaultRadius: Number(cfg.defaultRadius) || 3000 }
+    });
+  });
+
+  route('PUT', '/api/sales/customers/:id/geo', async (req, res, p) => {
+    const u = currentUser(req); if (!u || u.role !== 'sales') return fail(res, '无业务员权限', 401);
+    const c = userOf(p.id);
+    if (!c || c.role !== 'user' || c.salesId !== u.id) return fail(res, '只能给本人负责的客户定位', 403);
+    const b = await readBody(req).catch(() => ({}));
+    const lat = Number(b.lat), lng = Number(b.lng);
+    if (!validCoord(lat, lng)) return fail(res, '坐标无效', 400);
+    c.lat = Number(lat.toFixed(6)); c.lng = Number(lng.toFixed(6));
+    c.geoSrc = b.src === 'manual' ? 'manual' : 'gps';
+    c.geoAccuracy = Number(b.accuracy) || null;
+    c.geoAt = nowStr(); c.geoLabel = ''; c.geoUpdatedBy = u.name || '';
+    save(); ok(res, { geo: { lat: c.lat, lng: c.lng, src: c.geoSrc, precision: geoPrecisionOf(c) } });
+  });
+
+  route('PUT', '/api/admin/customers/:id/geo', async (req, res, p) => {
+    const admin = adminGuard(req, res); if (!admin) return;
+    const c = userOf(p.id);
+    if (!c || c.role !== 'user') return fail(res, '客户不存在', 404);
+    const b = await readBody(req).catch(() => ({}));
+    const lat = Number(b.lat), lng = Number(b.lng);
+    if (!validCoord(lat, lng)) return fail(res, '坐标无效', 400);
+    c.lat = Number(lat.toFixed(6)); c.lng = Number(lng.toFixed(6));
+    c.geoSrc = b.src === 'manual' ? 'manual' : 'gps';
+    c.geoAt = nowStr(); c.geoLabel = ''; c.geoUpdatedBy = admin.name || '管理员';
+    audit(req, 'customer.geo', `${c.name} 坐标更新为 ${c.lat},${c.lng}`);
+    save(); ok(res, { geo: { lat: c.lat, lng: c.lng, src: c.geoSrc } });
+  });
+
+  route('GET', '/api/admin/radar/coverage', (req, res) => {
+    if (!adminGuard(req, res)) return;
+    const all = customers();
+    const bySrc = { gps: [], manual: [], region: [], none: [] };
+    all.forEach(c => {
+      const g = geoOf(c);
+      const k = !g ? 'none' : (c.geoSrc === 'gps' ? 'gps' : (c.geoSrc === 'region' ? 'region' : 'manual'));
+      bySrc[k].push({ id: c.id, name: c.name, company: c.company || '', region: c.region || '', salesName: (db.users.find(x => x.id === c.salesId) || {}).name || '未分配' });
+    });
+    const rate = all.length ? Math.round((all.length - bySrc.none.length) / all.length * 1000) / 10 : 0;
+    ok(res, {
+      total: all.length, rate,
+      gps: bySrc.gps.length, manual: bySrc.manual.length, region: bySrc.region.length, none: bySrc.none.length,
+      pending: bySrc.none.concat(bySrc.region).slice(0, 20)
+    });
+  });
 
   /* 对外暴露给 server.js 使用 */
   HOOKS.flushArrivalNotices = flushArrivalNotices;

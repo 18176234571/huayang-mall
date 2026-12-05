@@ -49,3 +49,57 @@
 .pay-tab.on{border-color:#0f6b57;background:#f3faf7;box-shadow:0 0 0 1px #0f6b57 inset}
 .pay-tab.on b{color:#0f6b57}
 .pay-hint{font-size:11.5px;color:#7d8b85;margin:8px 0 14px}
+
+/* 业务雷达 */
+.radar-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.radar-seg{display:inline-flex;background:#eff4f1;border-radius:9px;padding:3px}
+.radar-seg button{border:0;background:transparent;font:inherit;font-size:12px;color:#5b6a63;padding:6px 12px;border-radius:7px;cursor:pointer}
+.radar-seg button.on{background:#fff;color:#0f6b57;font-weight:600;box-shadow:0 1px 4px rgba(16,54,44,.1)}
+.radar-loc{display:flex;align-items:center;gap:10px;background:#f4f9f6;border:1px solid #e2efe8;border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:12.5px;color:#3f4f48}
+.radar-loc .dot{width:8px;height:8px;border-radius:50%;background:#2f9a7d;box-shadow:0 0 0 4px rgba(47,154,125,.15);flex:none}
+.radar-loc .dot.off{background:#c0392b;box-shadow:0 0 0 4px rgba(192,57,43,.14)}
+.radar-loc b{color:#16241f}
+.radar-grid{display:grid;grid-template-columns:340px 1fr;gap:14px;align-items:start}
+.radar-canvas{position:relative;padding:10px}
+.radar-canvas svg{width:100%;height:auto;display:block}
+.radar-legend{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:6px;font-size:11.5px;color:#7d8b85}
+.radar-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:1px}
+.radar-list .row-d{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #f1f4f2}
+.radar-list .row-d:last-child{border-bottom:0}
+.dist{flex:none;width:60px;text-align:center}
+.dist b{display:block;font-size:16px;color:#0f6b57;font-family:"DIN Alternate",Arial;line-height:1.1}
+.dist small{font-size:10.5px;color:#93a09a}
+.radar-info{flex:1;min-width:0}
+.radar-info .nm{font-size:13.5px;font-weight:600;color:#16241f}
+.radar-info .nm em{font-style:normal;font-size:10.5px;color:#0f6b57;background:#eaf5f0;border-radius:4px;padding:1px 5px;margin-left:6px;font-weight:500}
+.radar-info .nm em.other{color:#8a5b10;background:#fdf3dd}
+.radar-info .nm em.est{color:#7d8b85;background:#f2f4f3}
+.radar-info p{font-size:12px;color:#6b7a73;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.radar-acts{flex:none;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.sug-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px dashed #eef2f0;font-size:12.5px}
+.sug-item:last-child{border-bottom:0}
+.sug-item .r{flex:1;color:#5b6a63;min-width:0}
+.sug-item .r b{color:#16241f;font-size:13px;display:block}
+.sug-item .r span{font-size:11.5px}
+@media (max-width:980px){.radar-grid{grid-template-columns:1fr}.radar-acts{flex-wrap:nowrap}}
+@media (max-width:600px){.radar-list .row-d{flex-wrap:wrap}.radar-acts{width:100%;justify-content:flex-start;margin-top:6px}}
+
+/* 业务员端移动端：侧边栏收成顶部可横滑菜单（原来整块竖排占满首屏） */
+@media (max-width:820px){
+  .shell{display:block}
+  .sidebar{position:static;width:auto;min-height:auto;flex-direction:column;padding:0}
+  .side-brand{padding:12px 14px 10px}
+  .side-brand small{display:none}
+  .side-brand b{font-size:14px}
+  .side-nav{flex:none;display:flex;flex-direction:row;overflow-x:auto;gap:6px;padding:0 12px 10px;-webkit-overflow-scrolling:touch}
+  .side-nav a{margin:0;white-space:nowrap;padding:8px 12px;font-size:12.5px;flex:none}
+  .side-nav a.on{box-shadow:inset 0 -2px 0 var(--gold)}
+  .side-nav a .ico{width:16px;font-size:13px}
+  .side-foot{display:none}
+  .content{margin-left:0}
+  .content-top{padding:14px 16px}
+  .content-top h1{font-size:17px}
+  .content-top p{font-size:11.5px}
+  .page{padding:14px 12px}
+  .radar-canvas{max-width:420px;margin:0 auto}
+}

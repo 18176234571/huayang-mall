@@ -1553,6 +1553,7 @@ async function renderSales(page) {
   const d = await api('/api/admin/sales');
   S.cache.adminSales = d.list;
   const members = (await api('/api/admin/users')).list.filter(u => u.role === 'user');
+  const cov = await api('/api/admin/radar/coverage').catch(() => null);
   const monthAmount = d.list.reduce((s, x) => s + x.monthAmount, 0);
   const unassigned = members.filter(u => !u.salesId).length;
   if (tab === 'team') {
@@ -1577,19 +1578,27 @@ async function renderSales(page) {
     return;
   }
   page.innerHTML = setTabs('sales', SALES_TABS, 'customers') + `
-    <div class="toolbar"><span class="muted" style="font-size:12.5px">共 ${members.length} 个客户，${unassigned} 个未分配</span><span class="grow"></span><span class="muted" style="font-size:12.5px">选择业务员后立即保存归属</span></div>
+    <div class="stat-strip">
+      <span>客户账号 <b>${members.length}</b></span>
+      <span>已定位 <b class="good">${cov ? Math.round((cov.total - cov.none) / Math.max(1, cov.total) * 1000) / 10 : 0}%</b></span>
+      <span>到店精确定位 <b>${cov ? cov.gps : 0}</b></span>
+      <span>区级估算 <b>${cov ? cov.region : 0}</b></span>
+      <span>未定位 <b>${cov ? cov.none : 0}</b></span>
+    </div>
+    <div class="toolbar"><span class="muted" style="font-size:12.5px">共 ${members.length} 个客户，${unassigned} 个未分配</span><span class="grow"></span><span class="muted" style="font-size:12.5px">坐标供业务员「客户雷达」就近排序，点「定位」可修正</span></div>
     <div class="panel" style="padding:0;overflow:hidden">
-      <table><thead><tr><th>客户</th><th>手机号</th><th>单位 / 许可证</th><th>累计消费</th><th>归属业务员</th></tr></thead>
+      <table><thead><tr><th>客户</th><th>手机号</th><th>单位 / 许可证</th><th>累计消费</th><th>坐标</th><th>归属业务员</th></tr></thead>
       <tbody>${members.map(u => `<tr>
         <td><b>${esc(u.name)}</b><br><small class="muted">${u.orderCount} 单 · 积分 ${u.points}</small></td>
         <td>${u.phone}</td>
         <td>${esc(u.company || '-')}<br><small class="muted">${esc(u.licenseNo || '未登记许可证')}</small></td>
         <td class="price">${money(u.amount)}</td>
+        <td>${u.lat != null ? (u.geoSrc === 'gps' ? '<span class="badge b-green">精确</span>' : (u.geoSrc === 'region' ? '<span class="badge b-gray">估算</span>' : '<span class="badge b-blue">手工</span>')) : '<span class="badge b-gold">未定位</span>'}<br><button class="btn btn-sm btn-ghost" style="margin-top:6px" onclick="openGeo('${u.id}')">定位</button></td>
         <td><select onchange="assignCustomer('${u.id}',this.value)" style="height:34px;border:1px solid #e6eae7;border-radius:8px;padding:0 8px;background:#fff">
           <option value="">未分配</option>
           ${d.list.map(s => `<option value="${s.id}" ${u.salesId === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
         </select></td>
-      </tr>`).join('') || '<tr><td colspan="5"><div class="empty">暂无客户账号</div></td></tr>'}</tbody></table>
+      </tr>`).join('') || '<tr><td colspan="6"><div class="empty">暂无客户账号</div></td></tr>'}</tbody></table>
     </div>`;
 }
 
@@ -1635,6 +1644,35 @@ window.toggleSales = async (id, active) => {
 
 window.assignCustomer = async (id, salesId) => {
   try { await api('/api/admin/customers/' + id + '/assign', { method: 'POST', body: { salesId } }); toast(salesId ? '客户归属已更新' : '已取消归属'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+
+/* 客户坐标：给业务雷达提供就近排序的基准点 */
+window.openGeo = id => {
+  const u = (S.cache.members || []).find(x => x.id === id);
+  if (!u) return;
+  openModal(`<h3>客户坐标</h3>
+    <p class="muted" style="margin-bottom:14px">${esc(u.name)} · ${esc(u.company || '未填写单位')}<br>${esc(u.region || '未填区域')} ${esc(u.detail || '')}</p>
+    <div class="row2">
+      <div class="field"><label>纬度 lat</label><input id="geoLat" value="${u.lat != null ? Number(u.lat).toFixed(6) : ''}" placeholder="21.270700"></div>
+      <div class="field"><label>经度 lng</label><input id="geoLng" value="${u.lng != null ? Number(u.lng).toFixed(6) : ''}" placeholder="110.365600"></div>
+    </div>
+    <p class="muted" style="font-size:12px">当前来源：${u.lat != null ? (u.geoSrc === 'gps' ? '业务员到店 GPS（精确）' : (u.geoSrc === 'region' ? '按区域估算（区级，±3 公里）' : '手工录入')) : '未定位，雷达里看不到该客户'}</p>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn btn-ghost" onclick="geoUseHere()">用我这台电脑的位置</button>
+      <button class="btn btn-primary" onclick="saveGeo('${u.id}')">保存坐标</button>
+    </div>`);
+};
+window.geoUseHere = () => {
+  if (!navigator.geolocation) return toast('当前浏览器不支持定位');
+  navigator.geolocation.getCurrentPosition(
+    p => { $('#geoLat').value = p.coords.latitude.toFixed(6); $('#geoLng').value = p.coords.longitude.toFixed(6); toast(`已取本机位置，精度 ±${Math.round(p.coords.accuracy)} 米`); },
+    () => toast('定位失败或权限被拒绝'));
+};
+window.saveGeo = async id => {
+  const lat = Number($('#geoLat').value), lng = Number($('#geoLng').value);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return toast('请填写有效经纬度');
+  try { await api('/api/admin/customers/' + id + '/geo', { method: 'PUT', body: { lat, lng, src: 'manual' } }); closeModal(); toast('坐标已保存'); renderPage(); }
   catch (e) { toast(e.message); }
 };
 
