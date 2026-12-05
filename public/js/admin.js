@@ -1627,7 +1627,8 @@ window.assignCustomer = async (id, salesId) => {
 
 /* ---------------- 店铺设置 ---------------- */
 async function renderSettings(page) {
-  const [d, payRes] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null)]);
+  const [d, payRes, erpRes] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null), api('/api/admin/integration').catch(() => null)]);
+  const erp = erpRes && erpRes.key ? erpRes : null;
   const pay = (payRes && payRes.pay) || { wechat: {}, alipay: {}, mode: 'mock', rechargeEnabled: true, rechargeMax: 50000 };
   page.innerHTML = `
     <div class="grid-2" style="grid-template-columns:1fr 1fr">
@@ -1679,6 +1680,27 @@ async function renderSettings(page) {
       <p class="muted" style="font-size:12px;margin:2px 0 12px">AppSecret 保存后不再回显；填了 AppID 才视为该通道已开通，未开通时前台支付与绑定走模拟流程并明确标注。真实收款还需在微信支付/支付宝后台配置回调域名。</p>
       <button class="btn btn-primary" onclick="savePay()">保存支付配置</button>
     </div>
+    ${erp ? `
+    <div class="panel mt16" style="max-width:760px">
+      <div class="panel-head"><h3>ERP 数据对接</h3><span class="sub">合汇世纪 · 本地程序主动推送</span></div>
+      <div class="stat-strip" style="margin-bottom:14px">
+        <span>待回传订单 <b>${erp.pending}</b></span>
+        <span>未绑定 ERP 编码商品 <b>${erp.noErpCode}</b></span>
+        <span>商品同步 <b>${erp.lastSync.products ? new Date(erp.lastSync.products).toLocaleString('zh-CN') : '未同步'}</b></span>
+        <span>库存同步 <b>${erp.lastSync.stock ? new Date(erp.lastSync.stock).toLocaleString('zh-CN') : '未同步'}</b></span>
+      </div>
+      <div class="field"><label>接口地址（本地程序连这个域名）</label><input id="erpBase" value="${esc(erp.baseUrl)}" readonly></div>
+      <div class="field"><label>对接密钥（请求头 X-Integration-Key）</label>
+        <div style="display:flex;gap:8px">
+          <input id="erpKey" value="${esc(erp.key)}" readonly>
+          <button class="btn btn-ghost" onclick="copyErpKey()">复制</button>
+          <button class="btn btn-danger" onclick="resetErpKey()">重置</button>
+        </div>
+      </div>
+      <p class="muted" style="font-size:12px;margin:2px 0 12px">重置后旧密钥立即失效，需同步更新本地 sync.ps1 的 -Key。接口：/api/integration/health、/products/upsert、/stock/sync、/orders/pending、/orders/:no/ack。</p>
+      <table style="font-size:12.5px"><thead><tr><th>时间</th><th>类型</th><th>内容</th><th style="text-align:right">条数</th></tr></thead>
+      <tbody>${(erp.log || []).length ? erp.log.map(l => `<tr><td class="muted">${new Date(l.time).toLocaleString('zh-CN')}</td><td><span class="badge b-gray">${l.type}</span></td><td>${esc(l.detail)}</td><td style="text-align:right">${l.count || '-'}</td></tr>`).join('') : '<tr><td colspan="4"><div class="empty">还没有同步记录</div></td></tr>'}</tbody></table>
+    </div>` : ''}
     <div class="panel mt16" style="max-width:560px">
       <div class="panel-head"><h3>数据备份</h3><span class="sub">换服务器 / 挂持久卷前后搬数据</span></div>
       <p class="muted" style="font-size:12px;margin:2px 0 12px">整库是一个 JSON 文件，含商品、订单、客户、排班等；图片在 base64 模式下也在这个文件里。恢复会覆盖当前全部数据，系统会先自动存一份 .bak。</p>
@@ -1702,6 +1724,16 @@ async function renderSettings(page) {
   $('#orgName').addEventListener('input', orgPreview);
   $('#orgLicense').addEventListener('input', orgPreview);
 }
+window.copyErpKey = async () => {
+  const v = $('#erpKey').value;
+  try { await navigator.clipboard.writeText(v); toast('密钥已复制'); }
+  catch (e) { $('#erpKey').select(); document.execCommand('copy'); toast('密钥已复制'); }
+};
+window.resetErpKey = async () => {
+  if (!confirm('重置后旧密钥立即失效，本地同步程序会失败，确定继续？')) return;
+  try { const r = await api('/api/admin/integration/reset', { method: 'POST' }); $('#erpKey').value = r.key; toast('已生成新密钥'); }
+  catch (e) { toast(e.message); }
+};
 window.savePassword = async () => {
   const oldPassword = $('#pwdOld').value, newPassword = $('#pwdNew').value, again = $('#pwdNew2').value;
   if (newPassword !== again) return toast('两次输入的新密码不一致');

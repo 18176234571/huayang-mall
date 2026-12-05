@@ -376,6 +376,19 @@ db.users.forEach(u => {
 });
 if (opsDirty) save();
 
+/* ------------------------------------------------------------------ ERP 对接（合汇世纪） */
+if (!db.integration || typeof db.integration !== 'object') { db.integration = {}; opsDirty = true; }
+if (typeof db.integration.key !== 'string' || db.integration.key.length < 16) {
+  db.integration.key = crypto.randomBytes(16).toString('hex');
+  db.integration.createdAt = new Date().toISOString();
+  opsDirty = true;
+}
+if (!db.integration.lastSync || typeof db.integration.lastSync !== 'object') { db.integration.lastSync = {}; opsDirty = true; }
+if (!Array.isArray(db.integration.log)) { db.integration.log = []; opsDirty = true; }
+db.products.forEach(p => { if (p.erpCode === undefined) { p.erpCode = ''; opsDirty = true; } });
+db.users.forEach(u => { if (u.erpCode === undefined) { u.erpCode = ''; opsDirty = true; } });
+if (opsDirty) save();
+
 const MENU_KEYS = ['dashboard', 'products', 'orders', 'dispatch', 'inventory', 'marketing', 'members', 'sales', 'settings', 'system'];
 const PATH_MENU = [
   [/^\/api\/admin\/overview/, 'dashboard'],
@@ -387,7 +400,7 @@ const PATH_MENU = [
   [/^\/api\/admin\/(promotions|bundles|coupons|funds)/, 'marketing'],
   [/^\/api\/admin\/users/, 'members'],
   [/^\/api\/admin\/(sales|customers)/, 'sales'],
-  [/^\/api\/admin\/(settings|pay|backup|restore)/, 'settings'],
+  [/^\/api\/admin\/(settings|pay|backup|restore|integration)/, 'settings'],
   [/^\/api\/admin\/accounts/, 'system']
 ];
 function menuOfPath(path) {
@@ -3358,6 +3371,243 @@ route('PUT', '/api/admin/settings', async (req, res) => {
   if (Array.isArray(b.banners)) db.banners = b.banners;
   audit(req, 'settings.update', `更新店铺设置${Array.isArray(b.banners) ? '与首页轮播' : ''}`);
   save(); ok(res, { settings: db.settings, banners: db.banners });
+});
+
+/* ------------------------------------------------------------------ ERP 对接（合汇世纪） */
+/* 对接密钥存在库里，后台「店铺设置 → ERP 数据对接」可复制与重置；本地程序用 X-Integration-Key 调用 */
+function integrationKey() { return String((db.integration || {}).key || ''); }
+function keyMatches(got) {
+  const k = integrationKey();
+  if (!k || typeof got !== 'string' || got.length !== k.length) return false;
+  let diff = 0;
+  for (let i = 0; i < k.length; i++) diff |= (k.charCodeAt(i) ^ got.charCodeAt(i));
+  return diff === 0;
+}
+function integrationDenied(req, res) {
+  if (keyMatches(String(req.headers['x-integration-key'] || ''))) return false;
+  fail(res, '对接密钥无效：请在请求头带 X-Integration-Key', 401);
+  return true;
+}
+function integrationTouch(type, detail, extra) {
+  const it = db.integration;
+  it.lastSync = it.lastSync || {};
+  it.lastSync[type] = new Date().toISOString();
+  it.log.unshift(Object.assign({ time: it.lastSync[type], type, detail }, extra || {}));
+  if (it.log.length > 300) it.log.length = 300;
+  save();
+}
+function erpCatId(name) {
+  const n = String(name || '').trim();
+  if (!n) return 'c1';
+  const hit = db.categories.find(c => c.name === n || c.id === n);
+  return hit ? hit.id : 'c1';
+}
+function erpCodeOf(v) { return String(v == null ? '' : v).trim(); }
+function erpCodeValid(code) { return /^[A-Za-z0-9_.-]{1,40}$/.test(code); }
+function productByErpCode(code) { return db.products.find(p => p.erpCode && p.erpCode === code); }
+
+/** 商品主数据 upsert：按 ERP 商品编码匹配，缺则新建；只碰价格/成本/档案，不碰库存与批次 */
+function upsertErpProduct(raw) {
+  const code = erpCodeOf(raw.erpCode);
+  const name = String(raw.name || '').trim();
+  if (!code) return { error: '缺少 erpCode' };
+  if (!erpCodeValid(code)) return { error: `erpCode 不合法：${code}` };
+  if (!name) return { error: `${code} 缺少商品名称` };
+  if (name.length > 60) return { error: `${code} 商品名称超过 60 字` };
+  const price = Number(raw.price);
+  if (!Number.isFinite(price) || price < 0) return { error: `${code} 售价不合法` };
+  const costIn = raw.cost == null || raw.cost === '' ? null : Number(raw.cost);
+  const market = Number(raw.marketPrice);
+  const specName = String(raw.spec || raw.specName || '默认规格').trim().slice(0, 60) || '默认规格';
+  let p = productByErpCode(code);
+  let created = false;
+  if (!p) {
+    p = {
+      id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
+      name, sub: String(raw.sub || '').slice(0, 60), catId: erpCatId(raw.category),
+      brand: String(raw.brand || '华阳严选'), price,
+      marketPrice: Number.isFinite(market) && market > 0 ? market : price,
+      cost: costIn == null || !Number.isFinite(costIn) ? Math.round(price * 0.72 * 100) / 100 : Math.round(costIn * 100) / 100,
+      stock: 0, sales: 0, img: String(raw.img || '/images/p1.jpg'),
+      tags: [], status: raw.status === 'off' ? 'off' : 'on',
+      specs: [], params: [], detail: [], erpCode: code, createdAt: new Date().toISOString()
+    };
+    db.products.push(p);
+    created = true;
+  } else {
+    p.name = name;
+    p.catId = erpCatId(raw.category) || p.catId;
+    p.price = price;
+    if (Number.isFinite(market) && market > 0) p.marketPrice = market;
+    if (raw.status === 'off' || raw.status === 'on') p.status = raw.status;
+  }
+  if (costIn != null && Number.isFinite(costIn) && costIn >= 0) {
+    const c = Math.round(costIn * 100) / 100;
+    if (Number(p.cost) !== c) { p.cost = c; p.costUpdatedAt = new Date().toISOString(); }
+  }
+  ['approvalNo', 'manufacturer', 'barcode', 'unit'].forEach(f => {
+    if (raw[f] == null) return;
+    const v = String(raw[f]).trim().slice(0, 80);
+    if (v) p[f] = v;
+  });
+  let spec = p.specs.find(s => s.name === specName);
+  let specAdded = false;
+  if (!spec) { spec = { name: specName, price, stock: 0, batches: [] }; p.specs.push(spec); specAdded = true; }
+  spec.price = price;
+  return { product: p, created, specAdded };
+}
+
+route('GET', '/api/integration/health', (req, res) => {
+  if (integrationDenied(req, res)) return;
+  ok(res, {
+    time: new Date().toISOString(),
+    products: db.products.length,
+    withErpCode: db.products.filter(p => p.erpCode).length,
+    batches: db.products.reduce((s, p) => s + p.specs.reduce((t, sp) => t + (sp.batches || []).length, 0), 0),
+    pendingOrders: db.orders.filter(o => o.status !== 'pending' && o.status !== 'cancelled' && !o.erpAckAt).length,
+    lastSync: (db.integration || {}).lastSync || {}
+  });
+});
+
+route('POST', '/api/integration/products/upsert', async (req, res) => {
+  if (integrationDenied(req, res)) return;
+  const b = await readBody(req);
+  const items = Array.isArray(b.items) ? b.items : [];
+  if (!items.length) return fail(res, 'items 不能为空');
+  if (items.length > 500) return fail(res, '单次最多 500 条，请分批');
+  const out = { created: 0, updated: 0, specsAdded: 0, errors: [] };
+  items.forEach(raw => {
+    const r = upsertErpProduct(raw || {});
+    if (r.error) { out.errors.push(r.error); return; }
+    if (r.created) out.created += 1; else out.updated += 1;
+    if (r.specAdded) out.specsAdded += 1;
+  });
+  db.products.forEach(p => { if (Array.isArray(p.specs)) recalcProductStock(p); });
+  integrationTouch('products', `商品 upsert：新增 ${out.created}、更新 ${out.updated}、失败 ${out.errors.length}`, { count: items.length });
+  ok(res, out);
+});
+
+/* 批次库存覆盖：同一 (erpCode, 规格) 的批次以本次 payload 为准，数量为 0 即下架该批次 */
+route('POST', '/api/integration/stock/sync', async (req, res) => {
+  if (integrationDenied(req, res)) return;
+  const b = await readBody(req);
+  const items = Array.isArray(b.items) ? b.items : [];
+  if (!items.length) return fail(res, 'items 不能为空');
+  if (items.length > 2000) return fail(res, '单次最多 2000 条，请分批');
+  const groups = new Map();
+  const errors = [];
+  items.forEach((raw, idx) => {
+    const line = `第 ${idx + 1} 行`;
+    const code = erpCodeOf(raw.erpCode);
+    const p = productByErpCode(code);
+    if (!p) { errors.push(`${line}：erpCode ${code || '(空)'} 未建档，请先同步商品`); return; }
+    const qty = Number(raw.qty);
+    if (!Number.isFinite(qty) || qty < 0) { errors.push(`${line}：数量不合法`); return; }
+    const expire = String(raw.expireDate || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(expire)) { errors.push(`${line}：有效期格式应为 YYYY-MM-DD`); return; }
+    const specName = String(raw.spec || '').trim();
+    const spec = specName ? p.specs.find(s => s.name === specName) : (p.specs.length === 1 ? p.specs[0] : null);
+    if (!spec) { errors.push(`${line}：${p.name} 找不到规格「${specName || '(未指定)'}」`); return; }
+    const key = p.id + '|' + spec.name;
+    if (!groups.has(key)) groups.set(key, { product: p, spec, rows: [] });
+    groups.get(key).rows.push({
+      batchNo: String(raw.batchNo || '').trim().slice(0, 40) || 'ERP',
+      prodDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.prodDate || '').slice(0, 10)) ? String(raw.prodDate).slice(0, 10) : '',
+      expireDate: expire,
+      qty: Math.round(qty * 100) / 100
+    });
+  });
+  let specs = 0, batches = 0;
+  groups.forEach(({ product, spec, rows }) => {
+    const old = new Map((spec.batches || []).map(x => [x.batchNo, x]));
+    const next = [];
+    rows.forEach(r => {
+      if (r.qty <= 0) return;
+      const prev = old.get(r.batchNo);
+      next.push({
+        id: (prev && prev.id) || batchId(),
+        batchNo: r.batchNo,
+        prodDate: r.prodDate || (prev && prev.prodDate) || dayText(Date.now() - 180 * DAY_MS),
+        expireDate: r.expireDate,
+        qty: r.qty,
+        createdAt: (prev && prev.createdAt) || new Date().toISOString(),
+        source: 'erp'
+      });
+    });
+    spec.batches = next;
+    recalcSpecStock(spec);
+    specs += 1;
+    batches += next.length;
+  });
+  db.products.forEach(p => { if (Array.isArray(p.specs)) recalcProductStock(p); });
+  integrationTouch('stock', `批次库存同步：${specs} 个规格 / ${batches} 个批次，失败 ${errors.length}`, { count: items.length });
+  ok(res, { specs, batches, errors });
+});
+
+function erpOrderView(o) {
+  const u = db.users.find(x => x.id === o.userId) || {};
+  return {
+    orderNo: o.orderNo, createdAt: o.createdAt, pay: o.pay, freight: o.freight, discount: o.discount,
+    paymentMethod: o.paymentMethod, payChannelText: o.payChannelText || '',
+    customer: { erpCode: u.erpCode || '', name: u.name || '', company: u.company || '', phone: u.phone || '', licenseNo: u.licenseNo || '' },
+    salesName: o.salesName || '', remark: o.remark || '',
+    items: (o.items || []).map(it => {
+      const p = db.products.find(x => x.id === it.productId);
+      return {
+        erpCode: (p && p.erpCode) || '', name: it.name, spec: it.spec, qty: it.qty,
+        price: it.price, amount: round(Number(it.price) * Number(it.qty)),
+        cost: Number(it.cost != null ? it.cost : ((p && p.cost) || 0)),
+        batchNo: (it.allocs || []).map(a => a.batchNo).join(','),
+        expireDate: (it.allocs || []).map(a => a.expireDate).join(',')
+      };
+    })
+  };
+}
+
+route('GET', '/api/integration/orders/pending', (req, res, p, query) => {
+  if (integrationDenied(req, res)) return;
+  const limit = Math.min(200, Math.max(1, Number(query.limit || 50) || 50));
+  const all = db.orders
+    .filter(o => o.status !== 'pending' && o.status !== 'cancelled' && !o.erpAckAt)
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  ok(res, { total: all.length, list: all.slice(0, limit).map(erpOrderView) });
+});
+
+route('POST', '/api/integration/orders/:no/ack', async (req, res, p) => {
+  if (integrationDenied(req, res)) return;
+  const order = db.orders.find(o => o.orderNo === p.no || o.id === p.no);
+  if (!order) return fail(res, '订单不存在', 404);
+  const b = await readBody(req);
+  const erpNo = String(b.erpOrderNo || '').trim().slice(0, 40);
+  if (!erpNo) return fail(res, '请提供 erpOrderNo（ERP 生成的单据号）');
+  order.erpOrderNo = erpNo;
+  order.erpAckAt = new Date().toISOString();
+  save();
+  ok(res, { orderNo: order.orderNo, erpOrderNo: erpNo, ackAt: order.erpAckAt });
+});
+
+route('GET', '/api/admin/integration', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const it = db.integration;
+  const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim() || 'https';
+  ok(res, {
+    key: it.key,
+    createdAt: it.createdAt || null,
+    lastSync: it.lastSync || {},
+    log: (it.log || []).slice(0, 30),
+    pending: db.orders.filter(o => o.status !== 'pending' && o.status !== 'cancelled' && !o.erpAckAt).length,
+    noErpCode: db.products.filter(p => !p.erpCode).length,
+    baseUrl: `${proto}://${req.headers.host || ''}`
+  });
+});
+
+route('POST', '/api/admin/integration/reset', (req, res) => {
+  const me = adminGuard(req, res);
+  if (!me) return;
+  db.integration.key = crypto.randomBytes(16).toString('hex');
+  audit(req, 'integration.reset', '重置 ERP 对接密钥', me);
+  save();
+  ok(res, { key: db.integration.key });
 });
 
 /* ---- 支付与登录配置（密钥永不回显明文） ---- */
