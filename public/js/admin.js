@@ -188,19 +188,22 @@ async function renderDashboard(page) {
     <div class="grid-2" style="grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);align-items:start">
       <div class="panel">
         <div class="panel-head"><h3>销售与毛利趋势</h3><span class="sub">${ins.range.days <= 31 ? '按日' : '按月'} · 柱高为销售额</span></div>
-        <div class="chart">
-          ${ins.trend.map(x => `<div class="bar-wrap" title="销售额 ${x.sales} 元 / 毛利 ${x.gross} 元">
+        <div class="chart" style="height:250px">
+          ${ins.trend.map((x, i) => `<div class="bar-wrap" title="销售额 ${x.sales} 元 / 毛利 ${x.gross} 元">
             <div class="bar" style="height:${Math.max(2, Math.round(x.sales / maxSales * 100))}%"><span class="val">${x.sales ? Math.round(x.sales) : ''}</span></div>
-            <span class="day">${x.label}</span></div>`).join('') || '<div class="empty">区间内暂无订单</div>'}
+            <span class="day">${(i % (ins.trend.length > 12 ? 3 : 1) === 0 || i === ins.trend.length - 1) ? x.label : ''}</span></div>`).join('') || '<div class="empty">区间内暂无订单</div>'}
         </div>
         <div class="trend-foot">毛利合计 <b>${money(k.gross)}</b> · 日均销售 <b>${money(ins.range.days ? k.sales / ins.range.days : 0)}</b></div>
       </div>
       <div class="panel">
         <div class="panel-head"><h3>品类结构与毛利</h3></div>
-        <div class="donut">
-          ${ins.cats.map((x, i) => `<div class="donut-row"><span class="dot" style="background:${catColors[i % 6]}"></span><span class="name">${esc(x.name)}</span><span class="val">${money(x.amount)} <small class="muted">毛利 ${money(x.gross)}</small></span></div>
-            <div class="progress" style="grid-column:1/-1"><i style="width:${Math.round(x.amount / catMax * 100)}%;background:${catColors[i % 6]}"></i></div>`).join('')}
-        </div>
+        <table><thead><tr><th>品类</th><th>销售额</th><th>毛利</th><th>占比</th></tr></thead>
+        <tbody>${ins.cats.map((x, i) => `<tr>
+          <td><span class="dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:${catColors[i % 6]}"></span>${esc(x.name)}</td>
+          <td class="price">${money(x.amount)}</td>
+          <td>${money(x.gross)}</td>
+          <td style="min-width:72px"><div class="progress" style="margin:0"><i style="width:${Math.round(x.amount / catMax * 100)}%;background:${catColors[i % 6]}"></i></div></td>
+        </tr>`).join('') || '<tr><td colspan="4"><div class="empty">区间内暂无销售</div></td></tr>'}</tbody></table>
       </div>
     </div>
 
