@@ -1938,6 +1938,8 @@ async function renderDispatch(page) {
       <button class="btn btn-sm btn-ghost" onclick="renderPage()">刷新</button>
       <span class="grow"></span>
       <button class="btn btn-sm btn-ghost" onclick="autoRoute()">🧭 自动排线</button>
+      <button class="btn btn-sm btn-ghost" onclick="optimizeRoute()">📍 按坐标排线</button>
+      <button class="btn btn-sm btn-ghost" onclick="openDepot()">🏭 仓库起点</button>
       <button class="btn btn-sm btn-primary" onclick="openAssign(${JSON.stringify(sel).replace(/"/g, '&quot;')})">批量派单${sel.length ? `（${sel.length}）` : ''}</button>
     </div>
     <div class="kpi-grid k5">
@@ -2085,6 +2087,88 @@ window.autoRoute = async () => {
     const r = await api('/api/admin/dispatch/route/auto', { method: 'POST', body });
     const n = r.routes.reduce((s, x) => s + x.count, 0);
     toast(`已为 ${r.routes.length} 位司机排出 ${n} 个站点`);
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+/* 按坐标排线：最近邻 + 2-opt，起点仓库，按实际坐标压缩里程 */
+window.optimizeRoute = async () => {
+  const body = { date: S.cache.dDay || todayStr() };
+  if (S.cache.dDriver) body.driverId = S.cache.dDriver;
+  try {
+    const r = await api('/api/admin/dispatch/route/optimize', { method: 'POST', body });
+    S.cache.optRoute = r.routes;
+    const tot = r.routes.reduce((s, x) => s + x.after.roadKm, 0);
+    toast(`已按坐标排 ${r.routes.length} 位司机，合计约 ${tot} km`);
+    openOptResult(r.routes);
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+function openOptResult(routes) {
+  const et = m => (m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m} 分钟`);
+  const items = routes.map(x => {
+    const save = Math.round((x.before.roadKm - x.after.roadKm) * 10) / 10;
+    return `<div class="opt-item">
+      <div class="opt-head">
+        <b>${esc(x.driverName)}</b>
+        ${x.vehicle ? `<span class="muted">${esc(x.vehicle)}</span>` : ''}
+        ${x.after.unmapped ? `<span class="badge b-gold">${x.after.unmapped} 站无坐标</span>` : '<span class="badge b-green">全部有坐标</span>'}
+      </div>
+      <div class="opt-nums">${x.count} 站 · ${x.before.roadKm} km → <b>${x.after.roadKm} km</b>
+        ${save > 0 ? `<span style="color:#0f6b57">省 ${save} km</span>` : '<span class="muted">已是最短</span>'}
+        <span class="muted">约 ${et(x.after.etaMin)}</span></div>
+      <div class="opt-path">${x.stops.map(s => `${s.seq}. ${esc(s.customer || s.orderNo)}`).join(' → ')}</div>
+    </div>`;
+  }).join('');
+  openModal(`<h3>按坐标排线结果</h3>
+    ${items}
+    <div class="muted" style="margin-top:12px;font-size:12px;line-height:1.7">里程为直线距离 × 1.35 的估算口径，起点是仓库；司机端「路线图」会按新站序刷新。</div>
+    <button class="btn btn-primary" onclick="closeModal()">知道了</button>
+  `);
+}
+/* 仓库起点：司机路线图的默认原点 */
+window.openDepot = async () => {
+  let d = {};
+  try {
+    const r = await api('/api/admin/settings');
+    d = (r.settings || {}).depot || {};
+  } catch (e) { toast(e.message); return; }
+  openModal(`<h3>仓库起点</h3>
+    <div class="field"><label>仓库名称</label><input id="dpName" value="${esc(d.name || '华阳药业仓库')}" placeholder="例如：华阳药业仓库"></div>
+    <div class="field"><label>地址描述（选填）</label><input id="dpAddr" value="${esc(d.address || '')}" placeholder="湛江市赤坎区…"></div>
+    <div class="row2">
+      <div class="field"><label>纬度</label><input id="dpLat" value="${d.lat != null ? d.lat : 21.2707}"></div>
+      <div class="field"><label>经度</label><input id="dpLng" value="${d.lng != null ? d.lng : 110.3590}"></div>
+    </div>
+    <div class="muted" style="font-size:12px;line-height:1.7">司机端「路线图」从这里出发算里程，选错起点整条线都会偏。</div>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn btn-ghost" style="width:auto" onclick="depotUseHere()">用我当前位置</button>
+      <span style="flex:1"></span>
+      <button class="btn btn-primary" style="width:auto" onclick="saveDepot()">保存</button>
+    </div>
+  `);
+};
+window.depotUseHere = () => {
+  if (!navigator.geolocation) return toast('当前浏览器不支持定位');
+  navigator.geolocation.getCurrentPosition(p => {
+    const lat = $('#dpLat'), lng = $('#dpLng');
+    if (lat && lng) { lat.value = p.coords.latitude.toFixed(6); lng.value = p.coords.longitude.toFixed(6); }
+    toast('已填入当前位置');
+  }, () => toast('定位失败，检查浏览器权限'), { enableHighAccuracy: true, timeout: 8000 });
+};
+window.saveDepot = async () => {
+  const body = {
+    settings: {
+      depot: {
+        name: ($('#dpName') || {}).value || '',
+        address: ($('#dpAddr') || {}).value || '',
+        lat: Number(($('#dpLat') || {}).value),
+        lng: Number(($('#dpLng') || {}).value)
+      }
+    }
+  };
+  try {
+    await api('/api/admin/settings', { method: 'PUT', body });
+    closeModal(); toast('仓库起点已保存');
     renderPage();
   } catch (e) { toast(e.message); }
 };

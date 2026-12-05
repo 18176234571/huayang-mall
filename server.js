@@ -2565,6 +2565,215 @@ function routeCandidates(driverId) {
     ['assigned', 'delivering', 'exception'].includes(deliveryStatus(o)));
 }
 
+/* ---- 交付点坐标：订单标注 > 客户档案 > 区县估算 ---- */
+function deliveryGeo(order) {
+  const g = HOOKS.geo || {};
+  const og = order.geo || {};
+  if (Number.isFinite(Number(og.lat)) && Number.isFinite(Number(og.lng)) && og.lat !== null) {
+    return { lat: Number(og.lat), lng: Number(og.lng), precision: og.src === 'gps' ? 'gps' : 'manual', label: og.label || '' };
+  }
+  const cust = db.users.find(u => u.id === order.userId);
+  if (cust && cust.lat != null && cust.lng != null && Number.isFinite(Number(cust.lat))) {
+    return {
+      lat: Number(cust.lat), lng: Number(cust.lng),
+      precision: cust.geoSrc === 'gps' ? 'gps' : (cust.geoSrc === 'region' ? 'region' : 'manual'),
+      label: cust.geoLabel || ''
+    };
+  }
+  const addr = order.address || {};
+  const guess = g.regionGeoOf ? g.regionGeoOf(String(addr.region || '') + ' ' + String(addr.detail || '')) : null;
+  if (guess) return { lat: guess.lat, lng: guess.lng, precision: 'region', label: guess.label + '（估算）' };
+  return null;
+}
+function depotGeo() {
+  const d = db.settings.depot || {};
+  const lat = Number(d.lat), lng = Number(d.lng);
+  if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng, name: d.name || '仓库' };
+  return { lat: 21.2707, lng: 110.3590, name: '仓库' };
+}
+function driverStops(driverId) {
+  return routeCandidates(driverId).slice().sort((a, b) => {
+    const sa = a.delivery.seq || 999, sb = b.delivery.seq || 999;
+    if (sa !== sb) return sa - sb;
+    return new Date(a.createdAt) - new Date(b.createdAt);
+  });
+}
+const ROAD_FACTOR = 1.35;   // 城市道路相对直线的绕行系数（未接路网 API 时用于估算里程）
+const CITY_SPEED = 22;      // 市区平均时速 km/h
+const STOP_MIN = 8;         // 每站装卸签收平均耗时
+function buildRoute(driverId, originOverride) {
+  const g = HOOKS.geo || {};
+  const dist = g.distanceM || (() => 0);
+  const origin = originOverride || depotGeo();
+  const orders = driverStops(driverId);
+  let prev = origin, cum = 0, mapped = 0;
+  const stops = orders.map((o, i) => {
+    const geo = deliveryGeo(o);
+    const addr = o.address || {};
+    const cust = db.users.find(u => u.id === o.userId) || {};
+    let legM = null;
+    if (geo) {
+      mapped++;
+      legM = dist(prev.lat, prev.lng, geo.lat, geo.lng);
+      cum += legM;
+      prev = geo;
+    }
+    return {
+      id: o.id, orderNo: o.orderNo, seq: o.delivery.seq || (i + 1), status: deliveryStatus(o),
+      customer: addr.name || cust.name || '', company: cust.company || '',
+      region: addr.region || '', detail: addr.detail || '', qty: orderPackQty(o),
+      lat: geo ? Number(geo.lat.toFixed(5)) : null,
+      lng: geo ? Number(geo.lng.toFixed(5)) : null,
+      precision: geo ? geo.precision : 'none', geoLabel: geo ? (geo.label || '') : '',
+      legM, cumM: Math.round(cum)
+    };
+  });
+  const straightKm = Math.round(cum / 100) / 10;
+  const roadKm = Math.round(straightKm * ROAD_FACTOR * 10) / 10;
+  const etaMin = Math.round(roadKm / CITY_SPEED * 60 + mapped * STOP_MIN);
+  return {
+    date: dayText(Date.now()),
+    origin: { lat: origin.lat, lng: origin.lng, name: origin.name || '仓库' },
+    stops,
+    summary: {
+      stops: stops.length, mapped, unmapped: stops.length - mapped,
+      straightKm, roadKm, etaMin,
+      factor: ROAD_FACTOR, speed: CITY_SPEED, perStopMin: STOP_MIN,
+      legend: 'roadKm = 直线里程 × 1.35（未接路网 API 时的估算口径）'
+    }
+  };
+}
+/* 站序优化：最近邻 + 2-opt，起点为仓库；无坐标的站点排最后 */
+function optimizeStops(orders) {
+  const g = HOOKS.geo || {};
+  const dist = g.distanceM || (() => 0);
+  const depot = depotGeo();
+  const pts = orders.map(o => ({ o, geo: deliveryGeo(o) }));
+  const withGeo = pts.filter(p => p.geo);
+  const noGeo = pts.filter(p => !p.geo).map(p => p.o);
+  let cur = depot;
+  const rest = withGeo.slice(), picked = [];
+  while (rest.length) {
+    let bi = 0, bd = Infinity;
+    rest.forEach((p, i) => {
+      const dd = dist(cur.lat, cur.lng, p.geo.lat, p.geo.lng);
+      if (dd < bd) { bd = dd; bi = i; }
+    });
+    cur = rest[bi].geo;
+    picked.push(rest.splice(bi, 1)[0]);
+  }
+  const path = picked.map(p => p.geo);
+  const total = arr => {
+    let s = 0, prev = depot;
+    arr.forEach(p => { s += dist(prev.lat, prev.lng, p.lat, p.lng); prev = p; });
+    return s;
+  };
+  let guard = 0, improved = path.length > 2;
+  while (improved && guard++ < 30) {
+    improved = false;
+    for (let i = 0; i < path.length - 1; i++) {
+      for (let j = i + 1; j < path.length; j++) {
+        const cand = path.slice(0, i).concat(path.slice(i, j + 1).reverse(), path.slice(j + 1));
+        if (total(cand) + 1 < total(path)) {
+          path.splice(0, path.length, ...cand);
+          improved = true;
+        }
+      }
+    }
+  }
+  /* or-opt：单点换位，补 2-opt 在开放路径上收敛不彻底的问题 */
+  let g2 = 0, imp2 = path.length > 2;
+  while (imp2 && g2++ < 20) {
+    imp2 = false;
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i];
+      const rest2 = path.slice(0, i).concat(path.slice(i + 1));
+      let bestC = null, bestCost = total(path) - 1;
+      for (let j = 0; j <= rest2.length; j++) {
+        const cand = rest2.slice(0, j).concat([node], rest2.slice(j));
+        const c = total(cand);
+        if (c < bestCost) { bestCost = c; bestC = cand; }
+      }
+      if (bestC) { path.splice(0, path.length, ...bestC); imp2 = true; }
+    }
+  }
+  const byGeo = new Map(picked.map(p => [p.geo, p.o]));
+  /* 站点不多时直接用状态压缩 DP 求精确最优（开放路径，终点自由），比启发式更稳 */
+  if (withGeo.length && withGeo.length <= 10) {
+    const geos = withGeo.map(p => p.geo);
+    const n = geos.length;
+    const full = (1 << n) - 1;
+    const dp = Array.from({ length: full + 1 }, () => new Array(n).fill(Infinity));
+    const pre = Array.from({ length: full + 1 }, () => new Array(n).fill(-1));
+    for (let i = 0; i < n; i++) dp[1 << i][i] = dist(depot.lat, depot.lng, geos[i].lat, geos[i].lng);
+    for (let mask = 1; mask <= full; mask++) {
+      for (let j = 0; j < n; j++) {
+        if (!(mask & (1 << j)) || dp[mask][j] === Infinity) continue;
+        for (let k = 0; k < n; k++) {
+          if (mask & (1 << k)) continue;
+          const nm = mask | (1 << k);
+          const c = dp[mask][j] + dist(geos[j].lat, geos[j].lng, geos[k].lat, geos[k].lng);
+          if (c < dp[nm][k]) { dp[nm][k] = c; pre[nm][k] = j; }
+        }
+      }
+    }
+    let end = 0, bestCost = Infinity;
+    for (let j = 0; j < n; j++) if (dp[full][j] < bestCost) { bestCost = dp[full][j]; end = j; }
+    const idx = [];
+    let mask = full, cur2 = end;
+    while (cur2 >= 0) { idx.push(cur2); const pj = pre[mask][cur2]; mask ^= (1 << cur2); cur2 = pj; }
+    idx.reverse();
+    return idx.map(i => withGeo[i].o).concat(noGeo);
+  }
+  return path.map(gp => byGeo.get(gp)).concat(noGeo);
+}
+
+route('GET', '/api/driver/route', (req, res, p, query) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const lat = Number(query.lat), lng = Number(query.lng);
+  const override = (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180)
+    ? { lat, lng, name: '我的位置' } : null;
+  ok(res, buildRoute(d.id, override));
+});
+
+route('POST', '/api/driver/tasks/:id/geo', async (req, res, p) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const order = db.orders.find(o => o.id === Number(p.id));
+  if (!order) return fail(res, '订单不存在', 404);
+  if (!order.delivery || order.delivery.driverId !== d.id) return fail(res, '该订单未派给你', 404);
+  const b = await readBody(req).catch(() => ({}));
+  const lat = Number(b.lat), lng = Number(b.lng);
+  if (!(Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return fail(res, '坐标无效', 400);
+  order.geo = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)), src: 'gps', label: '', at: new Date().toISOString(), by: d.name || '' };
+  order.timeline.push({ time: new Date().toISOString(), text: `司机已标注收货点坐标 ${order.geo.lat},${order.geo.lng}` });
+  save(); ok(res, { geo: order.geo });
+});
+
+route('POST', '/api/admin/dispatch/route/optimize', async (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const b = await readBody(req).catch(() => ({}));
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || '')) ? String(b.date) : dayText(Date.now());
+  const targets = b.driverId ? [driverById(b.driverId)].filter(Boolean) : db.users.filter(u => u.role === 'driver' && u.active !== false);
+  if (!targets.length) return fail(res, '没有可排线的司机');
+  const routes = [];
+  targets.forEach(d => {
+    const list = routeCandidates(d.id);
+    if (!list.length) return;
+    const before = buildRoute(d.id).summary;
+    const ordered = optimizeStops(list);
+    ordered.forEach((o, i) => { o.delivery.seq = i + 1; o.delivery.routeDate = date; });
+    const after = buildRoute(d.id).summary;
+    routes.push({
+      driverId: d.id, driverName: d.name, vehicle: d.vehicle || '', count: ordered.length,
+      before: { straightKm: before.straightKm, roadKm: before.roadKm, unmapped: before.unmapped },
+      after: { straightKm: after.straightKm, roadKm: after.roadKm, etaMin: after.etaMin, unmapped: after.unmapped },
+      stops: ordered.map((o, i) => ({ seq: i + 1, orderNo: o.orderNo, customer: (o.address || {}).name || '', status: deliveryStatus(o) }))
+    });
+  });
+  if (!routes.length) return fail(res, '当前没有待配送订单，无需排线');
+  save(); ok(res, { date, routes });
+});
+
 route('POST', '/api/admin/dispatch/route/auto', async (req, res) => {
   if (!adminGuard(req, res)) return;
   const b = await readBody(req);
@@ -2888,6 +3097,11 @@ route('POST', '/api/driver/tasks/:id/sign', async (req, res, p) => {
   order.status = 'completed';
   order.deliveredAt = now;
   order.timeline.push({ time: now, text: `司机送达，${signName} 签收` });
+  /* 签收即打卡：带上定位时顺手把收货点坐标记准，下次排线直接用 */
+  const sLat = Number(b.lat), sLng = Number(b.lng);
+  if (Number.isFinite(sLat) && Number.isFinite(sLng) && Math.abs(sLat) <= 90 && Math.abs(sLng) <= 180) {
+    order.geo = { lat: Number(sLat.toFixed(6)), lng: Number(sLng.toFixed(6)), src: 'gps', label: '', at: now, by: d.name || '' };
+  }
   save(); ok(res, { task: taskView(order, true) });
 });
 
@@ -3435,6 +3649,23 @@ route('PUT', '/api/admin/settings', async (req, res) => {
     const v = String(patch.companyLicense || '').trim();
     if (v.length > 40) return fail(res, '许可证号不超过 40 字');
     patch.companyLicense = v;
+  }
+  /* 仓库起点：司机路线图的默认原点，坐标必须合法，否则排线会算歪 */
+  if ('depot' in patch) {
+    const d = patch.depot || {};
+    const lat = Number(d.lat), lng = Number(d.lng);
+    if (!(Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) {
+      return fail(res, '仓库坐标无效');
+    }
+    const name = String(d.name || '').trim();
+    if (!name) return fail(res, '仓库名称不能为空');
+    if (name.length > 30) return fail(res, '仓库名称不超过 30 字');
+    patch.depot = {
+      name,
+      address: String(d.address || '').trim().slice(0, 80),
+      lat: Number(lat.toFixed(6)),
+      lng: Number(lng.toFixed(6))
+    };
   }
   Object.assign(db.settings, patch);
   if (Array.isArray(b.banners)) db.banners = b.banners;

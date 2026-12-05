@@ -1248,6 +1248,11 @@ module.exports = function install(ctx) {
     db.settings.radar = { showOthers: true, hideOthersAmount: true, defaultRadius: 3000 };
     save();
   }
+  /* 仓库/发货起点：线路规划与司机路线图的默认起点 */
+  if (!db.settings.depot || typeof db.settings.depot !== 'object') {
+    db.settings.depot = { name: '华阳药业仓库', address: '湛江市赤坎区', lat: 21.2707, lng: 110.3590 };
+    save();
+  }
 
   const RADIUS_MAX = 50000;
   const validCoord = (la, ln) => Number.isFinite(la) && Number.isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180;
@@ -1276,6 +1281,12 @@ module.exports = function install(ctx) {
     return { at, days: daysBetween(ymd(at), today()), count: vs.length };
   }
   const geoPrecisionOf = u => (u.geoSrc === 'gps' ? 'gps' : (u.geoSrc === 'region' ? 'region' : 'manual'));
+  /* 线路规划复用：文本地址按区县中心粗定位 */
+  function regionGeoOf(text) {
+    const s = String(text || '');
+    const hit = REGION_GEO.find(([k]) => s.includes(k));
+    return hit ? { lat: hit[1], lng: hit[2], label: hit[0] } : null;
+  }
 
   route('GET', '/api/sales/radar', (req, res, p, query) => {
     const u = currentUser(req); if (!u || u.role !== 'sales') return fail(res, '无业务员权限', 401);
@@ -1382,6 +1393,7 @@ module.exports = function install(ctx) {
   });
 
   /* 对外暴露给 server.js 使用 */
+  HOOKS.geo = { distanceM, bearingDeg, regionGeoOf };
   HOOKS.flushArrivalNotices = flushArrivalNotices;
   HOOKS.refundOrder = refundOrder;
   HOOKS.markOrderPaid = markOrderPaid;
