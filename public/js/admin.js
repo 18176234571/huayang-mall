@@ -45,7 +45,7 @@ const MENU = [
   ['system', '🛡️', '系统管理']
 ];
 const TITLES = {
-  dashboard: ['数据看板', '今日经营概览与近 7 日销售趋势'],
+  dashboard: ['数据看板', '区间经营分析、毛利结构与待办提醒'],
   products: ['商品管理', '维护自营商品、规格与上下架状态'],
   orders: ['订单管理', '处理待发货订单、查看交易明细'],
   dispatch: ['配送调度', '派单给司机、跟踪配送与签收留证'],
@@ -185,7 +185,7 @@ async function renderDashboard(page) {
       </div>
     </div>
 
-    <div class="grid-2">
+    <div class="grid-2" style="grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr);align-items:start">
       <div class="panel">
         <div class="panel-head"><h3>销售与毛利趋势</h3><span class="sub">${ins.range.days <= 31 ? '按日' : '按月'} · 柱高为销售额</span></div>
         <div class="chart">
@@ -285,7 +285,8 @@ async function renderProducts(page) {
   const totalPages = Math.max(1, Math.ceil(rows.length / size));
   const pageNo = Math.min(Math.max(1, Number(S.cache.pPage || 1)), totalPages);
   const view = rows.slice((pageNo - 1) * size, pageNo * size);
-  const sel = S.cache.pSel || [];
+  S.cache.pSel = S.cache.pSel || [];
+  const sel = S.cache.pSel;
   if (tab === 'cats') {
     page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理']], 'cats') + `
       <div class="panel">
@@ -595,7 +596,8 @@ async function renderOrders(page) {
   const totalPages = Math.max(1, Math.ceil(rows.length / size));
   const pageNo = Math.min(Math.max(1, Number(S.cache.oPage || 1)), totalPages);
   const view = rows.slice((pageNo - 1) * size, pageNo * size);
-  const sel = S.cache.oSel || [];
+  S.cache.oSel = S.cache.oSel || [];
+  const sel = S.cache.oSel;
   const sum = rows.reduce((s, o) => s + o.pay, 0);
   page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['shipped', '已发货'], ['completed', '已完成']], tab) + `
     <div class="toolbar">
