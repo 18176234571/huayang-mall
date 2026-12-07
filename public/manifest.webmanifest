@@ -1,0 +1,22 @@
+{
+  "name": "华阳自营商城 · 正品直供 健康到家",
+  "short_name": "华阳商城",
+  "description": "广东华阳药业自营商城，药品、保健品、器械一站采购，自营仓直发。",
+  "lang": "zh-CN",
+  "start_url": "/?from=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f7f6",
+  "theme_color": "#0f6b57",
+  "icons": [
+    { "src": "/images/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/images/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/images/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "购物车", "url": "/#/cart" },
+    { "name": "我的订单", "url": "/#/orders" },
+    { "name": "该补货了", "url": "/#/mine" }
+  ]
+}

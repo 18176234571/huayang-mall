@@ -162,8 +162,65 @@ async function renderDashboard(page) {
         </div>`).join('') || '<div class="empty-compact">近 7 天没有待跟进客户</div>'}
         <button class="btn btn-sm btn-ghost mt16" style="width:100%" onclick="go('visits')">查看全部拜访记录</button>
       </div>
+    </div>
+    <div class="panel mt16" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+      <div style="flex:1;min-width:220px"><b>我的专属分享码</b><p class="muted" style="font-size:12.5px;margin:4px 0 0">客户扫码进店后自动带上你的邀请码，注册即归属你的客户池。</p></div>
+      <span class="badge b-green" style="font-size:14px">${esc(S.user.salesCode || '未设置')}</span>
+      <button class="btn btn-primary btn-sm" onclick="openShare()">生成分享海报</button>
     </div>`;
 }
+window.openShare = () => {
+  const code = S.user.salesCode || '';
+  if (!code) return toast('账号还没有邀请码，请联系管理员设置');
+  const url = location.origin + '/?ref=' + encodeURIComponent(code);
+  const cv = document.createElement('canvas');
+  const W = 560, H = 780; cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, W, 260);
+  grad.addColorStop(0, '#0f6b57'); grad.addColorStop(1, '#1a9c78');
+  g.fillStyle = grad; g.fillRect(0, 0, W, 260);
+  g.fillStyle = '#fff'; g.font = 'bold 34px "Microsoft YaHei",sans-serif';
+  g.fillText('华阳自营商城', 36, 78);
+  g.font = '20px "Microsoft YaHei",sans-serif'; g.fillStyle = 'rgba(255,255,255,.88)';
+  g.fillText('正品直供 · 自营仓直发 · 满 99 包邮', 36, 116);
+  g.font = '22px "Microsoft YaHei",sans-serif'; g.fillStyle = '#fff';
+  g.fillText('业务员 ' + S.user.name + ' 诚邀您进店选购', 36, 172);
+  g.font = '18px "Microsoft YaHei",sans-serif'; g.fillStyle = 'rgba(255,255,255,.8)';
+  g.fillText('扫一扫，首次注册即享新人券', 36, 206);
+  g.fillStyle = '#fff'; g.beginPath();
+  if (g.roundRect) g.roundRect(40, 220, W - 80, 460, 24); else g.rect(40, 220, W - 80, 460);
+  g.fill();
+  const qrSize = 300, qx = (W - qrSize) / 2, qy = 260;
+  try {
+    const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+    const n = qr.getModuleCount(), cell = Math.floor(qrSize / (n + 2)), real = cell * n;
+    const ox = qx + (qrSize - real) / 2, oy = qy + (qrSize - real) / 2;
+    g.fillStyle = '#0f2a23';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect(ox + c * cell, oy + r * cell, cell, cell);
+  } catch (e) { }
+  g.fillStyle = '#0f2a23'; g.font = 'bold 26px "Microsoft YaHei",sans-serif'; g.textAlign = 'center';
+  g.fillText('邀请码 ' + code, W / 2, 612);
+  g.fillStyle = '#7b8a85'; g.font = '18px "Microsoft YaHei",sans-serif';
+  g.fillText('客服 0759-8888888', W / 2, 648);
+  g.textAlign = 'left';
+  g.fillStyle = '#0f6b57'; g.font = '18px "Microsoft YaHei",sans-serif';
+  g.fillText('保存后发到微信群 / 打印贴店，客户扫码即建档归属', 36, 730);
+  const dataUrl = cv.toDataURL('image/png');
+  window.__sharePoster = dataUrl;
+  openModal(`<h3>我的分享海报</h3>
+    <p class="muted" style="font-size:12.5px">邀请码 ${esc(code)} · 客户扫码注册后自动归属你</p>
+    <img src="${dataUrl}" style="width:100%;max-width:300px;display:block;margin:10px auto;border:1px solid #e5e9e7;border-radius:10px">
+    <div style="display:flex;gap:10px;justify-content:center">
+      <button class="btn btn-primary" onclick="downloadShare()">保存图片</button>
+      <button class="btn btn-ghost" onclick="navigator.clipboard.writeText('${url}').then(()=>toast('链接已复制')).catch(()=>toast('${url}'))">复制链接</button>
+    </div>`);
+};
+window.downloadShare = () => {
+  const a = document.createElement('a');
+  a.href = window.__sharePoster;
+  a.download = '华阳商城_分享_' + (S.user.salesCode || '') + '.png';
+  a.click();
+};
 
 /* ---------------- 客户管理 ---------------- */
 function licenseTag(c) {

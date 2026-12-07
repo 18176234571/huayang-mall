@@ -52,6 +52,20 @@ module.exports = function install(ctx) {
     db.settings.wechatTpl = { enabled: false, webhook: '' };
     dirty = true;
   }
+  /* 线下收款：没有商户号也能真收钱，转账与货到付款各一个开关 */
+  if (!db.settings.offlinePay || typeof db.settings.offlinePay !== 'object') {
+    db.settings.offlinePay = {
+      enabled: true,
+      transfer: true,
+      cod: true,
+      accountName: '广东华阳药业有限公司',
+      bank: '中国农业银行湛江赤坎支行',
+      account: '',
+      qrImg: '',
+      note: '转账后请点「我已转账」，财务确认到账后当日出库；货到付款由司机现场收款并开收据。'
+    };
+    dirty = true;
+  }
 
   /* 商品经营范围：按分类推断默认值，后台可逐条改 */
   const CAT_SCOPE = { c1: 'drug', c2: 'food', c3: 'device', c4: 'food', c5: 'cosmetic', c6: 'food' };
@@ -196,6 +210,95 @@ module.exports = function install(ctx) {
     });
     save();
     ok(res, { added, skipped, cartCount: cart.length, fromOrder: order.orderNo });
+  });
+
+  /* 补货提醒：按同一商品的历史购买间隔推算“该补货了”，到点前 N 天放进提醒 */
+  function purchaseSeries(userId) {
+    const map = {};
+    db.orders.filter(o => o.userId === userId && o.status !== 'cancelled')
+      .forEach(o => (o.items || []).forEach(it => {
+        const k = it.productId + '|' + it.spec;
+        const day = String(o.createdAt || '').slice(0, 10);   // 同一天拆单合并成一次采购
+        const arr = (map[k] = map[k] || []);
+        const hit = arr.find(x => x.day === day);
+        if (hit) hit.qty += Number(it.qty) || 0;
+        else arr.push({ day, at: o.createdAt, qty: Number(it.qty) || 0 });
+      }));
+    return map;
+  }
+  function replenishList(user, horizon) {
+    const map = purchaseSeries(user.id);
+    const out = [];
+    const now = Date.now();
+    Object.keys(map).forEach(k => {
+      const rows = map[k].sort((a, b) => new Date(a.at) - new Date(b.at));
+      if (rows.length < 2) return;                     // 只买过一次，算不出周期
+      const gaps = [];
+      for (let i = 1; i < rows.length; i++) gaps.push((new Date(rows[i].at) - new Date(rows[i - 1].at)) / 86400000);
+      const avg = gaps.reduce((s, x) => s + x, 0) / gaps.length;
+      if (!(avg > 0)) return;
+      const cycle = Math.max(3, Math.min(180, Math.round(avg)));
+      const lastAt = new Date(rows[rows.length - 1].at);
+      const due = new Date(lastAt.getTime() + cycle * 86400000);
+      const daysLeft = Math.ceil((due.getTime() - now) / 86400000);
+      if (daysLeft > horizon) return;
+      const [pid, spec] = k.split('|');
+      const p = db.products.find(x => x.id === pid);
+      const sp = p && p.specs.find(s => s.name === spec);
+      const avgQty = rows.reduce((s, r) => s + r.qty, 0) / rows.length;
+      out.push({
+        productId: pid, spec, name: p ? p.name : pid, img: p ? p.img : '',
+        price: sp ? sp.price : 0, stock: sp ? sp.stock : 0,
+        available: Boolean(p && p.status === 'on' && sp && sp.stock > 0),
+        cycle, lastAt: lastAt.toISOString(), dueAt: due.toISOString(), daysLeft,
+        qty: Math.max(1, Math.round(avgQty))
+      });
+    });
+    return out.sort((a, b) => a.daysLeft - b.daysLeft);
+  }
+  function horizonOf(q) {
+    const h = Math.round(Number((q || {}).horizon));
+    return Number.isFinite(h) ? Math.max(0, Math.min(30, h)) : 7;
+  }
+
+  route('GET', '/api/me/replenish', (req, res, p, query) => {
+    const u = currentUser(req); if (!u) return fail(res, '请先登录', 401);
+    const horizon = horizonOf(query);
+    const list = replenishList(u, horizon);
+    ok(res, { horizon, count: list.length, list });
+  });
+
+  function replenishBoard(q) {
+    const horizon = horizonOf(q);
+    const customers = db.users.filter(u => u.role === 'user' && u.active !== false);
+    const list = [];
+    customers.forEach(u => {
+      const items = replenishList(u, horizon);
+      if (!items.length) return;
+      list.push({
+        userId: u.id, name: u.name, phone: u.phone,
+        salesName: (db.users.find(s => s.id === u.salesId) || {}).name || '',
+        count: items.length, amount: round(items.reduce((s, x) => s + x.price * x.qty, 0)), items: items.slice(0, 6)
+      });
+    });
+    list.sort((a, b) => b.count - a.count || b.amount - a.amount);
+    return { horizon, count: list.length, list: list.slice(0, 50) };
+  }
+
+  route('GET', '/api/admin/replenish', (req, res, p, query) => {
+    if (!adminGuard(req, res)) return;
+    ok(res, replenishBoard(query));
+  });
+
+  /* 业务员只看自己名下的客户 */
+  route('GET', '/api/sales/replenish', (req, res, p, query) => {
+    const me = currentUser(req); if (!me) return fail(res, '请先登录', 401);
+    if (me.role !== 'sales' && me.role !== 'admin') return fail(res, '无权限', 403);
+    const board = replenishBoard(query);
+    if (me.role === 'admin') return ok(res, board);
+    const mine = db.users.filter(u => u.role === 'user' && u.salesId === me.id).map(u => u.id);
+    const list = board.list.filter(x => mine.includes(x.userId));
+    ok(res, { horizon: board.horizon, count: list.length, list });
   });
 
   /* ================================================================

@@ -5,7 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>华阳自营商城 · 正品直供 健康到家</title>
 <link rel="stylesheet" href="/css/store.css">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230f6b57'/><path d='M16 8v16M8 16h16' stroke='white' stroke-width='3'/></svg>">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0f6b57">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="华阳商城">
+<link rel="apple-touch-icon" href="/images/icon-192.png">
+<link rel="icon" href="/images/icon-192.png">
 </head>
 <body>
 <header class="site-header">
@@ -75,6 +82,14 @@
 
 <div class="toast" id="toast"></div>
 
+<script src="/js/vendor/qrcode.js"></script>
 <script src="/js/store.js"></script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('/sw.js').catch(function () {});
+  });
+}
+</script>
 </body>
 </html>

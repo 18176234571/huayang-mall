@@ -702,18 +702,27 @@ function refundFundForOrder(order) {
 }
 
 /* ------------------------------------------------------------------ 月结账期 */
-function orderPaymentMethod(order) { return order && order.paymentMethod === 'monthly' ? 'monthly' : 'online'; }
+function orderPaymentMethod(order) {
+  if (!order) return 'online';
+  if (order.paymentMethod === 'monthly') return 'monthly';
+  if (order.paymentMethod === 'offline') return 'offline';
+  return 'online';
+}
 function isMonthlyUnsettled(order) {
   return Boolean(order && order.status !== 'cancelled' && orderPaymentMethod(order) === 'monthly' && order.paymentStatus !== 'settled');
 }
 function isOrderPaid(order) {
   if (!order || order.status === 'cancelled') return false;
-  if (orderPaymentMethod(order) === 'monthly') return order.paymentStatus === 'settled';
+  const m = orderPaymentMethod(order);
+  if (m === 'monthly') return order.paymentStatus === 'settled';
+  if (m === 'offline') return order.paymentStatus === 'paid';
   return ['paid', 'shipped', 'completed'].includes(order.status);
 }
 function isOrderReceivable(order) {
   if (!order || order.status === 'cancelled') return false;
-  if (orderPaymentMethod(order) === 'monthly') return order.paymentStatus !== 'settled';
+  const m = orderPaymentMethod(order);
+  if (m === 'monthly') return order.paymentStatus !== 'settled';
+  if (m === 'offline') return order.paymentStatus !== 'paid';
   return order.status === 'pending';
 }
 function monthlyOutstanding(userId) {
@@ -1381,7 +1390,16 @@ route('POST', '/api/orders', async (req, res) => {
   }
   items = items.concat(giftAdds);
 
-  const paymentMethod = b.paymentMethod === 'monthly' ? 'monthly' : 'online';
+  const paymentMethod = b.paymentMethod === 'monthly' ? 'monthly' : (b.paymentMethod === 'offline' ? 'offline' : 'online');
+  /* 线下收款（转账 / 货到付款）：不依赖任何商户号，后台确认到账后才算已付 */
+  const offlineCfg = (db.settings.offlinePay || {});
+  let offlineType = '';
+  if (paymentMethod === 'offline') {
+    offlineType = b.offlineType === 'cod' ? 'cod' : 'transfer';
+    if (offlineCfg.enabled === false) return fail(res, '线下收款已关闭，请选择其他支付方式', 400);
+    if (offlineType === 'transfer' && offlineCfg.transfer === false) return fail(res, '暂不支持转账，请选择其他支付方式', 400);
+    if (offlineType === 'cod' && offlineCfg.cod === false) return fail(res, '暂不支持货到付款，请选择其他支付方式', 400);
+  }
   /* 积分抵现（默认 100 积分抵 3 元，单笔最多抵商品金额 50%） */
   const ptsCfg = promo().points || {};
   const pointRate = Math.max(0, Number(ptsCfg.redeem == null ? 3 : ptsCfg.redeem)) / 100;
@@ -1413,8 +1431,8 @@ route('POST', '/api/orders', async (req, res) => {
     total: calc.total, freight: calc.freight, discount: calc.discount, pay: calc.pay,
     fundUse: calc.fundUse, cashDiscount: calc.cashDiscount, pointsUsed, pointsValue: calc.pointsValue,
     address: addr, remark: b.remark || '', createdAt: new Date().toISOString(), paidAt: null,
-    paymentMethod, payChannel: paymentMethod === 'monthly' ? 'monthly' : payChannel,
-    payChannelText: paymentMethod === 'monthly' ? '月结' : CHANNEL_TEXT[payChannel],
+    paymentMethod, offlineType, payChannel: paymentMethod === 'monthly' ? 'monthly' : (paymentMethod === 'offline' ? 'offline' : payChannel),
+    payChannelText: paymentMethod === 'monthly' ? '月结' : (paymentMethod === 'offline' ? (offlineType === 'cod' ? '货到付款' : '线下转账') : CHANNEL_TEXT[payChannel]),
     paymentStatus: 'unpaid', settlementDueAt,
     salesId: user.salesId || '', salesName: (salesById(user.salesId) || {}).name || '', createdBy: 'customer',
     express: null, timeline: []
@@ -1425,7 +1443,7 @@ route('POST', '/api/orders', async (req, res) => {
   if (calc.cashDiscount > 0) tl.push({ time: order.createdAt, text: `现款结算立减 ${calc.cashDiscount.toFixed(2)} 元` });
   if (calc.fundUse > 0) tl.push({ time: order.createdAt, text: `使用货款金余额抵扣 ${calc.fundUse.toFixed(2)} 元` });
   if (pointsUsed > 0) tl.push({ time: order.createdAt, text: `积分抵现 ${pointsUsed} 分 → ${pointsValue.toFixed(2)} 元` });
-  tl.push({ time: order.createdAt, text: paymentMethod === 'monthly' ? `月结订单提交（账期 ${creditInfo(user).creditDays} 天）` : '订单提交成功' });
+  tl.push({ time: order.createdAt, text: paymentMethod === 'monthly' ? `月结订单提交（账期 ${creditInfo(user).creditDays} 天）` : (paymentMethod === 'offline' ? (offlineType === 'cod' ? '提交货到付款订单，签收时由司机收款' : '提交线下转账订单，请在到账后点「我已转账」') : '订单提交成功') });
   // 扣库存（按最早到期批次先进先出，过期批次不参与）
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
@@ -1494,6 +1512,63 @@ route('POST', '/api/orders/:id/pay', async (req, res, p) => {
   save(); ok(res, { order });
 });
 
+/* ---- 线下收款：客户标记已转账 → 后台确认到账 ---- */
+function markOfflinePaid(order, opt = {}) {
+  const now = new Date().toISOString();
+  const amount = Number.isFinite(Number(opt.amount)) && Number(opt.amount) > 0 ? round(Number(opt.amount)) : order.pay;
+  order.paymentStatus = 'paid';
+  order.paidAt = now;
+  order.offlinePaidAt = now;
+  order.offlinePaidAmount = amount;
+  order.offlinePayMethod = String(opt.method || (order.offlineType === 'cod' ? '现金' : '转账')).slice(0, 20);
+  order.payChannelText = order.offlineType === 'cod' ? '货到付款' : '线下转账';
+  if (order.status === 'pending') order.status = 'paid';
+  order.timeline.push({
+    time: now,
+    text: `线下收款已确认：${order.offlinePayMethod} ${amount.toFixed(2)} 元${opt.note ? '（' + String(opt.note).slice(0, 60) + '）' : ''}${opt.by ? ' · 经办 ' + opt.by : ''}`
+  });
+  if (!order.pointsAwarded) {
+    const earn = Math.max(0, Number((promo().points || {}).earn == null ? 3 : (promo().points || {}).earn));
+    addPoints(order.userId, Math.floor(Number(order.pay) * earn), 'earn', `订单积分（${order.orderNo}）`, order.id);
+    order.pointsAwarded = true;
+  }
+  afterOrderPaid(order);
+}
+
+route('POST', '/api/orders/:id/claim-paid', (req, res, p) => {
+  const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
+  const order = db.orders.find(o => o.id === Number(p.id) && o.userId === user.id);
+  if (!order) return fail(res, '订单不存在', 404);
+  if (orderPaymentMethod(order) !== 'offline') return fail(res, '该订单不是线下收款订单', 400);
+  if (order.offlineType === 'cod') return fail(res, '货到付款订单无需标记，签收时付款即可', 400);
+  if (order.paymentStatus === 'paid') return fail(res, '该订单已确认收款');
+  if (order.status === 'cancelled') return fail(res, '订单已取消');
+  if (order.paymentStatus !== 'claimed') {
+    order.paymentStatus = 'claimed';
+    order.claimAt = new Date().toISOString();
+    order.timeline.push({ time: order.claimAt, text: '客户标记已转账，等待财务确认到账' });
+    save();
+  }
+  ok(res, { order });
+});
+
+route('POST', '/api/admin/orders/:id/receive', async (req, res, p) => {
+  const me = adminGuard(req, res);
+  if (!me) return;
+  const order = db.orders.find(o => o.id === Number(p.id));
+  if (!order) return fail(res, '订单不存在', 404);
+  if (orderPaymentMethod(order) !== 'offline') return fail(res, '该订单不是线下收款订单', 400);
+  if (order.status === 'cancelled') return fail(res, '订单已取消');
+  if (order.paymentStatus === 'paid') return fail(res, '该订单已确认收款');
+  const b = await readBody(req).catch(() => ({}));
+  const amount = b.amount == null ? order.pay : Number(b.amount);
+  if (!(Number.isFinite(amount) && amount > 0)) return fail(res, '收款金额无效', 400);
+  if (amount > order.pay + 0.01) return fail(res, '收款金额不能大于订单应付金额', 400);
+  markOfflinePaid(order, { amount, method: b.method, note: b.note, by: me.name });
+  audit(req, 'order.receive', `订单 ${order.orderNo} 确认线下收款 ${amount.toFixed(2)} 元`, me);
+  save(); ok(res, { order });
+});
+
 route('POST', '/api/orders/:id/cancel', (req, res, p) => {
   const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
   const order = db.orders.find(o => o.id === Number(p.id) && o.userId === user.id);
@@ -1523,10 +1598,16 @@ route('POST', '/api/orders/:id/confirm', (req, res, p) => {
 /* ---- 客户个人中心：钱包 / 积分 / 绑定 / 支付方式 ---- */
 function walletView(user) {
   const coupons = (db.userCoupons[user.id] || []).filter(x => x.status === 'unused').length;
+  const op = db.settings.offlinePay || {};
   return {
     fund: fundOf(user), points: Math.max(0, Number(user.points || 0)),
     coupons, tier: user.tier || 'C', tierName: tierOf(user).name, tierDiscount: tierOf(user).discount,
-    payPref: user.payPref || 'wechat'
+    payPref: user.payPref || 'wechat',
+    offlinePay: {
+      enabled: op.enabled !== false, transfer: op.transfer !== false, cod: op.cod !== false,
+      accountName: op.accountName || '', bank: op.bank || '', account: op.account || '',
+      qrImg: op.qrImg || '', note: op.note || ''
+    }
   };
 }
 function channelsView() {
@@ -2158,7 +2239,9 @@ route('POST', '/api/admin/orders/:id/ship', async (req, res, p) => {
   if (!me) return;
   const order = db.orders.find(o => o.id === Number(p.id));
   if (!order) return fail(res, '订单不存在', 404);
-  if (order.status !== 'paid') return fail(res, '仅待发货订单可发货');
+  /* 货到付款可以先发货、签收时收款；其余仍要求已付款 */
+  const codUnpaid = orderPaymentMethod(order) === 'offline' && order.offlineType === 'cod' && order.status === 'pending';
+  if (order.status !== 'paid' && !codUnpaid) return fail(res, '仅待发货订单可发货');
   const b = await readBody(req);
   order.status = 'shipped';
   order.express = { company: b.company || '顺丰速运', no: b.no || ('SF' + Date.now()) };
@@ -3667,6 +3750,23 @@ route('PUT', '/api/admin/settings', async (req, res) => {
       lng: Number(lng.toFixed(6))
     };
   }
+  /* 线下收款：转账/货到付款的开关与收款信息，图片同样只允许站内或 http(s)
+     先校验再合并，避免非法入参把已有配置改坏 */
+  if ('offlinePay' in patch) {
+    const o = Object.assign({}, db.settings.offlinePay || {}, patch.offlinePay || {});
+    const qrImg = String(o.qrImg || '').trim();
+    if (qrImg && !/^(?:\/images\/|data:image\/|https?:\/\/)/.test(qrImg)) return fail(res, '收款码图片地址无效');
+    patch.offlinePay = {
+      enabled: o.enabled !== false,
+      transfer: o.transfer !== false,
+      cod: o.cod !== false,
+      accountName: String(o.accountName || '').trim().slice(0, 40),
+      bank: String(o.bank || '').trim().slice(0, 40),
+      account: String(o.account || '').trim().slice(0, 40),
+      qrImg,
+      note: String(o.note || '').trim().slice(0, 120)
+    };
+  }
   Object.assign(db.settings, patch);
   /* 首页轮播：每条都要有标题和可用图片，跳转地址只允许站内 hash 路由或外链，避免写入 javascript: 之类的脏链接 */
   if (b.banners !== undefined) {
@@ -3694,6 +3794,7 @@ route('PUT', '/api/admin/settings', async (req, res) => {
     }
     db.banners = list;
   }
+  /* 线下收款配置已在上方校验并合并，这里不再重复处理 */
   audit(req, 'settings.update', `更新店铺设置${b.banners !== undefined ? '与首页轮播' : ''}`);
   save(); ok(res, { settings: db.settings, banners: db.banners });
 });
@@ -4407,7 +4508,7 @@ require('./server-ext')({
 });
 
 /* ------------------------------------------------------------------ 静态资源 */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
 
 function serveStatic(req, res, pathname) {
   let filePath;
@@ -4441,7 +4542,7 @@ function serveStatic(req, res, pathname) {
       return res.end('404 页面不存在');
     }
     const ext = path.extname(filePath).toLowerCase();
-    const cache = ['.html', '.js', '.css'].includes(ext) ? 'no-cache' : 'public, max-age=86400';
+    const cache = ['.html', '.js', '.css', '.webmanifest'].includes(ext) || filePath.endsWith('sw.js') ? 'no-cache' : 'public, max-age=86400';
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': cache });
     fs.createReadStream(filePath).pipe(res);
   });

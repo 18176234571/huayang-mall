@@ -54,7 +54,7 @@ function openLogin(mode = 'login') {
     <p class="muted">${isLogin ? '使用手机号登录，体验完整购物流程' : '注册即送 5 元新人券'}</p>
     <div class="field"><label>手机号</label><input id="mPhone" placeholder="请输入 11 位手机号" value="${isLogin ? '13900000001' : ''}"></div>
     ${isLogin ? '' : '<div class="field"><label>昵称</label><input id="mName" placeholder="怎么称呼您"></div>'}
-    ${isLogin ? '' : '<div class="field"><label>业务员邀请码（选填）</label><input id="mCode" placeholder="如 S001，填写后客户归属该业务员"></div>'}
+    ${isLogin ? '' : `<div class="field"><label>业务员邀请码（选填）</label><input id="mCode" placeholder="如 S001，填写后客户归属该业务员" value="${esc(localStorage.getItem('hy_ref') || '')}"></div>`}
     <div class="field"><label>密码</label><input id="mPwd" type="password" placeholder="至少 6 位" value="${isLogin ? '123456' : ''}"></div>
     <button class="btn btn-primary" id="mSubmit">${isLogin ? '登录' : '注册并登录'}</button>
     <div class="switch">${isLogin ? '还没有账号？<a href="javascript:;" onclick="openLogin(\'register\')">立即注册</a>' : '已有账号？<a href="javascript:;" onclick="openLogin(\'login\')">去登录</a>'}</div>
@@ -124,6 +124,12 @@ function orderStatusText(o) {
     if (o.status === 'paid') return '月结待发货';
     if (o.status === 'shipped') return '已发货 · 月结未结';
     if (o.status === 'completed') return '已完成 · 月结未结';
+  }
+  if (o.paymentMethod === 'offline') {
+    if (o.paymentStatus === 'paid') return base + ' · 已收款';
+    if (o.paymentStatus === 'claimed') return '待确认收款（已转账）';
+    if (o.status === 'shipped') return '已发货 · 待收款';
+    return o.offlineType === 'cod' ? '货到付款 · 待发货' : '待收款 · 线下转账';
   }
   return base;
 }
@@ -290,6 +296,7 @@ function renderProduct(p, related) {
         ${p.stock > 0
           ? '<button class="btn btn-ghost btn-lg" id="addCart">加入购物车</button><button class="btn btn-primary btn-lg" id="buyNow">立即购买</button>'
           : '<button class="btn btn-primary btn-lg" id="notifyMe">暂时缺货，到货通知我</button>'}
+        <button class="btn btn-ghost btn-lg" id="sharePoster">分享海报</button>
       </div>
       <div class="assure"><span>正品保障</span><span>满 99 包邮</span><span>七天无理由</span><span>自营仓直发</span></div>
     </div>
@@ -333,6 +340,7 @@ function bindProduct(p) {
     try { await api('/api/cart', { method: 'POST', body: { productId: p.id, spec: specName(), qty } }); await refreshCartCount(); toast('已加入购物车'); }
     catch (e) { toast(e.message); }
   };
+  if ($('#sharePoster')) $('#sharePoster').onclick = () => openPoster(p, specIdx);
   if ($('#buyNow')) $('#buyNow').onclick = () => {
     if (needLogin()) return;
     const s = p.specs[specIdx];
@@ -350,6 +358,121 @@ function bindProduct(p) {
         : `<p><b>正品保障：</b>平台自营采购，全链路可追溯，假一赔十。</p><p><b>七天无理由：</b>签收后 7 天内，商品不影响二次销售可申请退货。</p><p><b>发货时效：</b>每日 16:00 前支付的订单当日出库，节假日顺延。</p><p><b>售后客服：</b>0759-8888888（08:30–21:00）。</p>`;
   });
 }
+
+/* ---------------- 分享海报 ---------------- */
+function posterLink(p, specName) {
+  const ref = (state.user && state.user.role === 'sales' && state.user.salesCode) ? state.user.salesCode : (localStorage.getItem('hy_ref') || '');
+  const base = location.origin + '/?';
+  const q = new URLSearchParams();
+  if (ref) q.set('ref', ref);
+  q.set('p', p.id);
+  return base + q.toString() + '#/product/' + p.id;
+}
+function wrapText(g, text, x, y, maxW, lh, maxLines) {
+  const chars = String(text).split('');
+  let line = '', lines = [];
+  for (const ch of chars) {
+    if (g.measureText(line + ch).width > maxW) { lines.push(line); line = ch; if (lines.length === maxLines) break; }
+    else line += ch;
+  }
+  if (lines.length < maxLines && line) lines.push(line);
+  if (lines.join('').length < chars.length && lines.length) lines[maxLines - 1] = lines[maxLines - 1].slice(0, -1) + '…';
+  lines.forEach((l, i) => g.fillText(l, x, y + i * lh));
+  return y + lines.length * lh;
+}
+async function openPoster(p, specIdx) {
+  const s = p.specs[specIdx || 0];
+  const url = posterLink(p, s.name);
+  const W = 750, H = 1200;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#f5f7f6'; g.fillRect(0, 0, W, H);
+  const grad = g.createLinearGradient(0, 0, W, 300);
+  grad.addColorStop(0, '#0f6b57'); grad.addColorStop(1, '#1a9c78');
+  g.fillStyle = grad; g.fillRect(0, 0, W, 300);
+  g.fillStyle = '#fff'; g.font = 'bold 46px "Microsoft YaHei",sans-serif';
+  g.fillText('华阳自营商城', 50, 105);
+  g.font = '24px "Microsoft YaHei",sans-serif'; g.fillStyle = 'rgba(255,255,255,.86)';
+  g.fillText('正品直供 · 自营仓直发 · 满 99 包邮', 50, 152);
+  g.font = '22px "Microsoft YaHei",sans-serif'; g.fillStyle = 'rgba(255,255,255,.7)';
+  g.fillText('广东华阳药业有限公司  ZY 自营', 50, 200);
+
+  g.fillStyle = '#fff';
+  g.beginPath();
+  if (g.roundRect) g.roundRect(40, 240, W - 80, 760, 28); else g.rect(40, 240, W - 80, 760);
+  g.fill();
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.src = p.img;
+  const draw = () => {
+    const iw = 360, ih = 360, ix = (W - iw) / 2, iy = 262;
+    try { g.drawImage(img, ix, iy, iw, ih); } catch { }
+    g.fillStyle = '#0f2a23'; g.font = 'bold 34px "Microsoft YaHei",sans-serif';
+    let nameEnd = wrapText(g, p.name, 70, 668, 560, 42, 2);
+    g.fillStyle = '#7b8a85'; g.font = '23px "Microsoft YaHei",sans-serif';
+    g.fillText(String(s.name).slice(0, 22), 70, nameEnd + 14);
+    const priceY = nameEnd + 88;
+    g.fillStyle = '#e0483a'; g.font = 'bold 56px "Microsoft YaHei",sans-serif';
+    const pt = '¥' + Number(s.price).toFixed(2);
+    g.fillText(pt, 70, priceY);
+    const pw = g.measureText(pt).width;
+    if (p.marketPrice > s.price) {
+      g.fillStyle = '#9aa8a3'; g.font = '23px "Microsoft YaHei",sans-serif';
+      const t = '¥' + Number(p.marketPrice).toFixed(2);
+      const tx = 70 + pw + 16, ty = priceY - 4;
+      g.fillText(t, tx, ty);
+      const tw = g.measureText(t).width;
+      g.strokeStyle = '#9aa8a3'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(tx, ty - 8); g.lineTo(tx + tw, ty - 8); g.stroke();
+    }
+    g.fillStyle = '#0f6b57'; g.font = 'bold 24px "Microsoft YaHei",sans-serif';
+    g.fillText('自营价 · 批号可追溯 · 当日出库', 70, priceY + 54);
+
+    // 二维码固定在卡片右下角，和左侧文案分区，避免压字
+    const qrSize = 168, qx = 502, qy = 800;
+    g.fillStyle = '#f7faf8'; g.fillRect(qx - 10, qy - 10, qrSize + 20, qrSize + 20);
+    try {
+      const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+      const n = qr.getModuleCount();
+      const cell = Math.floor(qrSize / (n + 2));
+      const real = cell * n;
+      const ox = qx + (qrSize - real) / 2, oy = qy + (qrSize - real) / 2;
+      g.fillStyle = '#0f2a23';
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect(ox + c * cell, oy + r * cell, cell, cell);
+    } catch (e) { }
+
+    g.fillStyle = '#7b8a85'; g.font = '21px "Microsoft YaHei",sans-serif';
+    g.fillText('客服 0759-8888888', 70, priceY + 96);
+    g.fillText('湛江市区当日达 · 省内次日达', 70, priceY + 130);
+    g.fillStyle = '#0f6b57'; g.font = '20px "Microsoft YaHei",sans-serif';
+    g.fillText('长按识别二维码 / 微信扫一扫，进入华阳自营商城', 70, 1150);
+
+    const dataUrl = cv.toDataURL('image/png');
+    openModal(`<h3>商品分享海报</h3>
+      <p class="muted" style="font-size:12.5px">已生成 750×1200 海报${localStorage.getItem('hy_ref') ? '，链接已带业务员邀请码 ' + esc(localStorage.getItem('hy_ref')) : ''}</p>
+      <img src="${dataUrl}" style="width:100%;max-width:320px;display:block;margin:10px auto;border:1px solid #e5e9e7;border-radius:10px">
+      <div style="display:flex;gap:10px;justify-content:center">
+        <button class="btn btn-primary" onclick="downloadPoster()">保存到相册</button>
+        <button class="btn btn-ghost" onclick="copyPosterLink('${url}')">复制链接</button>
+      </div>
+      <p class="muted" style="font-size:12px;text-align:center;margin-top:10px">手机端也可长按上图保存，发到微信群/朋友圈</p>`);
+    window.__poster = dataUrl;
+  };
+  img.onload = draw;
+  img.onerror = draw;
+}
+window.openPoster = openPoster;
+window.downloadPoster = () => {
+  const a = document.createElement('a');
+  a.href = window.__poster;
+  a.download = '华阳商城_' + Date.now() + '.png';
+  a.click();
+};
+window.copyPosterLink = url => {
+  navigator.clipboard.writeText(url).then(() => toast('链接已复制')).catch(() => toast(url));
+};
 
 /* ---------------- 购物车 ---------------- */
 async function renderCart() {
@@ -432,13 +555,14 @@ async function renderCheckout(mode) {
   const total = Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100;
   const freight = total >= 99 ? 0 : 8;
   const channels = (walletRes && walletRes.channels) || { wechat: { ready: false }, alipay: { ready: false }, mock: { ready: true } };
+  const offlinePay = (walletRes && walletRes.wallet && walletRes.wallet.offlinePay) || { enabled: false };
   const payPref = (walletRes && walletRes.wallet && walletRes.wallet.payPref) || state.user.payPref || 'wechat';
   const cashRate = Number(((promoRes || {}).cashDiscount || {}).rate || 0);
   state.checkout = {
     mode, items, total, freight, couponId: '', discount: 0, useFund: false, pointsUse: 0, bundleReq,
     addressId: (addrs.find(a => a.isDefault) || addrs[0] || {}).id || '', paymentMethod: 'online',
     payChannel: ['wechat', 'alipay', 'mock'].includes(payPref) ? payPref : 'wechat',
-    channels, cashRate,
+    channels, cashRate, offlinePay, offlineType: '',
     creditAvailable: Number(state.user.creditAvailable || 0), creditDays: Number(state.user.creditDays || 30),
     promo: promoRes || {}, fund: Number(me.fund || 0), points: Number(me.points || 0), tier: me
   };
@@ -470,6 +594,8 @@ async function renderCheckout(mode) {
           <label class="pay-choice${payPref === 'alipay' ? ' on' : ''}" data-pay="online" data-ch="alipay"><span class="dot"></span><div><b>支付宝</b><small>${channels.alipay && channels.alipay.ready ? '跳转支付宝收银台完成付款' : '支付宝未开通，走模拟通道'}</small></div></label>
           <label class="pay-choice${payPref === 'mock' ? ' on' : ''}" data-pay="online" data-ch="mock"><span class="dot"></span><div><b>在线支付（模拟）</b><small>演示用，不产生真实扣款${cashRate ? ` · 现结立减 ${(cashRate * 100).toFixed(1)}%` : ''}</small></div></label>
           ${state.user.monthlyEnabled ? `<label class="pay-choice" data-pay="monthly" data-ch=""><span class="dot"></span><div><b>月结</b><small>可用额度 ${money(state.user.creditAvailable)} · 账期 ${state.user.creditDays} 天，先发货后结算</small></div></label>` : ''}
+          ${offlinePay.enabled !== false && offlinePay.transfer !== false ? `<label class="pay-choice" data-pay="offline" data-ch="transfer"><span class="dot"></span><div><b>线下转账</b><small>银行转账 / 对公汇款，财务确认到账后当日出库</small></div></label>` : ''}
+          ${offlinePay.enabled !== false && offlinePay.cod !== false ? `<label class="pay-choice" data-pay="offline" data-ch="cod"><span class="dot"></span><div><b>货到付款</b><small>司机送达现场收款，可开收据</small></div></label>` : ''}
         </div>
         ${state.user.monthlyEnabled ? `<p class="muted" style="font-size:12px;margin-top:10px">月结订单会计入客户账期占用额度，回款后释放；超额度时需改用在线支付。</p>` : '<p class="muted" style="font-size:12px;margin-top:10px">当前账号为现款结算，如需月结请联系业务员申请开通。</p>'}
       </div>
@@ -537,12 +663,16 @@ function bindCheckout() {
     if (method === 'monthly' && due > co.creditAvailable) { toast(`月结可用额度不足，还差 ${money(due - co.creditAvailable)}`); return; }
     co.paymentMethod = method;
     if (method === 'online' && ch) co.payChannel = ch;
+    if (method === 'offline') { co.offlineType = ch === 'cod' ? 'cod' : 'transfer'; co.payChannel = 'offline'; }
     recalc();
     document.querySelectorAll('#payChoices .pay-choice').forEach(x => x.classList.toggle('on', x === el));
-    $('#payMethodText').textContent = method === 'monthly' ? `月结（${co.creditDays} 天）` : (co.payChannel === 'wechat' ? '微信支付' : co.payChannel === 'alipay' ? '支付宝' : '在线支付（模拟）');
+    $('#payMethodText').textContent = method === 'monthly' ? `月结（${co.creditDays} 天）`
+      : method === 'offline' ? (co.offlineType === 'cod' ? '货到付款' : '线下转账')
+        : (co.payChannel === 'wechat' ? '微信支付' : co.payChannel === 'alipay' ? '支付宝' : '在线支付（模拟）');
     const ready = co.payChannel === 'mock' || (co.channels && co.channels[co.payChannel] && co.channels[co.payChannel].ready);
     $('#payHint').textContent = method === 'monthly' ? '提交后先发货，在账期内完成回款结算'
-      : ready && co.payChannel !== 'mock' ? '提交后跳转对应收银台完成付款' : '提交后进入模拟支付，用于完整演示交易流程';
+      : method === 'offline' ? (co.offlineType === 'cod' ? '提交后直接安排发货，签收时司机收款' : '提交后按页面提示转账，并点「我已转账」等待财务确认')
+        : ready && co.payChannel !== 'mock' ? '提交后跳转对应收银台完成付款' : '提交后进入模拟支付，用于完整演示交易流程';
   });
   $('#couponPick').onclick = async () => {
     const { list } = await api('/api/coupons/mine');
@@ -572,6 +702,7 @@ function bindCheckout() {
         addressId: co.addressId, couponId: co.couponId || null, remark: $('#remark').value.trim(),
         paymentMethod: co.paymentMethod,
         payChannel: co.payChannel,
+        offlineType: co.offlineType || undefined,
         useFund: co.useFund === true,
         pointsUse: (co.calc && co.calc.ptsUse) || 0
       };
@@ -586,6 +717,8 @@ function bindCheckout() {
       location.hash = '#/order/' + order.id;
       if (order.paymentMethod === 'monthly') {
         setTimeout(() => toast(`月结订单已提交，账期 ${co.creditDays} 天`), 400);
+      } else if (order.paymentMethod === 'offline') {
+        setTimeout(() => toast(order.offlineType === 'cod' ? '货到付款订单已提交，等待发货' : '订单已提交，转账后请在订单页点「我已转账」'), 400);
       } else {
         setTimeout(() => showPay(order.id, co.payChannel), 450);
       }
@@ -614,14 +747,27 @@ function orderCard(o) {
     </div>
     <div class="order-actions">
       <button class="btn btn-sm btn-ghost" onclick="location.hash='#/order/${o.id}'">订单详情</button>
-      ${o.status === 'pending' ? `<button class="btn btn-sm btn-ghost" onclick="cancelOrder(${o.id})">取消订单</button><button class="btn btn-sm btn-primary" onclick="payOrder(${o.id})">立即付款</button>` : ''}
+      ${o.status === 'pending' ? `<button class="btn btn-sm btn-ghost" onclick="cancelOrder(${o.id})">取消订单</button>${o.paymentMethod === 'offline' ? `<button class="btn btn-sm btn-primary" onclick="location.hash='#/order/${o.id}'">查看收款信息</button>` : `<button class="btn btn-sm btn-primary" onclick="payOrder(${o.id})">立即付款</button>`}` : ''}
       ${o.status === 'shipped' ? `<button class="btn btn-sm btn-primary" onclick="confirmOrder(${o.id})">确认收货</button>` : ''}
-      ${o.status === 'completed' ? `<button class="btn btn-sm btn-ghost" onclick="location.hash='#/product/${o.items[0].productId}'">再次购买</button>` : ''}
+      ${o.status !== 'cancelled' ? `<button class="btn btn-sm btn-ghost" onclick="rebuyOrder(${o.id})">再来一单</button>` : ''}
     </div>
   </div>`;
 }
+window.rebuyOrder = async id => {
+  try {
+    const r = await api('/api/me/reorder', { method: 'POST', body: { orderId: id } });
+    await refreshCartCount();
+    toast(r.skipped.length ? `已加入 ${r.added.length} 项，缺货跳过：${r.skipped.join('、')}` : `已把 ${r.added.length} 项加入购物车`);
+    location.hash = '#/cart';
+  } catch (e) { toast(e.message); }
+};
 
 window.payOrder = id => showPay(id);
+window.claimPaid = async id => {
+  if (!confirm('确认已按页面账户完成转账？财务核对到账后安排发货。')) return;
+  try { await api('/api/orders/' + id + '/claim-paid', { method: 'POST' }); toast('已通知财务核对到账'); render(); }
+  catch (e) { toast(e.message); }
+};
 window.cancelOrder = async id => { if (!confirm('确定取消该订单？')) return; await api('/api/orders/' + id + '/cancel', { method: 'POST' }); toast('订单已取消'); render(); };
 window.confirmOrder = async id => { await api('/api/orders/' + id + '/confirm', { method: 'POST' }); toast('已确认收货'); render(); };
 
@@ -659,6 +805,9 @@ async function renderOrderDetail(id) {
   if (!state.user) return `<div class="empty card"><span class="ico">🔒</span>请先登录</div>`;
   const { order: o } = await api('/api/orders/' + id);
   const a = o.address || {};
+  const w = o.paymentMethod === 'offline' ? await api('/api/me/wallet').catch(() => null) : null;
+  const op = (w && w.wallet && w.wallet.offlinePay) || {};
+  const offlineTodo = o.paymentMethod === 'offline' && o.paymentStatus !== 'paid' && o.status !== 'cancelled';
   return `
   <div class="crumbs"><a href="#/orders">我的订单</a> / 订单详情</div>
   <div class="panel">
@@ -666,13 +815,34 @@ async function renderOrderDetail(id) {
       <h3 style="margin:0">${orderStatusText(o)}</h3>
       <span class="muted" style="font-size:12.5px">订单号 ${o.orderNo} · 下单时间 ${new Date(o.createdAt).toLocaleString('zh-CN', { hour12: false })}</span>
       <div style="margin-left:auto;display:flex;gap:10px">
-        ${o.status === 'pending' ? `<button class="btn btn-sm btn-ghost" onclick="cancelOrder(${o.id})">取消订单</button><button class="btn btn-sm btn-primary" onclick="showPay(${o.id})">去支付</button>` : ''}
+        ${o.status === 'pending' ? `<button class="btn btn-sm btn-ghost" onclick="cancelOrder(${o.id})">取消订单</button>${o.paymentMethod === 'offline' ? '' : `<button class="btn btn-sm btn-primary" onclick="showPay(${o.id})">去支付</button>`}` : ''}
         ${o.status === 'shipped' ? `<button class="btn btn-sm btn-primary" onclick="confirmOrder(${o.id})">确认收货</button>` : ''}
+        ${o.status !== 'cancelled' ? `<button class="btn btn-sm btn-ghost" onclick="rebuyOrder(${o.id})">再来一单</button>` : ''}
       </div>
     </div>
-    ${o.status === 'pending' ? `<p style="margin-top:14px;color:#c0392b;font-size:13px">请在 24 小时内完成支付，超时订单将自动取消（演示环境不会自动取消）。</p>` : ''}
+    ${o.status === 'pending' && o.paymentMethod !== 'offline' ? `<p style="margin-top:14px;color:#c0392b;font-size:13px">请在 24 小时内完成支付，超时订单将自动取消（演示环境不会自动取消）。</p>` : ''}
     ${o.paymentMethod === 'monthly' ? `<p class="credit-note">本单为月结订单 · ${o.paymentStatus === 'settled' ? '已完成回款' : `应结日期 ${o.settlementDueAt ? new Date(o.settlementDueAt).toLocaleDateString('zh-CN') : '-'}`}</p>` : ''}
   </div>
+  ${offlineTodo ? `<div class="panel" style="margin-top:18px;border:1px solid #d6e8de">
+    <h3>${o.offlineType === 'cod' ? '货到付款' : '线下转账'} · 应付 ${money(o.pay)}</h3>
+    ${o.offlineType === 'cod' ? `<p style="font-size:13.5px;line-height:1.9">本单为货到付款，司机送达时现场收款并开具收据；无需提前转账，收到货后付款即可。</p>`
+      : `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start">
+        <div style="flex:1;min-width:260px;font-size:13.5px;line-height:2">
+          <div>收款户名：<b>${esc(op.accountName || '—')}</b></div>
+          <div>开户银行：<b>${esc(op.bank || '—')}</b></div>
+          <div>银行账号：<b>${esc(op.account || '（未配置，请联系客服）')}</b></div>
+          <div>转账金额：<b style="color:#c0392b">${money(o.pay)}</b>（请在附言填订单号 ${esc(o.orderNo)}）</div>
+          ${op.note ? `<p class="muted" style="font-size:12.5px;margin-top:6px">${esc(op.note)}</p>` : ''}
+        </div>
+        ${op.qrImg ? `<div style="text-align:center"><img src="${op.qrImg}" style="width:150px;height:150px;object-fit:contain;border:1px solid #eee;border-radius:10px"><div class="muted" style="font-size:12px;margin-top:4px">扫码转账</div></div>` : ''}
+      </div>`}
+    <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      ${o.paymentStatus === 'claimed'
+        ? `<span class="badge b-gold">已标记转账 · 等待财务确认</span>`
+        : (o.offlineType === 'cod' ? `<span class="badge b-gold">待发货 · 签收时收款</span>`
+          : `<button class="btn btn-primary" onclick="claimPaid(${o.id})">我已转账</button><span class="muted" style="font-size:12px">点此通知财务核对到账</span>`)}
+    </div>
+  </div>` : ''}
   <div class="panel" style="margin-top:18px">
     <h3>商品信息</h3>
     ${o.items.map(i => `<div class="ogood" style="width:100%;justify-content:space-between;margin-bottom:14px">
@@ -698,6 +868,7 @@ async function renderOrderDetail(id) {
       <div class="order-line"><span>支付方式</span><span>${o.paymentMethod === 'monthly' ? '月结' : (o.payChannelText || '在线支付')}</span></div>
       <div class="order-line total"><span>${o.paymentMethod === 'monthly' ? '月结金额' : '实付款'}</span><b>${money(o.pay)}</b></div>
       ${o.paymentMethod === 'monthly' ? `<div class="order-line"><span>回款状态</span><span>${o.paymentStatus === 'settled' ? '已结算' : '未结算'}</span></div>` : ''}
+      ${o.paymentMethod === 'offline' ? `<div class="order-line"><span>收款状态</span><span>${o.paymentStatus === 'paid' ? `已收款${o.offlinePaidAmount ? ' ' + money(o.offlinePaidAmount) : ''}` : (o.paymentStatus === 'claimed' ? '客户已转账，待确认' : '未收款')}</span></div>` : ''}
     </div>
   </div>`;
 }
@@ -815,7 +986,7 @@ async function renderMine(query = {}) {
   let body = '';
   const extra = {};
   if (tab === 'message') extra.msg = await api('/api/me/messages').catch(() => null);
-  if (tab === 'frequent') extra.freq = await api('/api/me/frequent').catch(() => null);
+  if (tab === 'frequent') { extra.freq = await api('/api/me/frequent').catch(() => null); extra.replenish = await api('/api/me/replenish').catch(() => null); }
   if (tab === 'service') {
     extra.ret = await api('/api/returns/mine').catch(() => null);
     extra.inv = await api('/api/me/invoices').catch(() => null);
@@ -842,7 +1013,7 @@ async function renderMine(query = {}) {
       </div>`).join('') || '<div class="muted">还没有优惠券</div>'}
     </div>`;
   else if (tab === 'message') body = messageTabBody(extra.msg);
-  else if (tab === 'frequent') body = frequentTabBody(extra.freq, orders);
+  else if (tab === 'frequent') body = frequentTabBody(extra.freq, orders, extra.replenish);
   else if (tab === 'service') body = serviceTabBody(extra.ret, extra.inv, orders);
   else if (tab === 'qual') body = qualTabBody(extra.qual);
   else body = `
@@ -1090,6 +1261,11 @@ function buildCatDrop() {
 }
 
 function boot() {
+  // 业务员分享链接：?ref=邀请码，注册时自动带入
+  try {
+    const ref = new URLSearchParams(location.search).get('ref');
+    if (ref) localStorage.setItem('hy_ref', String(ref).trim().toUpperCase());
+  } catch { }
   syncHeader();
   $('#cartBtn').onclick = () => location.hash = '#/cart';
   $('#searchBtn').onclick = () => {
@@ -1138,10 +1314,24 @@ window.readAllMessages = async () => {
   try { await api('/api/me/messages/read', { method: 'POST', body: {} }); toast('已全部标为已读'); render(); } catch (e) { toast(e.message); }
 };
 
-function frequentTabBody(freq, orders) {
+function frequentTabBody(freq, orders, repl) {
   const list = (freq && freq.list) || [];
+  const due = (repl && repl.list) || [];
   const last = orders.find(o => o.status !== 'cancelled');
   return `
+  ${due.length ? `<div class="panel" style="margin-bottom:20px;border:1px solid #f0d9a8;background:#fffdf6">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <div style="flex:1"><b>该补货了 · ${due.length} 个品种</b><br><small class="muted">按你以往的购买间隔推算，${due[0].daysLeft <= 0 ? '已有品种到最后补货日，建议尽快下单' : '最早还有 ' + due[0].daysLeft + ' 天到期'}</small></div>
+      <button class="btn btn-primary btn-sm" onclick="addAllReplenish()">全部加购</button>
+    </div>
+    <div style="margin-top:14px">
+      ${due.map(x => `<div class="order-line" style="align-items:center;gap:12px">
+        <span style="flex:1;display:flex;align-items:center;gap:10px"><img src="${x.img}" style="width:42px;height:42px;border-radius:8px;object-fit:cover"><span><b style="font-size:13.5px">${esc(x.name)}</b><br><small class="muted">${esc(x.spec)} · 约 ${x.cycle} 天一次 · ${x.daysLeft <= 0 ? '已到最后补货日' : '还有 ' + x.daysLeft + ' 天'}</small></span></span>
+        <span class="muted" style="font-size:12.5px">建议 ${x.qty} 件</span>
+        ${x.available ? `<button class="btn btn-ghost btn-sm" onclick="reorderItem('${x.productId}','${esc(x.spec)}',${x.qty})">加购</button>` : '<span class="muted" style="font-size:12px">缺货</span>'}
+      </div>`).join('')}
+    </div>
+  </div>` : ''}
   <div class="section-head" style="margin-top:6px"><h2>常购清单</h2><span class="muted" style="font-size:12.5px">按历史购买频次排序</span></div>
   <div class="panel" style="margin-bottom:20px">
     <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
@@ -1172,6 +1362,19 @@ window.quickReorder = async () => {
 window.reorderItem = async (productId, spec, qty) => {
   try { await api('/api/cart', { method: 'POST', body: { productId, spec, qty } }); await refreshCartCount(); toast('已加入购物车'); }
   catch (e) { toast(e.message); }
+};
+window.addAllReplenish = async () => {
+  const r = await api('/api/me/replenish').catch(() => null);
+  const list = (r && r.list) || [];
+  if (!list.length) return toast('暂无需要补货的品种');
+  let okCount = 0, skip = [];
+  for (const x of list) {
+    if (!x.available) { skip.push(x.name); continue; }
+    try { await api('/api/cart', { method: 'POST', body: { productId: x.productId, spec: x.spec, qty: x.qty } }); okCount++; }
+    catch (e) { skip.push(x.name); }
+  }
+  await refreshCartCount();
+  toast(`已加入 ${okCount} 个品种${skip.length ? '，跳过：' + skip.join('、') : ''}`);
 };
 
 function serviceTabBody(ret, inv, orders) {

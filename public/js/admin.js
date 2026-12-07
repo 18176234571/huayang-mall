@@ -65,10 +65,17 @@ function orderStatusText(o) {
     if (o.status === 'shipped') return '已发货 · 未结';
     if (o.status === 'completed') return '已完成 · 未结';
   }
+  if (o.paymentMethod === 'offline') {
+    if (o.paymentStatus === 'paid') return base + ' · 已收款';
+    if (o.paymentStatus === 'claimed') return '待确认收款 · 客户已转账';
+    if (o.status === 'shipped') return '已发货 · 待收款';
+    return o.offlineType === 'cod' ? '货到付款 · 待发货' : '待收款 · 线下转账';
+  }
   return base;
 }
 function orderBadgeClass(o) {
   if (o.paymentMethod === 'monthly' && o.paymentStatus !== 'settled' && o.status !== 'cancelled') return 'b-gold';
+  if (o.paymentMethod === 'offline' && o.paymentStatus !== 'paid' && o.status !== 'cancelled') return 'b-gold';
   return STATUS_BADGE[o.status] || 'b-gray';
 }
 const STATUS_BADGE = { pending: 'b-gold', paid: 'b-blue', shipped: 'b-green', completed: 'b-gray', cancelled: 'b-gray' };
@@ -638,7 +645,8 @@ async function renderOrders(page) {
         <td class="muted">${new Date(o.createdAt).toLocaleString('zh-CN', { hour12: false })}</td>
         <td style="text-align:right">
           <button class="btn btn-sm btn-ghost" onclick="viewOrder(${o.id})">详情</button>
-          ${o.status === 'paid' ? `<button class="btn btn-sm btn-primary" onclick="shipOrder(${o.id})">发货</button>` : ''}
+          ${o.paymentMethod === 'offline' && o.paymentStatus !== 'paid' && o.status !== 'cancelled' ? `<button class="btn btn-sm btn-primary" onclick="receiveOrder(${o.id})">确认收款</button>` : ''}
+          ${o.status === 'paid' || (o.paymentMethod === 'offline' && o.offlineType === 'cod' && o.status === 'pending') ? `<button class="btn btn-sm btn-primary" onclick="shipOrder(${o.id})">发货</button>` : ''}
           ${o.paymentMethod === 'monthly' && o.paymentStatus !== 'settled' && o.status !== 'cancelled' ? `<button class="btn btn-sm btn-primary" onclick="settleOrder(${o.id})">登记回款</button>` : ''}
         </td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">暂无订单</div></td></tr>'}</tbody></table>
       <div class="pager"><span class="muted">第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
@@ -839,6 +847,32 @@ window.settleOrder = async id => {
   if (!confirm('确认该笔月结账款已回款？')) return;
   try { await api('/api/admin/orders/' + id + '/settle', { method: 'POST' }); closeModal(); toast('月结回款已登记'); renderPage(); }
   catch (e) { toast(e.message); }
+};
+/* 线下收款：确认到账（转账/货到付款/现金） */
+window.receiveOrder = async id => {
+  const list = S.cache.ordersList || [];
+  const o = list.find(x => x.id === Number(id)) || {};
+  const cod = o.offlineType === 'cod';
+  openModal(`<h3>确认线下收款</h3>
+    <p class="muted" style="font-size:12.5px">订单 ${esc(o.orderNo || id)} · ${esc((o.address || {}).name || '')} ${esc((o.address || {}).phone || '')}</p>
+    ${o.paymentStatus === 'claimed' ? '<p class="badge b-gold" style="display:inline-block;margin-bottom:10px">客户已标记转账，请核对银行流水</p>' : ''}
+    <div class="field"><label>收款方式</label>
+      <select id="rcvMethod">
+        ${cod ? '<option value="现金">现金</option><option value="微信收款码">微信收款码</option><option value="支付宝收款码">支付宝收款码</option><option value="转账">对公转账</option>'
+      : '<option value="转账">对公转账</option><option value="微信收款码">微信收款码</option><option value="支付宝收款码">支付宝收款码</option><option value="现金">现金</option>'}
+      </select>
+    </div>
+    <div class="field"><label>实收金额（应付 ${money(o.pay || 0)}）</label><input id="rcvAmount" type="number" step="0.01" value="${Number(o.pay || 0).toFixed(2)}"></div>
+    <div class="field"><label>备注（可填流水号 / 收款人）</label><input id="rcvNote" placeholder="如：建行流水 6217…7890"></div>
+    <button class="btn btn-primary" onclick="doReceive(${id})">确认到账</button>`);
+};
+window.doReceive = async id => {
+  const amount = Number($('#rcvAmount').value);
+  if (!(amount > 0)) return toast('请填写实收金额');
+  try {
+    await api('/api/admin/orders/' + id + '/receive', { method: 'POST', body: { amount, method: $('#rcvMethod').value, note: $('#rcvNote').value.trim() } });
+    closeModal(); toast('已确认收款，订单进入待发货'); renderPage();
+  } catch (e) { toast(e.message); }
 };
 
 /* ---------------- 客户月度对账单 ---------------- */
@@ -1439,6 +1473,7 @@ window.saveFreight = async () => {
 async function renderMembers(page) {
   const mtab = S.tab.members || 'list';
   if (mtab === 'quals') return renderQuals(page);
+  if (mtab === 'replenish') return renderReplenish(page);
   const d = await api('/api/admin/users');
   S.cache.members = d.list;
   const kw = S.cache.mKeyword || '';
@@ -1461,7 +1496,7 @@ async function renderMembers(page) {
   const withOrders = users.filter(u => u.orderCount > 0).length;
   const repeat = users.filter(u => u.orderCount >= 2).length;
   const totalAmount = users.reduce((s, u) => s + u.amount, 0);
-  page.innerHTML = setTabs('members', [['list', '客户列表'], ['quals', '首营审核']], 'list') + `
+  page.innerHTML = setTabs('members', [['list', '客户列表'], ['replenish', '补货提醒'], ['quals', '首营审核']], mtab) + `
     <div class="stat-strip">
       <span>客户账号 <b>${users.length}</b></span>
       <span>有成交 <b>${withOrders}</b></span>
@@ -1683,6 +1718,7 @@ async function renderSettings(page) {
   const sms = (d.settings.sms) || { enabled: false, provider: 'mock', webhook: '', sign: '' };
   const erp = erpRes && erpRes.key ? erpRes : null;
   const pay = (payRes && payRes.pay) || { wechat: {}, alipay: {}, mode: 'mock', rechargeEnabled: true, rechargeMax: 50000 };
+  const op = d.settings.offlinePay || { enabled: true, transfer: true, cod: true, accountName: '', bank: '', account: '', qrImg: '', note: '' };
   page.innerHTML = `
     <div class="panel" style="max-width:560px">
       <div class="panel-head"><h3>店铺基础信息</h3></div>
@@ -1743,6 +1779,29 @@ async function renderSettings(page) {
       <div class="field"><label><input type="checkbox" id="payRcOn" style="width:auto;height:auto;margin-right:6px"${pay.rechargeEnabled !== false ? ' checked' : ''}>允许客户自助充值货款金</label></div>
       <p class="muted" style="font-size:12px;margin:2px 0 12px">AppSecret 保存后不再回显；填了 AppID 才视为该通道已开通，未开通时前台支付与绑定走模拟流程并明确标注。真实收款还需在微信支付/支付宝后台配置回调域名。</p>
       <button class="btn btn-primary" onclick="savePay()">保存支付配置</button>
+    </div>
+    <div class="panel mt16" style="max-width:760px">
+      <div class="panel-head"><h3>线下收款</h3><span class="sub">没有商户号也能收钱：对公转账 + 货到付款，后台确认到账后出库</span></div>
+      <div class="row2">
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="opOn" style="width:auto;height:auto;margin:0"${op.enabled !== false ? ' checked' : ''}>启用线下收款</label></div>
+        <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="opTransfer" style="width:auto;height:auto;margin:0"${op.transfer !== false ? ' checked' : ''}>允许对公转账</label></div>
+      </div>
+      <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="opCod" style="width:auto;height:auto;margin:0"${op.cod !== false ? ' checked' : ''}>允许货到付款（司机现场收款，可先发货）</label></div>
+      <div class="row2">
+        <div class="field"><label>收款户名</label><input id="opName" value="${esc(op.accountName || '')}" maxlength="40" placeholder="广东华阳药业有限公司"></div>
+        <div class="field"><label>开户银行</label><input id="opBank" value="${esc(op.bank || '')}" maxlength="40" placeholder="中国农业银行湛江赤坎支行"></div>
+      </div>
+      <div class="field"><label>银行账号</label><input id="opAccount" value="${esc(op.account || '')}" maxlength="40" placeholder="44-xxxxxxxxxxxxxxxxx"></div>
+      <div class="row2">
+        <div class="field"><label>收款码（微信/支付宝合并码，选填）</label>
+          <input type="file" id="opQrFile" accept="image/*" onchange="uploadOfflineQr(this)">
+          <input type="hidden" id="opQrImg" value="${esc(op.qrImg || '')}">
+        </div>
+        <div class="field"><label>&nbsp;</label><div id="opQrPrev">${op.qrImg ? `<img src="${esc(op.qrImg)}" style="width:96px;height:96px;object-fit:contain;border:1px solid #e5e9e7;border-radius:8px;background:#fff">` : '<span class="muted" style="font-size:12.5px">未上传，客户结算页只显示账号信息</span>'}</div></div>
+      </div>
+      <div class="field"><label>给客户的收款说明</label><textarea id="opNote" rows="2" maxlength="120">${esc(op.note || '')}</textarea></div>
+      <p class="muted" style="font-size:12px;margin:2px 0 12px">结算页会对客户展示以上信息；客户点「我已转账」后订单进入「待确认收款」，在订单列表点「确认收款」核销，订单才转待发货。</p>
+      <button class="btn btn-primary" onclick="saveOfflinePay()">保存线下收款</button>
     </div>
     <div class="panel mt16" style="max-width:760px">
       <div class="panel-head"><h3>合规与短信</h3><span class="sub">首营审核、经营范围管控、到货通知短信</span></div>
@@ -2042,6 +2101,32 @@ window.savePay = async () => {
     toast('支付配置已保存');
     $('#payWxSecret').value = ''; $('#payAliSecret').value = ''; $('#payWxV3').value = ''; $('#payWxKey').value = ''; $('#payAliPub').value = '';
     await renderSettings($('#page'));
+  } catch (e) { toast(e.message); }
+};
+window.uploadOfflineQr = input => {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (f.size > 2 * 1024 * 1024) return toast('图片需小于 2MB');
+  const r = new FileReader();
+  r.onload = () => {
+    $('#opQrImg').value = r.result;
+    $('#opQrPrev').innerHTML = `<img src="${r.result}" style="width:96px;height:96px;object-fit:contain;border:1px solid #e5e9e7;border-radius:8px;background:#fff">`;
+  };
+  r.readAsDataURL(f);
+};
+window.saveOfflinePay = async () => {
+  try {
+    await api('/api/admin/settings', { method: 'PUT', body: { settings: { offlinePay: {
+      enabled: $('#opOn').checked,
+      transfer: $('#opTransfer').checked,
+      cod: $('#opCod').checked,
+      accountName: $('#opName').value.trim(),
+      bank: $('#opBank').value.trim(),
+      account: $('#opAccount').value.trim(),
+      qrImg: $('#opQrImg').value.trim(),
+      note: $('#opNote').value.trim()
+    } } } });
+    toast('线下收款已保存，结算页即时生效');
   } catch (e) { toast(e.message); }
 };
 window.saveOrg = async () => {
@@ -2826,6 +2911,63 @@ window.rcDetail = json => {
     <table><thead><tr><th>商城单号</th><th>结果</th><th>账单金额</th><th>商城金额</th></tr></thead>
     <tbody>${rows.map(r => `<tr><td>${r.orderNo}</td><td>${esc(r.result)}</td><td>${r.bill == null ? '-' : money(r.bill)}</td><td>${r.mall == null ? '-' : money(r.mall)}</td></tr>`).join('')}</tbody></table></div>`;
   document.body.appendChild(box);
+};
+
+/* ---------------- 补货提醒：按客户历史购买间隔推算 ---------------- */
+async function renderReplenish(page) {
+  const horizon = Number(S.cache.repHorizon || 7);
+  const d = await api('/api/admin/replenish?horizon=' + horizon);
+  const list = d.list || [];
+  const totalItems = list.reduce((s, x) => s + x.count, 0);
+  const totalAmount = list.reduce((s, x) => s + x.amount, 0);
+  page.innerHTML = setTabs('members', [['list', '客户列表'], ['replenish', '补货提醒'], ['quals', '首营审核']], 'replenish') + `
+    <div class="stat-strip">
+      <span>未来 ${horizon} 天该补货客户 <b class="warn">${d.count}</b></span>
+      <span>涉及品种 <b>${totalItems}</b></span>
+      <span>预计回补金额 <b class="good">${money(totalAmount)}</b></span>
+      <span class="muted" style="font-size:12px">口径：同一品种买过 ≥2 次，按平均间隔推算下次补货日，提前期 ${horizon} 天</span>
+    </div>
+    <div class="toolbar">
+      <select id="repHorizon">
+        ${[3, 7, 14, 30].map(h => `<option value="${h}"${h === horizon ? ' selected' : ''}>提前 ${h} 天</option>`).join('')}
+      </select>
+      <button class="btn btn-sm btn-ghost" onclick="S.cache.repHorizon=Number($('#repHorizon').value);renderPage()">刷新</button>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-ghost" onclick="exportReplenish()">导出 CSV</button>
+    </div>
+    ${list.length ? `<div class="panel" style="padding:18px 20px">
+      ${list.map(x => `<div style="padding:14px 0;border-bottom:1px solid #f1f4f2">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <b style="font-size:14px">${esc(x.name)}</b>
+          <span class="muted" style="font-size:12.5px">${esc(x.phone)}${x.salesName ? ' · 业务员 ' + esc(x.salesName) : ' · 未分配业务员'}</span>
+          <span class="badge b-gold">${x.count} 个品种</span>
+          <span class="muted" style="font-size:12.5px">预计 ${money(x.amount)}</span>
+          <span style="flex:1"></span>
+          <button class="btn btn-sm btn-ghost" onclick="copyPhone('${esc(x.phone)}')">复制手机号</button>
+        </div>
+        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+          ${x.items.map(i => `<span class="tag" title="${esc(i.spec)} · ${i.daysLeft <= 0 ? '已到补货日' : i.daysLeft + ' 天后'}">${esc(i.name)} ${i.qty}件 · ${i.daysLeft <= 0 ? '已到期' : i.daysLeft + '天'}</span>`).join('')}
+        </div>
+      </div>`).join('')}
+    </div>` : '<div class="empty card">未来这段时间没有需要补货的客户。数据需要客户同一品种买过至少 2 次才能算出周期。</div>'}`;
+}
+window.copyPhone = phone => {
+  if (!phone) return;
+  navigator.clipboard.writeText(phone).then(() => toast('已复制 ' + phone)).catch(() => toast(phone));
+};
+window.exportReplenish = async () => {
+  try {
+    const horizon = Number(S.cache.repHorizon || 7);
+    const d = await api('/api/admin/replenish?horizon=' + horizon);
+    const rows = [['客户', '手机', '业务员', '品种数', '预计金额', '品种明细']];
+    d.list.forEach(x => rows.push([x.name, x.phone, x.salesName, x.count, x.amount, x.items.map(i => `${i.name}(${i.spec})×${i.qty}`).join(' / ')]));
+    const csv = '\ufeff' + rows.map(r => r.map(v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = `补货提醒_${horizon}天.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  } catch (e) { toast(e.message); }
 };
 
 async function renderQuals(page) {
