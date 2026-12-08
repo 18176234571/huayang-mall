@@ -1,5 +1,5 @@
 /* 华阳自营商城 Service Worker：页面/脚本网络优先（保证更新即时生效），图片缓存优先，接口不缓存 */
-const VER = 'hy-v4';
+const VER = 'hy-v5';
 const SHELL = [
   '/',
   '/css/store.css',

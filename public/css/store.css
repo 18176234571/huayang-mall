@@ -370,3 +370,203 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
   .mine-grid{grid-template-columns:1fr !important}
   .grid-products{grid-template-columns:repeat(2,1fr) !important}
 }
+
+/* ================= 移动端改造 v2（底部导航 / 紧凑页头 / 卡片式购物车 / 吸底购买栏） ================= */
+.tabbar{display:none}
+.buy-bar{display:none}
+.c-mprice{display:none}
+
+@media (max-width:760px){
+  body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}
+  body.no-tabbar{padding-bottom:env(safe-area-inset-bottom)}
+
+  /* 页头：单行紧凑，仅品牌标 + 搜索 + 购物车图标 */
+  .site-header{position:static;box-shadow:none}
+  .header-main{position:sticky;top:0;z-index:120;flex-wrap:nowrap;gap:8px;padding:8px 0;background:rgba(255,255,255,.97);backdrop-filter:blur(10px);box-shadow:0 1px 0 var(--line)}
+  .topbar{display:none}
+  .brand-mark{width:34px;height:34px;font-size:15px;border-radius:9px}
+  .brand-text{display:none}
+  .searchbox{order:0;flex:1 1 auto;max-width:none;height:36px;border-width:1px;border-radius:18px}
+  .searchbox input{font-size:16px;padding:0 12px}
+  .searchbox button{width:auto;padding:0 14px;font-size:13px;letter-spacing:0;border-radius:0 18px 18px 0}
+  .cart-btn{flex:0 0 auto;width:34px;height:34px;padding:0;border-radius:50%;justify-content:center;gap:0;margin-left:0}
+  .cart-btn > span:not(.cart-icon){display:none}
+  .cart-btn .cart-icon{font-size:16px;line-height:1}
+  .cart-btn em{position:absolute;top:-5px;right:-5px;min-width:16px;height:16px;padding:0 4px;font-size:10px;background:#e4572e}
+  .mainnav{border-top:0;background:#fff}
+  .mainnav .wrap{height:40px;gap:16px;padding:0 12px;font-size:13px}
+  .mainnav a{font-size:13px;line-height:38px;padding:0;flex:none}
+
+  /* 首页 banner：由 2/3 屏压到 4:3，副文案截断 */
+  .hero{margin-top:10px;gap:10px}
+  .hero-main{min-height:0;aspect-ratio:4/3;border-radius:14px}
+  .hero-copy{padding:0 0 0 20px;max-width:80%}
+  .hero-copy .eyebrow{font-size:10px;letter-spacing:2px;margin-bottom:6px}
+  .hero-copy h1{font-size:22px;line-height:1.3;letter-spacing:0}
+  .hero-copy p{font-size:12px;margin-top:6px;line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .hero-copy .btn{margin-top:12px;height:36px;padding:0 16px;font-size:13px}
+  .hero-dots{left:20px;bottom:14px}
+  .hero-side{gap:10px}
+  .hero-mini{padding:12px 14px;border-radius:12px}
+  .hero-mini h3{font-size:13.5px}
+  .hero-mini p{font-size:11.5px;margin:4px 0 8px}
+  .hero-mini .amount{font-size:20px}
+  .hero-mini .btn{height:32px;font-size:12.5px}
+
+  /* 商品卡：两列、双行标题、隐藏副标题 */
+  .grid-products{gap:10px}
+  .pcard{border-radius:12px}
+  .pcard .body{padding:10px 10px 12px;gap:5px}
+  .pcard h3{font-size:13.5px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:36px}
+  .pcard .sub,.pcard .sales{display:none}
+  .pcard .tags .tag{font-size:10px;padding:1px 6px}
+  .pcard .price{font-size:17px}
+  .pcard .market{font-size:11px}
+  .pcard .badge{left:8px;top:8px;font-size:10px;padding:1px 7px}
+
+  .section{margin-top:26px}
+  .section-head h2{font-size:17px}
+
+  /* 页脚：品牌整行 + 两列，取消四列竖排 */
+  .site-footer{padding:24px 0 14px;margin-top:26px}
+  .foot-cols{grid-template-columns:1fr 1fr;gap:18px}
+  .foot-brand{grid-column:1/-1;order:-1;padding-bottom:12px;border-bottom:1px solid var(--line)}
+  .foot-cols h4{font-size:13px;margin-bottom:8px}
+  .foot-cols p{font-size:12px;line-height:1.9}
+  .foot-brand .brand-mark{width:34px;height:34px;font-size:15px}
+  .foot-brand p{font-size:13.5px}
+  .foot-brand small{font-size:11.5px;line-height:1.7}
+  .foot-copy{margin-top:16px;padding-top:12px;font-size:11px;line-height:1.8}
+
+  /* 购物车：表格转卡片 */
+  .cart-wrap{margin-top:12px;border-radius:12px}
+  .cart-head{display:none}
+  .cart-item{grid-template-columns:24px 1fr auto;grid-template-areas:"chk info info" "chk qty op";gap:10px;padding:12px 14px;align-items:center}
+  .cart-item .c-chk{grid-area:chk;align-self:start;padding-top:2px}
+  .cart-item .c-info{grid-area:info;display:flex;gap:10px;align-items:flex-start}
+  .cart-item .thumb{width:64px;height:64px;flex:0 0 64px;border-radius:9px}
+  .cart-item .c-main{min-width:0;flex:1}
+  .cart-item .c-main h3{font-size:13.5px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .cart-item .c-main small{font-size:11.5px;color:var(--muted)}
+  .c-mprice{display:flex;align-items:baseline;gap:8px;margin-top:5px}
+  .c-mprice b{color:#c0392b;font-size:14.5px}
+  .c-mprice .muted{font-size:11px}
+  .cart-item .c-price,.cart-item .c-sub{display:none}
+  .cart-item .c-qty{grid-area:qty;justify-self:start}
+  .cart-item .c-qty .qty{height:32px}
+  .cart-item .c-qty .qty button{width:30px}
+  .cart-item .c-op{grid-area:op;justify-self:end}
+  .cart-item .c-op .btn{height:32px;padding:0 10px;font-size:12.5px}
+  .cart-sum{display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"chk all total" "freight freight btn";gap:8px 10px;padding:12px 14px;align-items:center}
+  .cart-sum .c-chk{grid-area:chk}
+  .cart-sum .c-all{grid-area:all;font-size:13px}
+  .cart-sum .total{grid-area:total;justify-self:end;font-size:12.5px;display:flex;align-items:baseline;gap:4px}
+  .cart-sum .total b{font-size:19px}
+  .cart-sum .c-freight{grid-area:freight;font-size:11.5px}
+  .cart-sum .c-btn{grid-area:btn;justify-self:end;height:40px;min-width:108px;padding:0 18px;font-size:14px}
+
+  /* 订单卡：操作按钮两列等宽、金额下移 */
+  .order-card{border-radius:12px}
+  .order-top{flex-wrap:wrap;gap:4px 10px;padding:10px 14px;font-size:11.5px}
+  .order-top .status{margin-left:auto;font-size:12px}
+  .order-body{flex-direction:row;flex-wrap:wrap;padding:12px 14px;gap:8px}
+  .order-goods{flex:1 1 100%;gap:10px}
+  .ogood img{width:52px;height:52px;border-radius:8px}
+  .order-amount{width:auto;text-align:right;margin-left:auto;font-size:12px}
+  .order-amount b{font-size:16px}
+  .order-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 14px 14px}
+  .order-actions .btn{width:100%;height:36px;min-width:0;padding:0 6px;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* 页内 tab：横滑 + 收窄 */
+  .tabs{gap:18px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .tabs::-webkit-scrollbar{display:none}
+  .tabs .tab{font-size:14px;padding:10px 0;flex:0 0 auto}
+
+  /* 弹窗改底部抽屉 */
+  .modal-mask{align-items:flex-end}
+  .modal{width:100%;max-width:100%;border-radius:18px 18px 0 0;padding:20px 18px calc(20px + env(safe-area-inset-bottom));max-height:88vh}
+  .modal .close{top:10px;right:14px}
+  .modal h3{font-size:17px}
+
+  .toast{bottom:calc(74px + env(safe-area-inset-bottom))}
+  input,select,textarea{font-size:16px}
+
+  /* 底部导航 */
+  .tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:130;height:calc(58px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);background:rgba(255,255,255,.97);backdrop-filter:blur(12px);border-top:1px solid #e8ece9;box-shadow:0 -4px 16px rgba(16,54,44,.05)}
+  body.no-tabbar .tabbar{display:none}
+  .tabbar a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10.5px;color:#8b9891;position:relative;-webkit-tap-highlight-color:transparent;text-decoration:none}
+  .tabbar a.on{color:#0f6b57}
+  .tabbar svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .tabbar em{position:absolute;top:5px;left:calc(50% + 6px);min-width:15px;height:15px;padding:0 4px;border-radius:8px;background:#e4572e;color:#fff;font-size:9.5px;font-style:normal;line-height:15px;text-align:center;display:none}
+
+  /* 商品详情吸底购买栏 */
+  .detail{padding:14px;border-radius:14px;gap:16px;margin-top:10px}
+  .detail-info h1{font-size:19px}
+  .detail-tabs{padding:0 14px 20px;border-radius:14px;margin-top:12px}
+  .buy-row .btn{height:42px}
+  .buy-bar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:125;align-items:center;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(16,54,44,.06)}
+  body:not(.no-tabbar) .buy-bar{bottom:calc(58px + env(safe-area-inset-bottom))}
+  .buy-bar .bb-price{font-size:12px;color:#c0392b;white-space:nowrap;display:flex;align-items:baseline;gap:1px}
+  .buy-bar .bb-price b{font-size:20px;font-weight:700;font-family:"DIN Alternate",Arial}
+  .buy-bar .bb-cart{height:40px;padding:0 14px;border-radius:20px;background:var(--green-soft);color:var(--green-deep);font-size:13.5px;font-weight:600;border:0;white-space:nowrap}
+  .buy-bar .bb-buy{flex:1;height:40px;border-radius:20px;font-size:14.5px;padding:0}
+}
+
+/* 移动端 v2 补丁：列表页筛选与排序条 */
+@media (max-width:760px){
+  .crumbs{margin:12px 0;font-size:12px}
+  .list-layout{gap:12px;margin-top:0}
+  .filter{position:static;display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px;border-radius:12px}
+  .filter h4{display:none}
+  .filter .cat-item{padding:7px 11px;background:#f3f6f4;border-radius:16px;font-size:12.5px;flex:0 0 auto;white-space:nowrap}
+  .filter .cat-item.on{background:var(--green);color:#fff}
+  .filter .price-input{width:100%;margin-top:2px}
+  .filter input{height:34px;font-size:14px}
+  .filter .apply{width:100%;margin-top:0;height:36px}
+  .list-toolbar{flex-wrap:nowrap;overflow-x:auto;gap:6px;padding:8px 10px;margin-bottom:12px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .list-toolbar::-webkit-scrollbar{display:none}
+  .sort-item{flex:0 0 auto;font-size:12.5px;padding:5px 11px;white-space:nowrap}
+  .toolbar-count{flex:0 0 auto;margin-left:auto;font-size:11.5px;white-space:nowrap;padding-left:8px}
+  .pager button{width:34px;height:34px}
+}
+
+/* 移动端 v2 补丁：个人中心 */
+@media (max-width:760px){
+  .mine-head{padding:16px 14px;gap:12px;border-radius:14px;margin-top:12px}
+  .mine-head .avatar{width:52px;height:52px;font-size:20px}
+  .mine-head h2{font-size:17px}
+  .mine-head p{font-size:11.5px}
+  .mine-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;width:100%;margin:12px 0 0;padding-top:12px;border-top:1px solid rgba(255,255,255,.18)}
+  .mine-stats div{text-align:center;min-width:0}
+  .mine-stats b{font-size:15px;letter-spacing:0}
+  .mine-stats small{font-size:10.5px;line-height:1.3;white-space:nowrap}
+  .mine-grid{grid-template-columns:1fr 1fr !important;gap:10px;margin-top:12px}
+  .mine-tile{padding:14px 12px;gap:10px;flex-direction:column;align-items:flex-start;border-radius:12px}
+  .mine-tile .ico{width:38px;height:38px;border-radius:10px;font-size:18px}
+  .mine-tile b{font-size:13px}
+  .mine-tile small{font-size:11px;line-height:1.4}
+  .foot-brand p{white-space:nowrap}
+}
+
+/* 移动端 v2 补丁：列表页不出横向溢出 */
+@media (max-width:760px){
+  .list-layout{grid-template-columns:minmax(0,1fr)}
+  .list-layout > div{min-width:0}
+  .grid-products > .pcard{min-width:0}
+  .filter{min-width:0}
+}
+
+/* 桌面端：购物车新结构样式（移动端不受影响） */
+@media (min-width:761px){
+  .cart-item .c-info{display:flex;gap:14px;align-items:center}
+  .cart-item .c-main h3{font-size:14.5px}
+  .cart-item .c-main small{color:var(--muted);font-size:12px}
+  .cart-item .c-price,.cart-item .c-sub{font-size:15px;color:#3d4c46}
+  .cart-item .c-price small{font-size:12px}
+}
+
+@media (max-width:760px){
+  .toolbar-count{position:sticky;right:0;background:#fff;box-shadow:-10px 0 10px #fff}
+}
+
+.foot-brand p{white-space:nowrap}

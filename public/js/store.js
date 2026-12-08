@@ -92,9 +92,14 @@ function syncHeader() {
 }
 
 async function refreshCartCount() {
-  if (!state.user) { $('#cartCount').textContent = 0; return; }
-  try { const d = await api('/api/cart'); state.cartItems = d.list; $('#cartCount').textContent = d.list.reduce((s, i) => s + i.qty, 0); }
-  catch { $('#cartCount').textContent = 0; }
+  const setBadge = n => {
+    const c = $('#cartCount'); if (c) c.textContent = n;
+    const t = $('#tabCartBadge');
+    if (t) { t.textContent = n > 99 ? '99+' : n; t.style.display = n > 0 ? 'block' : 'none'; }
+  };
+  if (!state.user) { setBadge(0); return; }
+  try { const d = await api('/api/cart'); state.cartItems = d.list; setBadge(d.list.reduce((s, i) => s + i.qty, 0)); }
+  catch { setBadge(0); }
 }
 
 /* ---------------- 通用组件 ---------------- */
@@ -301,6 +306,11 @@ function renderProduct(p, related) {
       <div class="assure"><span>正品保障</span><span>满 99 包邮</span><span>七天无理由</span><span>自营仓直发</span></div>
     </div>
   </div>
+  <div class="buy-bar" id="buyBar">
+    <div class="bb-price"><small>¥</small><b id="bbPrice">${Number(p.price).toFixed(2)}</b></div>
+    <button class="bb-cart" id="bbCart">加入购物车</button>
+    <button class="btn btn-primary bb-buy" id="bbBuy">${p.stock > 0 ? '立即购买' : '到货通知'}</button>
+  </div>
   <div class="detail-tabs">
     <div class="tabs">
       <div class="tab on" data-t="0">商品详情</div><div class="tab" data-t="1">规格参数</div><div class="tab" data-t="2">售后保障</div>
@@ -320,6 +330,7 @@ function bindProduct(p) {
     const s = p.specs[specIdx];
     priceEl.innerHTML = `<small>¥</small>${Number(s.price).toFixed(2)}`;
     $('#qNum').textContent = qty;
+    if ($('#bbPrice')) $('#bbPrice').textContent = Number(s.price).toFixed(2);
   };
   opts.forEach(o => o.onclick = () => {
     specIdx = Number(o.dataset.i); opts.forEach(x => x.classList.remove('on')); o.classList.add('on'); update();
@@ -341,6 +352,9 @@ function bindProduct(p) {
     catch (e) { toast(e.message); }
   };
   if ($('#sharePoster')) $('#sharePoster').onclick = () => openPoster(p, specIdx);
+  // 移动端吸底购买栏：代理原有按钮
+  if ($('#bbCart')) $('#bbCart').onclick = () => { const b = $('#addCart'); if (b) b.click(); else if ($('#notifyMe')) $('#notifyMe').click(); };
+  if ($('#bbBuy')) $('#bbBuy').onclick = () => { const b = $('#buyNow'); if (b) b.click(); else if ($('#notifyMe')) $('#notifyMe').click(); };
   if ($('#buyNow')) $('#buyNow').onclick = () => {
     if (needLogin()) return;
     const s = p.specs[specIdx];
@@ -489,22 +503,26 @@ async function renderCart() {
     <div class="cart-head"><div></div><div>商品</div><div>单价</div><div>数量</div><div>小计</div><div>操作</div></div>
     ${list.map(i => `
       <div class="cart-item">
-        <div><span class="checkbox${i.checked ? ' on' : ''}" onclick="toggleCart('${i.productId}','${esc(i.spec)}',${!i.checked})">${i.checked ? '✓' : ''}</span></div>
-        <div class="info">
-          <a class="thumb" href="#/product/${i.productId}"><img src="${i.img}"></a>
-          <div><a href="#/product/${i.productId}"><h3>${esc(i.name)}</h3></a><small>${esc(i.spec)}</small></div>
+        <div class="c-chk"><span class="checkbox${i.checked ? ' on' : ''}" onclick="toggleCart('${i.productId}','${esc(i.spec)}',${!i.checked})">${i.checked ? '✓' : ''}</span></div>
+        <div class="c-info">
+          <a class="thumb" href="#/product/${i.productId}"><img src="${i.img}" loading="lazy" alt="${esc(i.name)}"></a>
+          <div class="c-main">
+            <a href="#/product/${i.productId}"><h3>${esc(i.name)}</h3></a>
+            <small>${esc(i.spec)}</small>
+            <div class="c-mprice"><b>${money(i.price)}</b><span class="muted">小计 ${money(i.price * i.qty)}</span></div>
+          </div>
         </div>
-        <div class="price">${money(i.price)}</div>
-        <div><div class="qty"><button onclick="changeQty('${i.productId}','${esc(i.spec)}',${i.qty - 1})">−</button><span>${i.qty}</span><button onclick="changeQty('${i.productId}','${esc(i.spec)}',${i.qty + 1})">+</button></div></div>
-        <div class="price"><small>¥</small>${(i.price * i.qty).toFixed(2)}</div>
-        <div><button class="btn btn-sm btn-ghost" onclick="removeCart('${i.productId}','${esc(i.spec)}')">删除</button></div>
+        <div class="c-price">${money(i.price)}</div>
+        <div class="c-qty"><div class="qty"><button onclick="changeQty('${i.productId}','${esc(i.spec)}',${i.qty - 1})" aria-label="减少">−</button><span>${i.qty}</span><button onclick="changeQty('${i.productId}','${esc(i.spec)}',${i.qty + 1})" aria-label="增加">+</button></div></div>
+        <div class="c-sub">${money(i.price * i.qty)}</div>
+        <div class="c-op"><button class="btn btn-sm btn-ghost" onclick="removeCart('${i.productId}','${esc(i.spec)}')">删除</button></div>
       </div>`).join('')}
     <div class="cart-sum">
-      <span class="checkbox${allChecked ? ' on' : ''}" onclick="selectAll(${!allChecked})">${allChecked ? '✓' : ''}</span>
-      <span class="muted">全选</span>
+      <span class="c-chk"><span class="checkbox${allChecked ? ' on' : ''}" onclick="selectAll(${!allChecked})">${allChecked ? '✓' : ''}</span></span>
+      <span class="c-all muted">全选</span>
       <span class="total">已选商品合计<b>${money(total)}</b></span>
-      <span class="muted" style="font-size:12.5px">${total >= 99 ? '已享包邮' : `再买 ${money(99 - total)} 免运费`}</span>
-      <button class="btn btn-primary btn-lg" onclick="location.hash='#/checkout'">去结算</button>
+      <span class="c-freight muted">${total >= 99 ? '已享包邮' : `再买 ${money(99 - total)} 免运费`}</span>
+      <button class="btn btn-primary btn-lg c-btn" onclick="location.hash='#/checkout'">去结算</button>
     </div>
   </div>`;
 }
@@ -742,7 +760,7 @@ function orderCard(o) {
     <div class="order-top"><span>订单号 ${o.orderNo}</span><span>${new Date(o.createdAt).toLocaleString('zh-CN', { hour12: false })}</span>
       <span class="status status-${o.status}">${orderStatusText(o)}</span></div>
     <div class="order-body">
-      <div class="order-goods">${o.items.map(i => `<div class="ogood"><img src="${i.img}"><div><b style="font-size:13.5px">${esc(i.name)}</b><br><small>${esc(i.spec)} × ${i.qty}</small></div></div>`).join('')}</div>
+      <div class="order-goods">${o.items.map(i => `<div class="ogood"><img src="${i.img}" loading="lazy" alt="${esc(i.name)}"><div><b style="font-size:13.5px">${esc(i.name)}</b><br><small>${esc(i.spec)} × ${i.qty}</small></div></div>`).join('')}</div>
       <div class="order-amount"><small class="muted">${o.paymentMethod === 'monthly' ? '月结金额' : '实付'}</small><br><b>${money(o.pay)}</b><br><small class="muted">含运费 ${money(o.freight)}</small></div>
     </div>
     <div class="order-actions">
@@ -1252,6 +1270,12 @@ async function render() {
   // 导航高亮
   document.querySelectorAll('.mainnav a[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === (seg[0] || 'home')));
   if (seg[0] === 'list') document.querySelector('.mainnav a[data-nav="list"]').classList.add('active');
+  // 移动端底部导航高亮 + 适配
+  const tab = !seg.length ? 'home' : (seg[0] === 'list' ? 'list' : seg[0]);
+  document.querySelectorAll('#tabbar a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+  // 详情页/结算页隐藏底部导航，给吸底操作栏让位
+  document.body.classList.toggle('no-tabbar', seg[0] === 'product' || seg[0] === 'checkout' || seg[0] === 'order');
+  window.scrollTo(0, 0);
 }
 
 function buildCatDrop() {
