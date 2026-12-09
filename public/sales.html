@@ -30,9 +30,11 @@
       <a href="javascript:;" onclick="logout()">退出登录</a>
     </div>
   </aside>
+  <div class="side-mask" id="sideMask" onclick="closeNav()"></div>
   <div class="content">
     <header class="content-top">
-      <div><h1 id="pageTitle">工作台</h1><p id="pageSub" class="muted"></p></div>
+      <button class="nav-toggle" id="navToggle" onclick="toggleNav()" aria-label="打开菜单">☰</button>
+      <div class="title-box"><h1 id="pageTitle">工作台</h1><p id="pageSub" class="muted"></p></div>
       <div class="top-right">
         <span class="live-dot"></span><span class="muted" style="font-size:12.5px">数据实时</span>
         <span class="divider"></span>

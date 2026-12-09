@@ -174,7 +174,6 @@ td.table-ops .btn{margin-left:6px}
 .modal .img-upload-btn{width:auto;margin:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 
 @media (max-width:1100px){.kpi-grid{grid-template-columns:repeat(2,1fr)}.grid-2{grid-template-columns:1fr}.sidebar{width:196px}}
-@media (max-width:820px){.sidebar{position:static;width:100%;min-height:auto}.shell{flex-direction:column}.content{margin-left:0}.kpi-grid{grid-template-columns:1fr 1fr}.page{padding:18px}}
 
 /* 月结账期 */
 .credit-text{display:inline-block;margin:3px 0 2px;color:#0f6b57;font-size:11px;line-height:1.45}
@@ -323,3 +322,129 @@ td.table-ops .btn{margin-left:6px}
 .bn-bar{display:flex;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
 .bn-bar .btn{width:auto}
 @media (max-width:900px){.bn-row{flex-direction:column}.bn-media{width:100%;flex:auto;display:flex;gap:12px;align-items:center}.bn-media img{width:120px;height:80px}.bn-up{margin-top:0;width:110px}.bn-grid3,.bn-grid2{grid-template-columns:1fr}}
+
+/* ================= 后台/业务员端 移动端 v2（抽屉菜单 + 紧凑顶栏 + 双列 KPI） ================= */
+.nav-toggle{display:none}
+.title-box{min-width:0;flex:1}
+
+@media (max-width:900px){
+  .shell{display:block;min-height:100dvh}
+  .sidebar{position:fixed;top:0;bottom:0;left:0;width:264px;max-width:84vw;transform:translateX(-100%);transition:transform .26s ease;z-index:150;overflow-y:auto;box-shadow:14px 0 44px rgba(0,0,0,.28)}
+  .sidebar.open{transform:none}
+  .side-brand{padding:18px 18px 16px}
+  .side-nav{padding:0 10px 10px}
+  .side-nav a{padding:12px 14px;font-size:14px}
+  .side-foot{padding:14px 18px 24px}
+  .side-mask{display:none;position:fixed;inset:0;background:rgba(8,30,24,.45);backdrop-filter:blur(1px);z-index:140}
+  .side-mask.show{display:block}
+
+  .content{margin-left:0;min-width:0}
+  .content-top{position:sticky;top:0;z-index:120;padding:9px 12px;gap:8px;align-items:center;background:rgba(255,255,255,.97);backdrop-filter:blur(10px)}
+  .nav-toggle{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;flex:none;border-radius:10px;background:#eff4f1;color:var(--green);font-size:17px;line-height:1}
+  .content-top h1{font-size:16px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .content-top p{font-size:11px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .top-right{gap:6px;flex:none}
+  .top-right .live-dot,.top-right .muted,.top-right .divider{display:none}
+  .admin-name{font-size:12px;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  .page{padding:12px 12px 40px;min-width:0}
+  .kpi-grid,.kpi-grid.kpi-4,.kpi-grid.k5{grid-template-columns:1fr 1fr;gap:10px}
+  .kpi{padding:13px 14px;border-radius:11px}
+  .kpi .label{font-size:11.5px;gap:6px}
+  .kpi .label i{width:22px;height:22px;font-size:12px}
+  .kpi b{font-size:20px;margin-top:6px;letter-spacing:0}
+  .kpi small{font-size:11px}
+  .kpi .trend{position:static;display:inline-block;margin-top:6px;font-size:10.5px}
+
+  .panel{padding:13px 12px;border-radius:11px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .panel-head{gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .panel-head h3{font-size:14px}
+  .panel-head .sub{font-size:11px}
+  .panel table{min-width:620px}
+  .grid-2{grid-template-columns:1fr;gap:12px;margin-top:12px}
+  .mt16{margin-top:12px}
+
+  .tabs{gap:16px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;-webkit-overflow-scrolling:touch;margin-bottom:14px}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:0 0 auto;font-size:13px;padding:9px 0}
+
+  .toolbar{gap:8px;margin-bottom:12px}
+  .toolbar input,.toolbar select{height:38px;min-width:0;flex:1 1 132px;font-size:14px}
+  .toolbar .btn{height:38px;flex:0 0 auto}
+  .toolbar .grow{display:none}
+  .toolbar .sep{display:none}
+  .toolbar > .muted{flex:1 1 100%;text-align:right;font-size:12px}
+  .seg{width:100%;overflow-x:auto;scrollbar-width:none}
+  .seg::-webkit-scrollbar{display:none}
+  .seg button{flex:1 0 auto;padding:0 10px;font-size:12px}
+
+  .stat-strip{gap:8px 14px;padding:10px 12px;font-size:12px;border-radius:10px}
+  .stat-strip b{font-size:14px}
+  .todo-grid{grid-template-columns:1fr 1fr 1fr;gap:8px}
+  .todo-grid a{padding:10px 11px}
+  .todo-grid a b{font-size:18px}
+  .todo-grid a span{font-size:11px}
+  .batch-bar{padding:8px 10px;font-size:12px}
+
+  .modal-mask{align-items:flex-end}
+  .modal{width:100%!important;max-width:100%;border-radius:16px 16px 0 0;padding:18px 15px calc(18px + env(safe-area-inset-bottom));max-height:90vh}
+  .modal h3{font-size:16px;margin-bottom:14px}
+  .modal .row2{grid-template-columns:1fr}
+  .modal:has(.batch-tables),.modal:has(.statement-box),.modal:has(.st-mini),.modal:has(.opt-item){width:100%!important}
+  .st-sum{grid-template-columns:1fr 1fr;gap:8px}
+  .st-meta{gap:8px 14px;font-size:12px}
+  .org-line{font-size:14px}
+  .bn-row{flex-direction:column;gap:10px;padding:12px 0}
+  .bn-media{width:100%;display:flex;gap:12px;align-items:center}
+  .bn-media img{width:110px;height:74px}
+  .bn-grid3,.bn-grid2{grid-template-columns:1fr;gap:8px}
+  .bn-bar{gap:8px}
+  .bn-bar .btn,.bn-foot .btn{width:auto;flex:0 0 auto}
+  .shift-pick{grid-template-columns:1fr 1fr}
+  .ph-grid{grid-template-columns:repeat(3,1fr)}
+  .driver-pick{max-height:240px}
+  .sc-grid{min-width:720px}
+  .toast{bottom:calc(24px + env(safe-area-inset-bottom));font-size:12.5px;padding:10px 18px}
+  input,select,textarea{font-size:16px}
+}
+
+@media (max-width:600px){
+  .kpi-grid,.kpi-grid.kpi-4,.kpi-grid.k5{grid-template-columns:1fr 1fr}
+  .page{padding:10px 10px 36px}
+  .panel{padding:12px 10px}
+  .todo-grid{grid-template-columns:1fr 1fr}
+}
+
+/* 移动端 v2 补丁：表格不压成竖排文字，改为整表横滑 */
+@media (max-width:900px){
+  .grid-2{grid-template-columns:minmax(0,1fr)!important}
+  .panel table{min-width:0;width:auto}
+  .panel th,.panel td{white-space:nowrap}
+  .panel td .goods-cell{min-width:190px}
+  .panel td .goods-cell b{white-space:normal}
+  .dp-list td,.dp-list th{white-space:nowrap}
+  .table td,.table th{white-space:nowrap}
+}
+
+/* 移动端：页面表格堆叠为卡片（由 decorateTables 打标） */
+@media (max-width:900px){
+  table.mstack{display:block;width:100%;min-width:0;border:0;font-size:13px}
+  table.mstack thead{display:none}
+  table.mstack tbody{display:block}
+  table.mstack tr{display:block;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;background:#fff}
+  table.mstack tr:hover td{background:transparent}
+  table.mstack td{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:4px 0;border:0;white-space:normal;text-align:right;line-height:1.5}
+  table.mstack td::before{content:attr(data-label);color:var(--muted);font-size:12px;flex:0 0 auto;text-align:left;font-weight:400}
+  table.mstack td[data-label=""]{justify-content:flex-start}
+  table.mstack td[data-label=""]::before{display:none}
+  table.mstack td.table-ops{justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+  table.mstack td.table-ops::before{display:none}
+  table.mstack td .goods-cell{justify-content:flex-start;text-align:left;min-width:0}
+  table.mstack td .goods-cell b{white-space:normal}
+  table.mstack td .badge{white-space:nowrap}
+  table.mstack td input[type=checkbox]{width:18px;height:18px}
+  table.mstack td .td-v{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;min-width:0;text-align:right}
+  table.mstack td .td-v .goods-cell{text-align:left}
+  table.mstack td.table-ops .td-v{justify-content:flex-end;width:100%}
+  table.mstack td .td-v:empty{display:none}
+}

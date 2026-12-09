@@ -111,8 +111,22 @@ function go(page) {
   document.querySelectorAll('#sideNav a').forEach(a => a.classList.toggle('on', a.dataset.k === page));
   $('#pageTitle').textContent = TITLES[page][0];
   $('#pageSub').textContent = TITLES[page][1];
+  closeNav();
   renderPage();
 }
+
+/* 移动端侧边栏抽屉 */
+function toggleNav(force) {
+  const sb = document.querySelector('.sidebar'), mask = $('#sideMask');
+  if (!sb) return;
+  const open = force === undefined ? !sb.classList.contains('open') : !!force;
+  sb.classList.toggle('open', open);
+  if (mask) mask.classList.toggle('show', open);
+  document.body.style.overflow = open ? 'hidden' : '';
+}
+function closeNav() { toggleNav(false); }
+window.toggleNav = toggleNav;
+window.closeNav = closeNav;
 
 /* ---------------- 框架 ---------------- */
 function setTabs(page, tabs, active) {
@@ -138,7 +152,30 @@ async function renderPage() {
     page.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
     if (String(e.message) === '无管理权限' || e.message === '请先登录') { S.token = ''; localStorage.removeItem('hy_admin_token'); setTimeout(() => location.reload(), 800); }
   }
+  decorateTables();
 }
+
+/* 移动端把页面表格转成卡片：给每个 td 补 data-label，CSS 负责堆叠 */
+function decorateTables() {
+  if (window.innerWidth > 900) return;
+  document.querySelectorAll('#page .panel table').forEach(t => {
+    if (t.classList.contains('sc-grid') || t.closest('.modal')) return;
+    const ths = [...t.querySelectorAll('thead th')].map(th => (th.textContent || '').trim());
+    if (!ths.length) return;
+    t.classList.add('mstack');
+    t.querySelectorAll('tbody tr').forEach(tr => {
+      [...tr.children].forEach((td, i) => {
+        if (!td.hasAttribute('data-label')) td.setAttribute('data-label', i === 0 ? '' : (ths[i] || ''));
+        if (i === 0 || td.querySelector(':scope > .td-v')) return;
+        const w = document.createElement('span');
+        w.className = 'td-v';
+        while (td.firstChild) w.appendChild(td.firstChild);
+        td.appendChild(w);
+      });
+    });
+  });
+}
+window.addEventListener('resize', () => { if (window.innerWidth > 900) document.querySelectorAll('table.mstack').forEach(t => t.classList.remove('mstack')); });
 
 /* ---------------- 数据看板（经营驾驶舱） ---------------- */
 const DASH_PRESETS = [['today', '今日'], ['7', '近 7 日'], ['30', '近 30 日'], ['month', '本月'], ['custom', '自定义']];
@@ -169,7 +206,7 @@ async function renderDashboard(page) {
   page.innerHTML = setTabs('dashboard', [['home', '经营驾驶舱'], ['profit', '毛利月报']], 'home') + `
     <div class="toolbar">
       <div class="seg">${DASH_PRESETS.map(([v, n]) => `<button class="${(S.cache.dashRange || '30') === v ? 'on' : ''}" onclick="dashPreset('${v}')">${n}</button>`).join('')}</div>
-      ${(S.cache.dashRange === 'custom') ? `<input type="date" id="dashFrom" value="${ins.range.from}"><span class="muted">至</span><input type="date" id="dashTo" value="${ins.range.to}"><button class="btn btn-sm btn-ghost" onclick="dashApply()">应用</button>` : ''}
+      ${(S.cache.dashRange === 'custom') ? `<input type="date" id="dashFrom" value="${ins.range.from}"><span class="muted sep">至</span><input type="date" id="dashTo" value="${ins.range.to}"><button class="btn btn-sm btn-ghost" onclick="dashApply()">应用</button>` : ''}
       <span class="grow"></span><span class="muted" style="font-size:12.5px">统计区间 ${rLabel} · 按已付款订单计</span>
     </div>
 
@@ -615,7 +652,7 @@ async function renderOrders(page) {
   page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['shipped', '已发货'], ['completed', '已完成']], tab) + `
     <div class="toolbar">
       <input id="oKeyword" placeholder="搜索订单号 / 收货人" value="${esc(S.cache.oKeyword || '')}">
-      <input type="date" id="oFrom" value="${esc(S.cache.oFrom || '')}"><span class="muted">至</span>
+      <input type="date" id="oFrom" value="${esc(S.cache.oFrom || '')}"><span class="muted sep">至</span>
       <input type="date" id="oTo" value="${esc(S.cache.oTo || '')}">
       <select id="oSort">
         <option value="time_desc" ${sort === 'time_desc' ? 'selected' : ''}>下单时间最新</option>
@@ -2671,7 +2708,7 @@ async function renderSystem(page) {
         <option value="">全部动作</option>
         ${actions.filter(Boolean).map(a => `<option value="${a}" ${S.cache.logAction === a ? 'selected' : ''}>${a === 'auth' ? '登录' : a === 'order' ? '订单' : a === 'product' ? '商品' : a === 'funds' ? '货款金' : a === 'customer' ? '客户' : a === 'settings' ? '设置' : a === 'account' ? '子账号' : a}</option>`).join('')}
       </select>
-      <input type="date" id="logFrom" value="${esc(S.cache.logFrom || '')}"><span class="muted">至</span><input type="date" id="logTo" value="${esc(S.cache.logTo || '')}">
+      <input type="date" id="logFrom" value="${esc(S.cache.logFrom || '')}"><span class="muted sep">至</span><input type="date" id="logTo" value="${esc(S.cache.logTo || '')}">
       <button class="btn btn-sm btn-ghost" onclick="searchLogs()">查询</button>
       <span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.total} 条，显示最近 ${d.list.length} 条</span>
     </div>

@@ -94,8 +94,22 @@ function go(page) {
   document.querySelectorAll('#sideNav a').forEach(a => a.classList.toggle('on', a.dataset.k === page));
   $('#pageTitle').textContent = TITLES[page][0];
   $('#pageSub').textContent = TITLES[page][1];
+  closeNav();
   renderPage();
 }
+
+/* 移动端侧边栏抽屉 */
+function toggleNav(force) {
+  const sb = document.querySelector('.sidebar'), mask = $('#sideMask');
+  if (!sb) return;
+  const open = force === undefined ? !sb.classList.contains('open') : !!force;
+  sb.classList.toggle('open', open);
+  if (mask) mask.classList.toggle('show', open);
+  document.body.style.overflow = open ? 'hidden' : '';
+}
+function closeNav() { toggleNav(false); }
+window.toggleNav = toggleNav;
+window.closeNav = closeNav;
 window.go = go;
 window.switchTab = (page, k) => { S.tab[page] = k; renderPage(); };
 
@@ -121,7 +135,30 @@ async function renderPage() {
       S.token = ''; localStorage.removeItem('hy_sales_token'); setTimeout(() => location.reload(), 800);
     }
   }
+  decorateTables();
 }
+
+/* 移动端把页面表格转成卡片：给每个 td 补 data-label，CSS 负责堆叠 */
+function decorateTables() {
+  if (window.innerWidth > 900) return;
+  document.querySelectorAll('#page .panel table').forEach(t => {
+    if (t.classList.contains('sc-grid') || t.closest('.modal')) return;
+    const ths = [...t.querySelectorAll('thead th')].map(th => (th.textContent || '').trim());
+    if (!ths.length) return;
+    t.classList.add('mstack');
+    t.querySelectorAll('tbody tr').forEach(tr => {
+      [...tr.children].forEach((td, i) => {
+        if (!td.hasAttribute('data-label')) td.setAttribute('data-label', i === 0 ? '' : (ths[i] || ''));
+        if (i === 0 || td.querySelector(':scope > .td-v')) return;
+        const w = document.createElement('span');
+        w.className = 'td-v';
+        while (td.firstChild) w.appendChild(td.firstChild);
+        td.appendChild(w);
+      });
+    });
+  });
+}
+window.addEventListener('resize', () => { if (window.innerWidth > 900) document.querySelectorAll('table.mstack').forEach(t => t.classList.remove('mstack')); });
 
 /* ---------------- 工作台 ---------------- */
 async function renderDashboard(page) {
