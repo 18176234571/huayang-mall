@@ -5,3 +5,6 @@ deploy/
 *.zip
 .DS_Store
 public/images/uploads/
+
+tmp-upgrade/
+
