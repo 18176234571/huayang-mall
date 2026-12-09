@@ -1359,6 +1359,10 @@ route('POST', '/api/orders', async (req, res) => {
     const scopeErr = HOOKS.scopeCheckItems(user, items);
     if (scopeErr) return fail(res, scopeErr, 403);
   }
+  if (HOOKS.regionCheck) {
+    const regionErr = HOOKS.regionCheck(items, addr);
+    if (regionErr) return fail(res, regionErr, 403);
+  }
 
   let coupon = null;
   if (b.couponId) {
@@ -4255,6 +4259,10 @@ route('POST', '/api/sales/orders', async (req, res) => {
   const addr = b.address && Object.keys(b.address).length ? b.address : customerAddress(customer);
   if (!addr.name || !addr.phone || !addr.region || !addr.detail) return fail(res, '请填写完整的收货地址');
   if (!/^1\d{10}$/.test(String(addr.phone))) return fail(res, '收货人手机号格式不正确');
+  if (HOOKS.regionCheck) {
+    const regionErr = HOOKS.regionCheck(items, addr);
+    if (regionErr) return fail(res, regionErr, 403);
+  }
   const calc = orderTotal(items, null);
   const paymentMethod = b.paymentMethod === 'monthly' ? 'monthly' : 'online';
   let settlementDueAt = null;
@@ -4511,6 +4519,10 @@ require('./server-ext')({
 require('./server-upgrade')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS,
   round, DATA_DIR, saveImageBuffer
+});
+
+require('./server-region')({
+  db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS
 });
 
 /* ------------------------------------------------------------------ 静态资源 */

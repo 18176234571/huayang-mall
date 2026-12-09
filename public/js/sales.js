@@ -685,6 +685,10 @@ window.submitSalesOrder = async () => {
   const address = { name: $('#poName').value.trim(), phone: $('#poPhone').value.trim(), region: $('#poRegion').value.trim(), detail: $('#poDetail').value.trim() };
   if (!address.name || !address.phone || !address.region || !address.detail) return toast('请填写完整的收货地址');
   try {
+    const chk = await api('/api/region/check', { method: 'POST', body: { items: S.cart.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address } });
+    if (!chk.ok) return toast(chk.blocked[0].reason);
+  } catch (e) { /* 预校验失败交给服务端兜底 */ }
+  try {
     const d = await api('/api/sales/orders', { method: 'POST', body: { customerId: S.orderCustomer, items: S.cart.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address, remark: $('#poRemark').value.trim(), paymentMethod: S.payMethod } });
     const monthly = d.order.paymentMethod === 'monthly';
     S.cart = []; S.cache.addr = null; S.payMethod = 'online';

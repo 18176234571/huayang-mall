@@ -276,6 +276,12 @@ function bindList(query) {
 }
 
 /* ---------------- 商品详情 ---------------- */
+function saleScopeText(p) {
+  const s = p && p.saleScope;
+  if (!s || !s.mode || s.mode === 'all' || !Array.isArray(s.regions) || !s.regions.length) return '';
+  return (s.mode === 'allow' ? '仅限 ' : '禁售 ') + s.regions.join('、');
+}
+
 function renderProduct(p, related) {
   const specs = p.specs.map((s, i) => `<div class="spec-opt${i === 0 ? ' on' : ''}" data-i="${i}">${esc(s.name)}</div>`).join('');
   const off = p.marketPrice > p.price ? Math.round(p.price / p.marketPrice * 100) / 10 : 0;
@@ -293,6 +299,7 @@ function renderProduct(p, related) {
         <span class="off">${off ? off + ' 折' : '自营价'}</span>
       </div>
       <div class="meta-row"><span>累计销量 ${p.sales} 件</span><span>库存 ${p.stock} 件</span><span>发货地 广东湛江</span>${p.coldChain ? '<span>冷链配送</span>' : ''}${p.traceRequired ? '<span>批号可追溯</span>' : ''}</div>
+      ${saleScopeText(p) ? `<div class="scope-note">📍 区域限售：${esc(saleScopeText(p))}，下单时按收货地址校验</div>` : ''}
       <div class="spec-block"><div class="label">选择规格</div><div class="spec-opts" id="specOpts">${specs}</div></div>
       <div class="spec-block"><div class="label">购买数量</div>
         <div class="qty"><button id="qMinus">−</button><span id="qNum">1</span><button id="qPlus">+</button></div>
@@ -715,6 +722,13 @@ function bindCheckout() {
   };
   $('#submitOrder').onclick = async () => {
     if (!co.addressId) return toast('请选择收货地址');
+    const addrObj = addrs.find(a => a.id === co.addressId);
+    if (addrObj) {
+      try {
+        const chk = await api('/api/region/check', { method: 'POST', body: { items: items.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address: addrObj } });
+        if (!chk.ok) return toast(chk.blocked[0].reason);
+      } catch (e) { /* 预校验失败不阻断，交给下单接口兜底 */ }
+    }
     try {
       const body = {
         addressId: co.addressId, couponId: co.couponId || null, remark: $('#remark').value.trim(),

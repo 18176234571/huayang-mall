@@ -387,7 +387,7 @@ async function renderProducts(page) {
         const rate = Number(p.price) > 0 ? Math.round(gross / Number(p.price) * 1000) / 10 : 0;
         return `<tr>
         <td><input type="checkbox" class="pck" data-id="${p.id}" ${sel.includes(p.id) ? 'checked' : ''} onclick="toggleProductSel('${p.id}', this.checked)"></td>
-        <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b><br><small class="muted">${esc(p.sub)}</small></div></div></td>
+        <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b>${p.saleScope && p.saleScope.mode && p.saleScope.mode !== 'all' ? ` <span class="tag tag-gold" title="${esc((p.saleScope.regions || []).join('、'))}">${p.saleScope.mode === 'allow' ? '限区可售' : '区域禁售'}</span>` : ''}<br><small class="muted">${esc(p.sub)}</small></div></div></td>
         <td>${esc((d.categories.find(c => c.id === p.catId) || {}).name || '-')}</td>
         <td><span class="price">${money(p.price)}</span><br><small class="muted" style="text-decoration:line-through">${money(p.marketPrice)}</small></td>
         <td>${money(p.cost)}</td>
@@ -529,6 +529,34 @@ window.delProduct = async id => {
   await api('/api/admin/products/' + id, { method: 'DELETE' }); toast('商品已删除'); renderPage();
 };
 
+const PROVS = ['北京市', '天津市', '上海市', '重庆市', '广东省', '广西壮族自治区', '海南省', '福建省', '浙江省', '江苏省', '山东省', '河北省', '山西省', '内蒙古自治区', '辽宁省', '吉林省', '黑龙江省', '安徽省', '江西省', '河南省', '湖北省', '湖南省', '四川省', '贵州省', '云南省', '西藏自治区', '陕西省', '甘肃省', '青海省', '宁夏回族自治区', '新疆维吾尔自治区', '香港特别行政区', '澳门特别行政区', '台湾省'];
+
+function scopeEditor(p) {
+  const sc = (p && p.saleScope) || { mode: 'all', regions: [] };
+  const provs = Array.from(new Set((sc.regions || []).map(r => String(r).split(' ')[0]).filter(Boolean)));
+  const cities = (sc.regions || []).filter(r => String(r).includes(' '));
+  return `<div class="field scope-box">
+    <label>区域限售</label>
+    <select id="fScopeMode" onchange="scopeModeChange()">
+      <option value="all" ${sc.mode === 'all' ? 'selected' : ''}>全国可售（不限区域）</option>
+      <option value="allow" ${sc.mode === 'allow' ? 'selected' : ''}>仅限指定地区可售（白名单）</option>
+      <option value="deny" ${sc.mode === 'deny' ? 'selected' : ''}>指定地区禁售（黑名单）</option>
+    </select>
+    <div id="fScopeBody" style="margin-top:10px;${sc.mode === 'all' ? 'display:none' : ''}">
+      <div class="muted" style="font-size:12px;margin-bottom:6px">按省勾选，可精确到市（多个城市用逗号分隔，如「湛江市,茂名市」，不填即整省）</div>
+      <div class="scope-provs">${PROVS.map(v => `<label><input type="checkbox" class="fScopeProv" value="${v}" ${provs.includes(v) ? 'checked' : ''}> ${v.replace(/(省|市|自治区|特别行政区|壮族|回族|维吾尔)/g, '')}</label>`).join('')}</div>
+      <input id="fScopeCities" style="margin-top:8px" placeholder="精确到市：湛江市,茂名市" value="${esc(cities.map(c => c.split(' ')[1]).join(','))}">
+    </div>
+    <small class="muted" id="fScopeTip">${sc.mode === 'all' ? '所有地区均可下单' : '下单时按收货地址校验，命中即拒单'}</small>
+  </div>`;
+}
+window.scopeModeChange = () => {
+  const m = $('#fScopeMode').value;
+  $('#fScopeBody').style.display = m === 'all' ? 'none' : '';
+  $('#fScopeTip').textContent = m === 'all' ? '所有地区均可下单'
+    : m === 'allow' ? '只有勾选地区能买，其他地区下单会被拒' : '勾选地区不能买，其他地区正常';
+};
+
 window.editProduct = id => {
   const d = S.cache.products;
   const p = id ? d.list.find(x => x.id === id) : { name: '', sub: '', catId: d.categories[0].id, brand: '华阳严选', price: '', marketPrice: '', stock: '', img: '/images/p1.jpg', tags: [], status: 'on', specs: [] };
@@ -564,6 +592,7 @@ window.editProduct = id => {
       </div>
     </div>
     <div class="field"><label>标签（逗号分隔）</label><input id="fTags" value="${esc((p.tags || []).join(','))}"></div>
+    ${scopeEditor(p)}
     <div class="field"><label>规格（每行：规格名|价格|库存）</label><textarea id="fSpecs" placeholder="0.3g×20粒/盒|19.9|200">${esc(specText)}</textarea></div>
     <button class="btn btn-primary" onclick="saveProduct(${id ? "'" + id + "'" : 'null'})">保存商品</button>`);
   const fileInput = $('#fImgFile');
@@ -602,9 +631,20 @@ window.saveProduct = async id => {
     specs: $('#fSpecs').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [n, pr, st] = l.split('|'); return { name: n, price: Number(pr || 0), stock: Number(st || 0) }; })
   };
   if (!body.name || !body.price) return toast('请填写商品名称与价格');
+  const mode = ($('#fScopeMode') || {}).value || 'all';
+  const provs = Array.from(document.querySelectorAll('.fScopeProv')).filter(x => x.checked).map(x => x.value);
+  const cityRaw = ($('#fScopeCities') || {}).value || '';
+  const cities = cityRaw.split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean).map(s => (/市|州|盟|地区$/.test(s) ? s : s + '市'));
+  if (mode !== 'all') {
+    if (!provs.length && !cities.length) return toast('请至少勾选一个地区，或改成全国可售');
+    if (cities.length && !provs.length) return toast('精确到市时，请先勾选该市所属省份');
+  }
+  const regions = cities.length ? cities.map(c => provs[0] + ' ' + c) : provs;
   try {
+    let pid = id;
     if (id) await api('/api/admin/products/' + id, { method: 'PUT', body });
-    else await api('/api/admin/products', { method: 'POST', body });
+    else { const r = await api('/api/admin/products', { method: 'POST', body }); pid = r.product && r.product.id; }
+    if (pid) await api('/api/admin/products/' + pid + '/sale-scope', { method: 'PUT', body: { mode, regions } });
     closeModal(); toast('保存成功'); renderPage();
   } catch (e) { toast(e.message); }
 };
