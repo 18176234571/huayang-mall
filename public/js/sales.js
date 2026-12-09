@@ -459,7 +459,7 @@ async function renderCustomers(page) {
       <tbody>${d.list.map(c => `<tr data-name="${esc((c.name + ' ' + c.phone + ' ' + c.company).toLowerCase())}">
         <td><b>${esc(c.name)}</b><br><small class="muted">${esc(c.region || '未填写区域')}</small></td>
         <td>${esc(c.phone)}</td>
-        <td>${esc(c.company || '-')}<br>${licenseTag(c)}${c.monthlyEnabled ? `<br><small class="credit-ok">月结 ${money(c.creditAvailable)} / ${money(c.creditLimit)} · ${c.creditDays}天</small>` : '<br><small class="muted">现款结算</small>'}</td>
+        <td>${esc(c.company || '-')}<br>${licenseTag(c)}${c.bizType === 'commercial' ? '<br><small class="muted">商业公司</small>' : '<br><small class="muted">第三终端</small>'}${c.monthlyEnabled ? `<br><small class="credit-ok">月结 ${money(c.creditAvailable)} / ${money(c.creditLimit)} · ${c.creditDays}天</small>` : '<br><small class="muted">现款结算</small>'}</td>
         <td>${c.orderCount} 单<br><span class="price">${money(c.amount)}</span></td>
         <td class="muted">${c.lastOrderAt ? fmtDate(c.lastOrderAt) : '暂无'}</td>
         <td style="text-align:right">
@@ -488,8 +488,12 @@ function customerForm(c) {
     ${c ? '' : '<div class="field"><label>初始密码（留空默认 123456）</label><input id="cuPwd" placeholder="至少 6 位"></div>'}
     <div class="row2">
       <div class="field"><label>单位名称</label><input id="cuCompany" value="${esc(v.company || '')}" placeholder="诊所 / 药房名称"></div>
-      <div class="field"><label>许可证号</label><input id="cuLicense" value="${esc(v.licenseNo || '')}" placeholder="药品经营许可证号"></div>
+      <div class="field"><label>客户类型</label><select id="cuBizType">
+        <option value="terminal" ${v.bizType !== 'commercial' ? 'selected' : ''}>第三终端（药店、诊所、卫生站）</option>
+        <option value="commercial" ${v.bizType === 'commercial' ? 'selected' : ''}>商业公司（调拨批发）</option>
+      </select></div>
     </div>
+    <div class="field"><label>许可证号</label><input id="cuLicense" value="${esc(v.licenseNo || '')}" placeholder="药品经营许可证号"></div>
     <div class="row2">
       <div class="field"><label>许可证到期日</label><input id="cuExpiry" type="date" value="${esc(v.licenseExpiry || '')}"></div>
       <div class="field"><label>区域</label><input id="cuRegion" value="${esc(v.region || '')}" placeholder="如 广东省 湛江市 赤坎区"></div>
@@ -518,6 +522,7 @@ window.useMyPos = async () => {
 window.saveCustomer = async id => {
   const body = {
     name: $('#cuName').value.trim(), phone: $('#cuPhone').value.trim(), company: $('#cuCompany').value.trim(),
+    bizType: ($('#cuBizType') || {}).value || 'terminal',
     licenseNo: $('#cuLicense').value.trim(), licenseExpiry: $('#cuExpiry').value,
     region: $('#cuRegion').value.trim(), detail: $('#cuDetail').value.trim(), note: $('#cuNote').value.trim()
   };
@@ -572,7 +577,7 @@ async function renderPlace(page) {
       <div class="field" style="margin-bottom:10px"><label>选择客户</label>
         <select id="poCustomer" onchange="changeOrderCustomer(this.value)">${customers.map(c => `<option value="${c.id}" ${c.id === customer.id ? 'selected' : ''}>${esc(c.name)}${c.company ? ' · ' + esc(c.company) : ''} · ${esc(c.phone)}</option>`).join('')}</select>
       </div>
-      <div class="mini-note">客户归属：${esc(customer.name)} · 累计 ${customer.orderCount} 单 ${money(customer.amount)} · ${customer.licenseExpiry ? '许可证到期 ' + customer.licenseExpiry : '未登记许可证'}<br>支付方式：${customer.monthlyEnabled ? `月结 · 可用 ${money(customer.creditAvailable)} / 额度 ${money(customer.creditLimit)} · 账期 ${customer.creditDays} 天` : '现款结算'}</div>
+      <div class="mini-note">客户归属：${esc(customer.name)} · 累计 ${customer.orderCount} 单 ${money(customer.amount)} · ${customer.bizType === 'commercial' ? '商业公司' : '第三终端'} · ${customer.licenseExpiry ? '许可证到期 ' + customer.licenseExpiry : '未登记许可证'}<br>支付方式：${customer.monthlyEnabled ? `月结 · 可用 ${money(customer.creditAvailable)} / 额度 ${money(customer.creditLimit)} · 账期 ${customer.creditDays} 天` : '现款结算'}</div>
       <div class="address-grid" style="margin-top:14px">
         <div class="field"><label>收货人</label><input id="poName" value="${esc(addr.name || '')}"></div>
         <div class="field"><label>收货手机号</label><input id="poPhone" value="${esc(addr.phone || '')}"></div>
@@ -685,7 +690,7 @@ window.submitSalesOrder = async () => {
   const address = { name: $('#poName').value.trim(), phone: $('#poPhone').value.trim(), region: $('#poRegion').value.trim(), detail: $('#poDetail').value.trim() };
   if (!address.name || !address.phone || !address.region || !address.detail) return toast('请填写完整的收货地址');
   try {
-    const chk = await api('/api/region/check', { method: 'POST', body: { items: S.cart.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address } });
+    const chk = await api('/api/region/check', { method: 'POST', body: { customerId: S.orderCustomer, items: S.cart.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address } });
     if (!chk.ok) return toast(chk.blocked[0].reason);
   } catch (e) { /* 预校验失败交给服务端兜底 */ }
   try {

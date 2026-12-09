@@ -1,10 +1,14 @@
 'use strict';
 /**
- * 品种区域限售（v1）
+ * 品种销售限制（v1.1）
+ * 一、区域限售
  * - 按「省」或「省 + 市」给单个品种设置可售范围
  * - 两种模式：仅限指定地区（白名单）/ 指定地区禁售（黑名单）
  * - 下单时按收货地址校验（自营商城 + 业务员代客下单），命中即拒单
- * - 前台/业务员端可调 /api/region/check 预校验，避免填完地址才被拒
+ * 二、渠道限售（限出商业 / 限出第三终端）
+ * - product.saleScope.channel：all 全渠道 / terminal 仅第三终端（限出商业）/ commercial 仅商业公司（限出第三终端）
+ * - 客户类型存 users[].bizType：commercial 商业公司 / terminal 第三终端（药店、诊所、卫生站），缺省按第三终端
+ * 前台/业务员端可调 /api/region/check 预校验，避免填完地址或拍完单才被拒。
  * 由 server.js 在 server-upgrade 之后 require 安装，共享同一份 db 与 route 表。
  */
 
@@ -51,14 +55,37 @@ module.exports = function install(ctx) {
 
   function scopeOf(p) {
     const s = p && p.saleScope;
-    if (!s || !['allow', 'deny'].includes(s.mode)) return { mode: 'all', regions: [] };
-    return { mode: s.mode, regions: (Array.isArray(s.regions) ? s.regions : []).filter(Boolean) };
+    const channel = s && ['terminal', 'commercial'].includes(s.channel) ? s.channel : 'all';
+    if (!s || !['allow', 'deny'].includes(s.mode)) return { mode: 'all', regions: [], channel };
+    return { mode: s.mode, regions: (Array.isArray(s.regions) ? s.regions : []).filter(Boolean), channel };
+  }
+
+  const BIZ_TEXT = { commercial: '商业公司', terminal: '第三终端' };
+  const bizOf = u => (u && u.bizType === 'commercial' ? 'commercial' : 'terminal');
+
+  function channelText(p) {
+    const c = scopeOf(p).channel;
+    if (c === 'terminal') return '仅限第三终端';
+    if (c === 'commercial') return '仅限商业公司';
+    return '';
+  }
+
+  function channelBlockReason(p, bizType) {
+    const c = scopeOf(p).channel;
+    if (c === 'all') return '';
+    const biz = bizOf({ bizType });
+    if (c === biz) return '';
+    if (c === 'terminal') return `${p.name} 仅限第三终端（药店、诊所、卫生站）下单，商业公司客户不可购买`;
+    return `${p.name} 仅限商业公司调拨，第三终端客户不可购买`;
   }
 
   function scopeText(p) {
     const s = scopeOf(p);
-    if (s.mode === 'all' || !s.regions.length) return '';
-    return (s.mode === 'allow' ? '仅限 ' : '禁售 ') + s.regions.join('、');
+    const parts = [];
+    if (s.mode !== 'all' && s.regions.length) parts.push((s.mode === 'allow' ? '仅限 ' : '禁售 ') + s.regions.join('、'));
+    const ct = channelText(p);
+    if (ct) parts.push(ct);
+    return parts.join(' · ');
   }
 
   /* 单个品种是否可发往该地址，返回 '' 表示可售 */
@@ -85,6 +112,18 @@ module.exports = function install(ctx) {
   /* 挂到下单链路：自营商城 /api/orders 与业务员 /api/sales/orders 都会调用 */
   ctx.HOOKS.regionCheck = (items, addr) => checkItems(items, addr);
 
+  /* 渠道校验：buyer 为下单客户对象（users 里的记录） */
+  function checkChannel(items, buyer) {
+    for (const it of (items || [])) {
+      const p = productOf(it.productId);
+      if (!p) continue;
+      const r = channelBlockReason(p, buyer && buyer.bizType);
+      if (r) return r;
+    }
+    return '';
+  }
+  ctx.HOOKS.channelCheck = (items, buyer) => checkChannel(items, buyer);
+
   /* ---------------- 后台：设置与查看 ---------------- */
   route('GET', '/api/admin/sale-regions', (req, res) => {
     if (!adminGuard(req, res)) return;
@@ -93,7 +132,8 @@ module.exports = function install(ctx) {
     }));
     ok(res, {
       provinces: PROVINCES,
-      restricted: list.filter(x => x.scope.mode !== 'all' && x.scope.regions.length),
+      bizTypes: BIZ_TEXT,
+      restricted: list.filter(x => (x.scope.mode !== 'all' && x.scope.regions.length) || x.scope.channel !== 'all'),
       total: list.length
     });
   });
@@ -104,6 +144,7 @@ module.exports = function install(ctx) {
     if (!product) return fail(res, '商品不存在', 404);
     const b = await readBody(req).catch(() => ({}));
     const mode = ['all', 'allow', 'deny'].includes(b.mode) ? b.mode : 'all';
+    const channel = ['terminal', 'commercial'].includes(b.channel) ? b.channel : 'all';
     const regions = (Array.isArray(b.regions) ? b.regions : String(b.regions || '').split(/[,，、\s]+/))
       .map(x => clean(x)).filter(Boolean)
       .map(r => {
@@ -114,27 +155,59 @@ module.exports = function install(ctx) {
       })
       .filter(Boolean);
     if (mode !== 'all' && !regions.length) return fail(res, '请至少选择一个可售/禁售地区');
-    product.saleScope = { mode, regions: mode === 'all' ? [] : Array.from(new Set(regions)), updatedAt: new Date().toISOString() };
-    audit(req, 'product.sale_scope', `「${product.name}」限售设置：${mode === 'all' ? '全国可售' : scopeText(product)}`, admin);
+    product.saleScope = {
+      mode,
+      regions: mode === 'all' ? [] : Array.from(new Set(regions)),
+      channel,
+      updatedAt: new Date().toISOString()
+    };
+    audit(req, 'product.sale_scope',
+      `「${product.name}」限售设置：${scopeText(product) || '全渠道全国可售'}`, admin);
     save();
     ok(res, { product: { id: product.id, saleScope: product.saleScope }, text: scopeText(product) });
   });
 
-  /* ---------------- 通用：下单前预校验 ---------------- */
+  /* 客户类型：商业公司 / 第三终端（影响渠道限售） */
+  route('PUT', '/api/admin/users/:id/biz-type', async (req, res, p) => {
+    const admin = adminGuard(req, res); if (!admin) return;
+    const user = (db.users || []).find(u => u.id === p.id);
+    if (!user) return fail(res, '客户不存在', 404);
+    const b = await readBody(req).catch(() => ({}));
+    if (!['commercial', 'terminal'].includes(b.bizType)) return fail(res, '客户类型只能是商业公司或第三终端');
+    user.bizType = b.bizType;
+    audit(req, 'user.biz_type', `「${user.company || user.name}」客户类型改为 ${BIZ_TEXT[b.bizType]}`, admin);
+    save();
+    ok(res, { id: user.id, bizType: user.bizType, text: BIZ_TEXT[user.bizType] });
+  });
+
+  /* ---------------- 通用：下单前预校验（区域 + 渠道） ---------------- */
   route('POST', '/api/region/check', async (req, res) => {
     const b = await readBody(req).catch(() => ({}));
     const items = Array.isArray(b.items) ? b.items : [];
     const addr = b.address || { region: b.region || '' };
+    let buyer = null;
+    if (b.customerId) buyer = (db.users || []).find(u => u.id === b.customerId) || null;
+    if (!buyer) {
+      const me = currentUser(req);
+      if (me && me.role === 'user') buyer = (db.users || []).find(u => u.id === me.id) || null;
+    }
+    if (b.bizType && !buyer) buyer = { bizType: b.bizType };
     const blocked = [];
     for (const it of items) {
       const p = productOf(it.productId); if (!p) continue;
-      const r = blockReason(p, addr);
+      const r = checkItems([it], addr) || channelBlockReason(p, buyer && buyer.bizType);
       if (r) blocked.push({ productId: p.id, name: p.name, reason: r });
     }
-    ok(res, { ok: blocked.length === 0, blocked, region: clean(addr.region) });
+    ok(res, {
+      ok: blocked.length === 0,
+      blocked,
+      region: clean(addr.region),
+      bizType: buyer ? bizOf(buyer) : '',
+      bizTypeText: buyer ? BIZ_TEXT[bizOf(buyer)] : ''
+    });
   });
 
-  /* 前台展示用：有区域限制的品种与说明（无需登录） */
+  /* 前台展示用：有区域/渠道限制的品种与说明（无需登录） */
   route('GET', '/api/region/rules', (req, res) => {
     const list = (db.products || [])
       .map(p => ({ id: p.id, name: p.name, scope: scopeOf(p), text: scopeText(p) }))

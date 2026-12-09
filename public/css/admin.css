@@ -458,3 +458,5 @@ td.table-ops .btn{margin-left:6px}
 .scope-provs { grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 6px 8px; }
 .scope-provs input[type="checkbox"] { width: 15px !important; height: 15px !important; min-width: 15px; margin: 0; flex: 0 0 auto; }
 .scope-provs label { gap: 5px; overflow: hidden; }
+/* 会员「客户类型」下拉：表格内窄版 */
+.biz-select { width: auto; min-width: 96px; height: 28px; padding: 0 6px; font-size: 12px; border: 1px solid #e6eae7; border-radius: 6px; background: #fff; color: #2b3a33; }

@@ -387,7 +387,7 @@ async function renderProducts(page) {
         const rate = Number(p.price) > 0 ? Math.round(gross / Number(p.price) * 1000) / 10 : 0;
         return `<tr>
         <td><input type="checkbox" class="pck" data-id="${p.id}" ${sel.includes(p.id) ? 'checked' : ''} onclick="toggleProductSel('${p.id}', this.checked)"></td>
-        <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b>${p.saleScope && p.saleScope.mode && p.saleScope.mode !== 'all' ? ` <span class="tag tag-gold" title="${esc((p.saleScope.regions || []).join('、'))}">${p.saleScope.mode === 'allow' ? '限区可售' : '区域禁售'}</span>` : ''}<br><small class="muted">${esc(p.sub)}</small></div></div></td>
+        <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b>${p.saleScope && p.saleScope.mode && p.saleScope.mode !== 'all' ? ` <span class="tag tag-gold" title="${esc((p.saleScope.regions || []).join('、'))}">${p.saleScope.mode === 'allow' ? '限区可售' : '区域禁售'}</span>` : ''}${p.saleScope && p.saleScope.channel === 'terminal' ? ' <span class="tag tag-gold" title="仅限第三终端（药店、诊所、卫生站）下单">限终端</span>' : ''}${p.saleScope && p.saleScope.channel === 'commercial' ? ' <span class="tag tag-gold" title="仅限商业公司调拨">限商业</span>' : ''}<br><small class="muted">${esc(p.sub)}</small></div></div></td>
         <td>${esc((d.categories.find(c => c.id === p.catId) || {}).name || '-')}</td>
         <td><span class="price">${money(p.price)}</span><br><small class="muted" style="text-decoration:line-through">${money(p.marketPrice)}</small></td>
         <td>${money(p.cost)}</td>
@@ -533,10 +533,17 @@ const PROVS = ['北京市', '天津市', '上海市', '重庆市', '广东省', 
 
 function scopeEditor(p) {
   const sc = (p && p.saleScope) || { mode: 'all', regions: [] };
+  const ch = sc.channel === 'terminal' || sc.channel === 'commercial' ? sc.channel : 'all';
   const provs = Array.from(new Set((sc.regions || []).map(r => String(r).split(' ')[0]).filter(Boolean)));
   const cities = (sc.regions || []).filter(r => String(r).includes(' '));
   return `<div class="field scope-box">
-    <label>区域限售</label>
+    <label>渠道限售（能不能卖给商业公司 / 第三终端）</label>
+    <select id="fScopeChannel" onchange="scopeChannelChange()">
+      <option value="all" ${ch === 'all' ? 'selected' : ''}>全渠道可售（商业公司 + 第三终端）</option>
+      <option value="terminal" ${ch === 'terminal' ? 'selected' : ''}>仅限第三终端（不出商业公司）</option>
+      <option value="commercial" ${ch === 'commercial' ? 'selected' : ''}>仅限商业公司（不出第三终端）</option>
+    </select>
+    <label style="margin-top:14px">区域限售</label>
     <select id="fScopeMode" onchange="scopeModeChange()">
       <option value="all" ${sc.mode === 'all' ? 'selected' : ''}>全国可售（不限区域）</option>
       <option value="allow" ${sc.mode === 'allow' ? 'selected' : ''}>仅限指定地区可售（白名单）</option>
@@ -547,14 +554,23 @@ function scopeEditor(p) {
       <div class="scope-provs">${PROVS.map(v => `<label><input type="checkbox" class="fScopeProv" value="${v}" ${provs.includes(v) ? 'checked' : ''}> ${v.replace(/(省|市|自治区|特别行政区|壮族|回族|维吾尔)/g, '')}</label>`).join('')}</div>
       <input id="fScopeCities" style="margin-top:8px" placeholder="精确到市：湛江市,茂名市" value="${esc(cities.map(c => c.split(' ')[1]).join(','))}">
     </div>
-    <small class="muted" id="fScopeTip">${sc.mode === 'all' ? '所有地区均可下单' : '下单时按收货地址校验，命中即拒单'}</small>
+    <small class="muted" id="fScopeTip">${scopeTipText(sc.mode, ch)}</small>
   </div>`;
+}
+function scopeTipText(mode, ch) {
+  const a = mode === 'all' ? '所有地区均可下单'
+    : mode === 'allow' ? '仅勾选地区可下单' : '勾选地区禁售';
+  const b = ch === 'terminal' ? '商业公司客户下单会被拒'
+    : ch === 'commercial' ? '第三终端客户下单会被拒' : '商业公司 / 第三终端均可下单';
+  return a + '，' + b + '（下单时校验，命中即拒单）';
 }
 window.scopeModeChange = () => {
   const m = $('#fScopeMode').value;
   $('#fScopeBody').style.display = m === 'all' ? 'none' : '';
-  $('#fScopeTip').textContent = m === 'all' ? '所有地区均可下单'
-    : m === 'allow' ? '只有勾选地区能买，其他地区下单会被拒' : '勾选地区不能买，其他地区正常';
+  $('#fScopeTip').textContent = scopeTipText(m, ($('#fScopeChannel') || {}).value || 'all');
+};
+window.scopeChannelChange = () => {
+  $('#fScopeTip').textContent = scopeTipText(($('#fScopeMode') || {}).value || 'all', $('#fScopeChannel').value);
 };
 
 window.editProduct = id => {
@@ -632,6 +648,7 @@ window.saveProduct = async id => {
   };
   if (!body.name || !body.price) return toast('请填写商品名称与价格');
   const mode = ($('#fScopeMode') || {}).value || 'all';
+  const channel = ($('#fScopeChannel') || {}).value || 'all';
   const provs = Array.from(document.querySelectorAll('.fScopeProv')).filter(x => x.checked).map(x => x.value);
   const cityRaw = ($('#fScopeCities') || {}).value || '';
   const cities = cityRaw.split(/[,，、\s]+/).map(s => s.trim()).filter(Boolean).map(s => (/市|州|盟|地区$/.test(s) ? s : s + '市'));
@@ -644,7 +661,7 @@ window.saveProduct = async id => {
     let pid = id;
     if (id) await api('/api/admin/products/' + id, { method: 'PUT', body });
     else { const r = await api('/api/admin/products', { method: 'POST', body }); pid = r.product && r.product.id; }
-    if (pid) await api('/api/admin/products/' + pid + '/sale-scope', { method: 'PUT', body: { mode, regions } });
+    if (pid) await api('/api/admin/products/' + pid + '/sale-scope', { method: 'PUT', body: { mode, regions, channel } });
     closeModal(); toast('保存成功'); renderPage();
   } catch (e) { toast(e.message); }
 };
@@ -1628,15 +1645,16 @@ async function renderMembers(page) {
       <button class="btn btn-sm btn-ghost" onclick="exportMembers()">导出 CSV</button>
     </div>
     <div class="panel" style="padding:0;overflow:hidden">
-      <table><thead><tr><th>会员</th><th>手机号</th><th>角色</th><th>订单数</th><th>累计消费</th><th>货款金</th><th>积分</th><th>账期</th><th>最近下单</th><th>注册时间</th></tr></thead>
+      <table><thead><tr><th>会员</th><th>手机号</th><th>角色</th><th>客户类型</th><th>订单数</th><th>累计消费</th><th>货款金</th><th>积分</th><th>账期</th><th>最近下单</th><th>注册时间</th></tr></thead>
       <tbody>${view.map(u => `<tr>
         <td><div class="goods-cell"><div style="width:34px;height:34px;border-radius:50%;background:#eaf5f0;color:#0f6b57;display:flex;align-items:center;justify-content:center">${esc(String(u.name || '?').slice(0, 1))}</div><div><b>${esc(u.name)}</b>${u.company ? `<br><small class="muted">${esc(u.company)}</small>` : ''}</div></div></td>
         <td>${u.phone}</td><td><span class="badge ${u.role === 'admin' ? 'b-gold' : (u.role === 'sales' ? 'b-blue' : 'b-green')}">${u.role === 'admin' ? '管理员' : (u.role === 'sales' ? '业务员' : '会员')}</span>${u.role === 'user' ? `<br><small class="muted">${esc(u.salesName || '未分配业务员')}</small>` : ''}</td>
+        <td>${u.role === 'user' ? `<select class="biz-select" onchange="setMemberBizType('${u.id}', this.value)"><option value="terminal" ${u.bizType !== 'commercial' ? 'selected' : ''}>第三终端</option><option value="commercial" ${u.bizType === 'commercial' ? 'selected' : ''}>商业公司</option></select>` : '-'}</td>
         <td>${u.orderCount}${u.orderCount >= 2 ? ' <span class="badge b-green">复购</span>' : ''}</td>
         <td class="price">${money(u.amount)}</td><td>${money(u.fund || 0)}</td><td>${u.points}</td>
         <td>${u.role === 'user' ? (u.monthlyEnabled ? `<span class="badge b-green">月结</span> <small class="credit-text">可用 ${money(u.creditAvailable)} / ${money(u.creditLimit)} · ${u.creditDays}天</small>` : '<span class="badge b-gray">现款</span>') + ` <button class="btn btn-sm btn-ghost" onclick="openCredit('${u.id}')">设置</button>` : '-'}</td>
         <td class="muted">${u.lastOrderAt ? new Date(u.lastOrderAt).toLocaleDateString('zh-CN') : '—'}</td>
-        <td class="muted">${new Date(u.createdAt).toLocaleDateString('zh-CN')}</td></tr>`).join('') || '<tr><td colspan="10"><div class="empty">暂无会员</div></td></tr>'}</tbody></table>
+        <td class="muted">${new Date(u.createdAt).toLocaleDateString('zh-CN')}</td></tr>`).join('') || '<tr><td colspan="11"><div class="empty">暂无会员</div></td></tr>'}</tbody></table>
       <div class="pager"><span class="muted">共 ${rows.length} 条 · 第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
         <button class="btn btn-sm btn-ghost" ${pageNo <= 1 ? 'disabled' : ''} onclick="memberPage(${pageNo - 1})">上一页</button>
         <button class="btn btn-sm btn-ghost" ${pageNo >= totalPages ? 'disabled' : ''} onclick="memberPage(${pageNo + 1})">下一页</button>
@@ -1654,6 +1672,12 @@ async function renderMembers(page) {
   page.querySelector('#mSort').onchange = () => { S.cache.mSort = $('#mSort').value; renderPage(); };
 }
 window.memberPage = n => { S.cache.mPage = n; renderPage(); };
+window.setMemberBizType = async (id, bizType) => {
+  try {
+    const r = await api('/api/admin/users/' + id + '/biz-type', { method: 'PUT', body: { bizType } });
+    toast('客户类型已改为 ' + r.text + (bizType === 'commercial' ? '（限终端品种将不可下单）' : '（限商业品种将不可下单）'));
+  } catch (e) { toast(e.message); renderPage(); }
+};
 window.exportMembers = async () => {
   try {
     const res = await fetch('/api/admin/users/export', { headers: { Authorization: 'Bearer ' + S.token } });

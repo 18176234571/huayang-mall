@@ -1363,6 +1363,10 @@ route('POST', '/api/orders', async (req, res) => {
     const regionErr = HOOKS.regionCheck(items, addr);
     if (regionErr) return fail(res, regionErr, 403);
   }
+  if (HOOKS.channelCheck) {
+    const channelErr = HOOKS.channelCheck(items, user);
+    if (channelErr) return fail(res, channelErr, 403);
+  }
 
   let coupon = null;
   if (b.couponId) {
@@ -3572,7 +3576,7 @@ route('GET', '/api/admin/users', (req, res) => {
     const orders = db.orders.filter(o => o.userId === u.id && o.status !== 'cancelled');
     const sales = salesById(u.salesId);
     const last = orders.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
-    return { id: u.id, phone: u.phone, name: u.name, role: u.role, points: u.points, tier: u.tier || 'C', fund: fundOf(u), orderCount: orders.length, amount: round(orders.reduce((s, o) => s + o.pay, 0)), createdAt: u.createdAt, company: u.company || '', licenseNo: u.licenseNo || '', licenseExpiry: u.licenseExpiry || '', region: u.region || '', detail: u.detail || '',
+    return { id: u.id, phone: u.phone, name: u.name, role: u.role, points: u.points, tier: u.tier || 'C', bizType: u.bizType === 'commercial' ? 'commercial' : 'terminal', fund: fundOf(u), orderCount: orders.length, amount: round(orders.reduce((s, o) => s + o.pay, 0)), createdAt: u.createdAt, company: u.company || '', licenseNo: u.licenseNo || '', licenseExpiry: u.licenseExpiry || '', region: u.region || '', detail: u.detail || '',
       lat: u.lat == null ? null : Number(u.lat), lng: u.lng == null ? null : Number(u.lng), geoSrc: u.geoSrc || '',
       salesId: u.salesId || '', salesName: sales ? sales.name : '', lastOrderAt: last ? last.createdAt : null, ...creditInfo(u) };
   });
@@ -4102,6 +4106,7 @@ function salesCustomerView(c) {
   const summary = customerSummary(c);
   return {
     id: c.id, name: c.name, phone: c.phone, company: c.company || '', licenseNo: c.licenseNo || '',
+    bizType: c.bizType === 'commercial' ? 'commercial' : 'terminal',
     licenseExpiry: c.licenseExpiry || '', region: c.region || '', detail: c.detail || '', note: c.note || '',
     lat: c.lat == null ? null : Number(c.lat), lng: c.lng == null ? null : Number(c.lng),
     geoSrc: c.geoSrc || '', geoLabel: c.geoLabel || '', geoAt: c.geoAt || '',
@@ -4188,6 +4193,8 @@ route('POST', '/api/sales/customers', async (req, res) => {
     };
     db.users.push(customer);
   }
+  if (['commercial', 'terminal'].includes(b.bizType)) customer.bizType = b.bizType;
+  else if (!customer.bizType) customer.bizType = 'terminal';
   /* 业务雷达坐标：表单里填/取到的经纬度直接落库，来源记为 gps 或 manual */
   const gLat = Number(b.lat), gLng = Number(b.lng);
   if (Number.isFinite(gLat) && Number.isFinite(gLng) && Math.abs(gLat) <= 90 && Math.abs(gLng) <= 180) {
@@ -4216,6 +4223,7 @@ route('PUT', '/api/sales/customers/:id', async (req, res, p) => {
   ['company', 'licenseNo', 'licenseExpiry', 'region', 'detail', 'note'].forEach(k => {
     if (b[k] !== undefined) customer[k] = String(b[k]).trim();
   });
+  if (['commercial', 'terminal'].includes(b.bizType)) customer.bizType = b.bizType;
   const gLat = Number(b.lat), gLng = Number(b.lng);
   if (Number.isFinite(gLat) && Number.isFinite(gLng) && Math.abs(gLat) <= 90 && Math.abs(gLng) <= 180) {
     customer.lat = Number(gLat.toFixed(6)); customer.lng = Number(gLng.toFixed(6));
@@ -4262,6 +4270,10 @@ route('POST', '/api/sales/orders', async (req, res) => {
   if (HOOKS.regionCheck) {
     const regionErr = HOOKS.regionCheck(items, addr);
     if (regionErr) return fail(res, regionErr, 403);
+  }
+  if (HOOKS.channelCheck) {
+    const channelErr = HOOKS.channelCheck(items, customer);
+    if (channelErr) return fail(res, channelErr, 403);
   }
   const calc = orderTotal(items, null);
   const paymentMethod = b.paymentMethod === 'monthly' ? 'monthly' : 'online';

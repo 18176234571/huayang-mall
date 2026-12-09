@@ -278,8 +278,14 @@ function bindList(query) {
 /* ---------------- 商品详情 ---------------- */
 function saleScopeText(p) {
   const s = p && p.saleScope;
-  if (!s || !s.mode || s.mode === 'all' || !Array.isArray(s.regions) || !s.regions.length) return '';
-  return (s.mode === 'allow' ? '仅限 ' : '禁售 ') + s.regions.join('、');
+  if (!s) return '';
+  const parts = [];
+  if (s.mode && s.mode !== 'all' && Array.isArray(s.regions) && s.regions.length) {
+    parts.push((s.mode === 'allow' ? '仅限 ' : '禁售 ') + s.regions.join('、'));
+  }
+  if (s.channel === 'terminal') parts.push('仅限第三终端（药店、诊所、卫生站）');
+  if (s.channel === 'commercial') parts.push('仅限商业公司调拨');
+  return parts.join(' · ');
 }
 
 function renderProduct(p, related) {
@@ -299,7 +305,7 @@ function renderProduct(p, related) {
         <span class="off">${off ? off + ' 折' : '自营价'}</span>
       </div>
       <div class="meta-row"><span>累计销量 ${p.sales} 件</span><span>库存 ${p.stock} 件</span><span>发货地 广东湛江</span>${p.coldChain ? '<span>冷链配送</span>' : ''}${p.traceRequired ? '<span>批号可追溯</span>' : ''}</div>
-      ${saleScopeText(p) ? `<div class="scope-note">📍 区域限售：${esc(saleScopeText(p))}，下单时按收货地址校验</div>` : ''}
+      ${saleScopeText(p) ? `<div class="scope-note">📍 销售限制：${esc(saleScopeText(p))}，下单时按收货地址与客户类型校验</div>` : ''}
       <div class="spec-block"><div class="label">选择规格</div><div class="spec-opts" id="specOpts">${specs}</div></div>
       <div class="spec-block"><div class="label">购买数量</div>
         <div class="qty"><button id="qMinus">−</button><span id="qNum">1</span><button id="qPlus">+</button></div>
