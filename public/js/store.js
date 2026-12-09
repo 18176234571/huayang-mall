@@ -1010,6 +1010,7 @@ async function renderMine(query = {}) {
     extra.inv = await api('/api/me/invoices').catch(() => null);
   }
   if (tab === 'qual') extra.qual = await api('/api/me/qualifications').catch(() => null);
+  if (tab === 'overview') extra.credit = await api('/api/me/credit').catch(() => null);
   if (tab === 'wallet') body = walletRes ? walletTabBody(walletRes) : '<div class="empty card">钱包信息加载失败</div>';
   else if (tab === 'bind') body = bindRes ? bindTabBody({ ...bindRes, payPref: (walletRes && walletRes.wallet.payPref) || state.user.payPref }) : '<div class="empty card">加载失败</div>';
   else if (tab === 'address') body = `
@@ -1041,6 +1042,7 @@ async function renderMine(query = {}) {
          ['#/mine?tab=wallet', '💰', '我的钱包', `货款金 ${money(stats.fund)} · 积分 ${stats.points}`],
          ['#/mine?tab=bind', '🔗', '账号与支付', (state.user.bindings && state.user.bindings.wechat ? '微信已绑' : '微信未绑') + ' · ' + (state.user.bindings && state.user.bindings.alipay ? '支付宝已绑' : '支付宝未绑')],
          ['#/mine?tab=coupon', '🎟️', '我的优惠券', stats.coupons + ' 张可用'],
+         ['#/mine?tab=frequent', '🔁', '常购清单', '勾选补货 · 一次下单'],
          ['#/mine?tab=message', '🔔', '消息通知', '到货提醒 / 审核结果 / 发货通知'],
          ['#/mine?tab=service', '🧾', '售后与发票', '申请退货 · 申请开票'],
          ['#/mine?tab=qual', '📑', '首营资质', '药品经营许可证 / 营业执照'],
@@ -1053,7 +1055,8 @@ async function renderMine(query = {}) {
         <span class="muted" style="font-size:12.5px">共 ${stats.total} 笔订单 · 累计消费 ${money(stats.amount)}</span>
         <a class="more" style="margin-left:auto" href="#/mine?tab=wallet">钱包明细 ›</a>
       </div>
-    </div>`;
+    </div>
+    ${creditPanel(extra.credit)}`;
   return mineHead(stats) + body + `<div style="text-align:center;margin:34px 0"><button class="btn btn-ghost btn-sm" onclick="signOut()">退出登录</button></div>`;
 }
 
@@ -1342,39 +1345,121 @@ function frequentTabBody(freq, orders, repl) {
   const list = (freq && freq.list) || [];
   const due = (repl && repl.list) || [];
   const last = orders.find(o => o.status !== 'cancelled');
+  const rows = (due.length ? due : list).filter(x => x.available);
+  const totalAll = rows.reduce((s, x) => s + (x.price || 0) * (due.length ? x.qty : Math.max(1, Math.min(x.qty, x.stock))), 0);
   return `
-  ${due.length ? `<div class="panel" style="margin-bottom:20px;border:1px solid #f0d9a8;background:#fffdf6">
+  <div class="panel" style="margin-bottom:20px;border:1px solid #f0d9a8;background:#fffdf6">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <div style="flex:1"><b>该补货了 · ${due.length} 个品种</b><br><small class="muted">按你以往的购买间隔推算，${due[0].daysLeft <= 0 ? '已有品种到最后补货日，建议尽快下单' : '最早还有 ' + due[0].daysLeft + ' 天到期'}</small></div>
-      <button class="btn btn-primary btn-sm" onclick="addAllReplenish()">全部加购</button>
+      <div style="flex:1"><b>${due.length ? '该补货了' : '常购清单'} · ${rows.length} 个品种可下单</b><br><small class="muted">${due.length ? `按购买间隔推算，${due[0].daysLeft <= 0 ? '已有品种到最后补货日，建议尽快下单' : '最早还有 ' + due[0].daysLeft + ' 天到期'}` : '按历史购买频次排序，勾选后一次下单'}</small></div>
+      ${rows.length > 1 ? `<button class="btn btn-ghost btn-sm" onclick="toggleReplenishAll(true)">全选</button>
+      <button class="btn btn-ghost btn-sm" onclick="toggleReplenishAll(false)">清空</button>` : ''}
     </div>
-    <div style="margin-top:14px">
-      ${due.map(x => `<div class="order-line" style="align-items:center;gap:12px">
-        <span style="flex:1;display:flex;align-items:center;gap:10px"><img src="${x.img}" style="width:42px;height:42px;border-radius:8px;object-fit:cover"><span><b style="font-size:13.5px">${esc(x.name)}</b><br><small class="muted">${esc(x.spec)} · 约 ${x.cycle} 天一次 · ${x.daysLeft <= 0 ? '已到最后补货日' : '还有 ' + x.daysLeft + ' 天'}</small></span></span>
-        <span class="muted" style="font-size:12.5px">建议 ${x.qty} 件</span>
-        ${x.available ? `<button class="btn btn-ghost btn-sm" onclick="reorderItem('${x.productId}','${esc(x.spec)}',${x.qty})">加购</button>` : '<span class="muted" style="font-size:12px">缺货</span>'}
-      </div>`).join('')}
+    <div style="margin-top:14px" id="rpList">
+      ${rows.map((x, i) => {
+        const q = due.length ? x.qty : Math.max(1, Math.min(x.qty, x.stock));
+        return `<div class="order-line rp-row" data-i="${i}" style="align-items:center;gap:10px;flex-wrap:wrap">
+        <label style="display:flex;align-items:center;gap:10px;flex:1;min-width:0">
+          <input type="checkbox" class="rp-chk" checked data-pid="${x.productId}" data-spec="${esc(x.spec)}" data-price="${x.price}" data-max="${x.stock}" style="width:18px;height:18px;flex:0 0 auto">
+          <img src="${x.img}" style="width:42px;height:42px;border-radius:8px;object-fit:cover;flex:0 0 auto">
+          <span style="min-width:0"><b style="font-size:13.5px">${esc(x.name)}</b><br><small class="muted">${esc(x.spec)} · ${due.length ? '约 ' + x.cycle + ' 天一次 · ' + (x.daysLeft <= 0 ? '已到最后补货日' : '还有 ' + x.daysLeft + ' 天') : '买过 ' + x.times + ' 次 / 累计 ' + x.qty + ' 件'}</small></span>
+        </label>
+        <span style="display:flex;align-items:center;gap:6px">
+          <button class="btn btn-ghost btn-sm" onclick="rpStep(${i},-1)">－</button>
+          <input class="rp-qty" type="number" min="1" max="${x.stock}" value="${q}" style="width:56px;height:32px;text-align:center;border:1px solid #e6eae7;border-radius:7px">
+          <button class="btn btn-ghost btn-sm" onclick="rpStep(${i},1)">＋</button>
+          <b style="color:#c0392b;min-width:64px;text-align:right">${money(x.price * q)}</b>
+        </span>
+      </div>`;
+      }).join('') || '<div class="muted" style="font-size:13px">暂无可补货品种，下单后这里会自动生成你的常购清单</div>'}
     </div>
-  </div>` : ''}
-  <div class="section-head" style="margin-top:6px"><h2>常购清单</h2><span class="muted" style="font-size:12.5px">按历史购买频次排序</span></div>
+    ${rows.length ? `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px dashed #eadfc4">
+      <span class="muted" style="font-size:12.5px">已选 <b id="rpCount">${rows.length}</b> 种 · 合计 <b id="rpTotal" style="color:#c0392b">${money(totalAll)}</b>（按当前价）</span>
+      <span class="grow" style="flex:1"></span>
+      <button class="btn btn-primary" onclick="submitReplenish()">加入购物车并去结算</button>
+    </div>` : ''}
+  </div>
+  <div class="section-head" style="margin-top:6px"><h2>再买一次</h2><span class="muted" style="font-size:12.5px">按上一单明细整单加购</span></div>
   <div class="panel" style="margin-bottom:20px">
     <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
       <div style="flex:1"><b>一键复购上一单</b><br><small class="muted">${last ? `按 ${last.orderNo} 的明细重新加入购物车，价格取当前价，缺货自动跳过` : '还没有历史订单'}</small></div>
       <button class="btn btn-primary btn-sm" onclick="quickReorder()"> ${last ? '再次购买' : '暂无可用订单'}</button>
     </div>
   </div>
-  <div class="grid-products" style="grid-template-columns:repeat(4,1fr)">
-    ${list.length ? list.map(x => `<div class="card" style="padding:12px">
+  ${due.length ? '' : `<div class="grid-products" style="grid-template-columns:repeat(4,1fr)">
+    ${list.slice(0, 8).map(x => `<div class="card" style="padding:12px">
       <img src="${x.img}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px">
       <b style="display:block;margin-top:8px;font-size:13px">${esc(x.name)}</b>
-      <small class="muted">${esc(x.spec)} · 买过 ${x.times} 次 / ${x.qty} 件</small>
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px">
-        <b style="color:#c0392b">${money(x.price)}</b>
-        ${x.available ? `<button class="btn btn-ghost btn-sm" onclick="reorderItem('${x.productId}','${esc(x.spec)}',${Math.max(1, Math.min(x.qty, x.stock))})">加购</button>` : '<span class="muted" style="font-size:12px">缺货</span>'}
-      </div>
-    </div>`).join('') : '<div class="muted" style="font-size:13px">下单后这里会自动生成你的常购清单</div>'}
+      <small class="muted">${esc(x.spec)} · 买过 ${x.times} 次</small>
+    </div>`).join('')}
+  </div>`}`;
+}
+window.rpStep = (i, d) => {
+  const row = document.querySelector(`.rp-row[data-i="${i}"]`); if (!row) return;
+  const inp = row.querySelector('.rp-qty');
+  const max = Number(row.querySelector('.rp-chk').dataset.max) || 9999;
+  inp.value = Math.max(1, Math.min(max, Number(inp.value || 1) + d));
+  calcReplenish();
+};
+window.toggleReplenishAll = on => {
+  document.querySelectorAll('.rp-chk').forEach(c => c.checked = on);
+  calcReplenish();
+};
+function calcReplenish() {
+  let count = 0, total = 0;
+  document.querySelectorAll('.rp-row').forEach(row => {
+    const chk = row.querySelector('.rp-chk'), qty = Number(row.querySelector('.rp-qty').value || 0);
+    row.querySelector('b:last-child').textContent = money(Number(chk.dataset.price) * qty);
+    if (chk.checked) { count += 1; total += Number(chk.dataset.price) * qty; }
+  });
+  const c = document.getElementById('rpCount'), t = document.getElementById('rpTotal');
+  if (c) c.textContent = count; if (t) t.textContent = money(total);
+}
+document.addEventListener('change', e => { if (e.target.classList && (e.target.classList.contains('rp-chk') || e.target.classList.contains('rp-qty'))) calcReplenish(); });
+document.addEventListener('input', e => { if (e.target.classList && e.target.classList.contains('rp-qty')) calcReplenish(); });
+function creditPanel(c) {
+  if (!c || !c.monthlyEnabled || !c.limit) return '';
+  const over = c.overdue > 0 || (c.bills || []).some(b => b.overdueDays > 0);
+  const pct = Math.min(100, Math.round(c.used / Math.max(1, c.limit) * 100));
+  const color = c.over ? '#c0392b' : (c.warn ? '#b8860b' : '#0f6b57');
+  const nearest = (c.bills || [])[0];
+  return `<div class="panel" style="margin-top:20px${over ? ';border-color:#f0d9a8;background:#fffdf6' : ''}">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <b style="flex:1">月结账期</b>
+      <span class="muted" style="font-size:12.5px">账期 ${c.days} 天</span>
+    </div>
+    <div style="height:8px;border-radius:6px;background:#eef2ef;margin:12px 0 8px;overflow:hidden">
+      <div style="height:100%;width:${pct}%;background:${color}"></div>
+    </div>
+    <div style="display:flex;justify-content:space-between;font-size:12.5px" class="muted">
+      <span>已用 <b style="color:${color}">${money(c.used)}</b> / 额度 ${money(c.limit)}</span>
+      <span>可用 <b>${money(c.available)}</b></span>
+    </div>
+    ${over ? `<p style="margin:10px 0 0;font-size:12.5px;color:#b8860b">${nearest && nearest.overdueDays > 0 ? `有货款已逾期 ${nearest.overdueDays} 天，请尽快回款以免影响下单` : '账款即将到期，请提前安排回款'}</p>` : (c.warn ? '<p style="margin:10px 0 0;font-size:12.5px;color:#b8860b">额度已使用 80% 以上，继续下单前建议先回款</p>' : '')}
+    ${(c.bills || []).length ? `<div style="margin-top:12px;border-top:1px dashed #e6eae7;padding-top:10px">
+      ${c.bills.slice(0, 3).map(b => `<div style="display:flex;justify-content:space-between;font-size:12.5px;padding:3px 0">
+        <span class="muted">${b.orderNo} · ${String(b.dueAt).slice(0, 10)} 到期</span>
+        <span>${money(b.pay)}${b.overdueDays > 0 ? ` <span class="tag" style="color:#c0392b">逾期 ${b.overdueDays} 天</span>` : ''}</span>
+      </div>`).join('')}
+    </div>` : ''}
   </div>`;
 }
+
+window.submitReplenish = async () => {
+  const items = [];
+  document.querySelectorAll('.rp-row').forEach(row => {
+    const chk = row.querySelector('.rp-chk');
+    if (!chk.checked) return;
+    items.push({ productId: chk.dataset.pid, spec: chk.dataset.spec, qty: Math.max(1, Number(row.querySelector('.rp-qty').value || 1)) });
+  });
+  if (!items.length) return toast('请先勾选要补货的商品');
+  try {
+    const r = await api('/api/me/replenish/order', { method: 'POST', body: { items } });
+    await refreshCartCount();
+    toast(r.skipped.length ? `已加入 ${r.added.length} 项，缺货跳过：${r.skipped.join('、')}` : `已加入 ${r.added.length} 项，去结算`);
+    location.hash = '#/cart';
+    render();
+  } catch (e) { toast(e.message); }
+};
 window.quickReorder = async () => {
   try {
     const r = await api('/api/me/reorder', { method: 'POST', body: {} });
@@ -1486,7 +1571,18 @@ window.openInvoiceApply = async () => {
 function qualTabBody(q) {
   if (!q) return '<div class="empty card">资质信息加载失败</div>';
   const ok = q.status === 'approved';
+  const today0 = new Date(new Date().toDateString());
+  const docs = (q.docs || []).map(d => {
+    const left = d.expireDate ? Math.round((new Date(d.expireDate + 'T00:00:00') - today0) / 86400000) : null;
+    return { ...d, left };
+  });
+  const expired = docs.filter(d => d.left != null && d.left < 0);
+  const expiring = docs.filter(d => d.left != null && d.left >= 0 && d.left <= 60);
+  const alert = expired.length
+    ? `<div class="panel" style="margin-bottom:18px;border-color:#f3c7c7;background:#fff8f8"><b style="color:#c0392b">证照已过期</b><p class="muted" style="font-size:12.5px;margin-top:6px">${expired.map(d => d.name + '（' + d.expireDate + ' 到期）').join('、')}。证照过期后下单会被限制，请尽快上传新证照。</p></div>`
+    : (expiring.length ? `<div class="panel" style="margin-bottom:18px;border-color:#f0d9a8;background:#fffdf6"><b style="color:#b8860b">证照即将到期</b><p class="muted" style="font-size:12.5px;margin-top:6px">${expiring.map(d => d.name + '（还剩 ' + d.left + ' 天，' + d.expireDate + ' 到期）').join('、')}。请提前办理换证并上传。</p></div>` : '');
   return `
+  ${alert}
   <div class="section-head" style="margin-top:6px"><h2>首营资质</h2>
     <span class="tag ${ok ? 'tag-green' : ''}">${QUAL_STATUS_TEXT[q.status] || q.status}</span></div>
   <div class="panel" style="margin-bottom:18px">
@@ -1498,17 +1594,18 @@ function qualTabBody(q) {
     <p class="muted" style="font-size:12.5px">已开通经营范围：${(q.scopes || []).map(s => q.scopeText[s] || s).join('、') || '暂未开通'}</p>
   </div>
   <div class="panel" style="margin-bottom:18px">
-    <b>上传证照</b>
+    <b>${expired.length || expiring.length ? '上传新证照（换证）' : '上传证照'}</b>
     <div class="field" style="margin-top:10px"><label>资料类型</label>
-      <select id="qType">${Object.entries(q.types).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
-    <div class="field"><label>有效期至（可不填）</label><input id="qExpire" type="date"></div>
+      <select id="qType">${Object.entries(q.types).map(([k, v]) => `<option value="${k}" ${expired.length && k === 'license' ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <div class="field"><label>有效期至</label><input id="qExpire" type="date"></div>
     <div class="field"><label>证照照片</label><input id="qFile" type="file" accept="image/*"></div>
     <button class="btn btn-primary" id="qSubmit">提交审核</button>
   </div>
-  <div class="section-head"><h2>已提交资料</h2><span class="muted" style="font-size:12.5px">${(q.docs || []).length} 份</span></div>
+  <div class="section-head"><h2>已提交资料</h2><span class="muted" style="font-size:12.5px">${docs.length} 份</span></div>
   <div class="panel">
-    ${(q.docs || []).length ? q.docs.map(d => `<div class="order-line">
+    ${docs.length ? docs.map(d => `<div class="order-line">
       <span style="flex:1"><b>${esc(d.name)}</b> <span class="tag ${d.status === 'approved' ? 'tag-green' : ''}">${QUAL_STATUS_TEXT[d.status] || d.status}</span>
+        ${d.left != null ? `<span class="tag" style="font-weight:600;${d.left < 0 ? 'color:#c0392b' : (d.left <= 60 ? 'color:#b8860b' : '')}">${d.left < 0 ? '已过期' : '剩 ' + d.left + ' 天'}</span>` : ''}
         <br><small class="muted">${d.expireDate ? '有效期至 ' + d.expireDate + ' · ' : ''}提交于 ${new Date(d.createdAt).toLocaleDateString('zh-CN')}</small></span>
       ${d.url && d.url.startsWith('data:') ? `<img src="${d.url}" style="width:56px;height:56px;object-fit:cover;border-radius:8px">` : (d.url ? `<img src="${d.url}" style="width:56px;height:56px;object-fit:cover;border-radius:8px">` : '')}
     </div>`).join('') : '<div class="empty" style="padding:22px 0">还没有提交证照</div>'}

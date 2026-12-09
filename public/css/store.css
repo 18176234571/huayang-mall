@@ -570,3 +570,14 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
 }
 
 .foot-brand p{white-space:nowrap}
+
+/* 常购清单勾选补货行 */
+.rp-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rp-row > label { flex: 1 1 240px; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.rp-row > label > span { flex: 1 1 auto; min-width: 0; display: block; line-height: 1.45; }
+.rp-row > label > span b { display: block; }
+.rp-row > span { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
+.rp-row .rp-qty { width: 56px; }
+@media (max-width: 460px) {
+  .rp-row > span { width: 100%; justify-content: flex-end; }
+}

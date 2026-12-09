@@ -1079,8 +1079,9 @@ function batchTag(b) {
 
 async function renderInventory(page) {
   const tab = S.tab.inventory || 'stock';
-  page.innerHTML = setTabs('inventory', [['stock', '库存明细'], ['ledger', '效期台账'], ['loss', '报损记录'], ['stocktake', '库存盘点'], ['transfers', '仓库调拨']], tab) + '<div id="invBody"></div>';
+  page.innerHTML = setTabs('inventory', [['stock', '库存明细'], ['purchase', '采购补货'], ['ledger', '效期台账'], ['loss', '报损记录'], ['stocktake', '库存盘点'], ['transfers', '仓库调拨']], tab) + '<div id="invBody"></div>';
   const body = page.querySelector('#invBody');
+  if (tab === 'purchase') return renderPurchase(body);
   if (tab === 'ledger') return renderLedger(body);
   if (tab === 'loss') return renderLosses(body);
   if (tab === 'stocktake') return renderStocktake(body);
@@ -1213,12 +1214,43 @@ async function renderLosses(body) {
 }
 
 /* ---------------- 营销中心 ---------------- */
-const MK_TABS = [['coupons', '优惠券'], ['rebate', '返货款金'], ['gifts', '满额赠品'], ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['tiers', '客户等级价'], ['cash', '现结与复购'], ['freight', '包邮与运费']];
+const MK_TABS = [['coupons', '优惠券'], ['rebate', '返货款金'], ['gifts', '满额赠品'], ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['tiers', '客户等级价'], ['cash', '现结与复购'], ['compete', '竞品价库'], ['freight', '包邮与运费']];
 const mkPct = x => (Number(x || 0) * 100).toFixed(1).replace(/\.0$/, '') + '%';
 
 async function renderMarketing(page) {
   const tab = S.tab.marketing || 'coupons';
   const tabs = setTabs('marketing', MK_TABS, tab);
+  if (tab === 'compete') {
+    const kw = S.cache.cpKeyword || '';
+    const d = await api('/api/admin/competitor-prices' + (kw ? '?keyword=' + encodeURIComponent(kw) : ''));
+    page.innerHTML = tabs + `
+      <div class="stat-strip">
+        <span>登记记录 <b>${d.count}</b> 条</span>
+        <span>比我方贵 <b class="good">${d.list.filter(x => x.diff > 0).length}</b> 条</span>
+        <span>比我方便宜 <b class="warn">${d.list.filter(x => x.diff < 0).length}</b> 条</span>
+        <span>平均价差 <b>${d.list.length ? (d.list.reduce((s, x) => s + (x.diff || 0), 0) / d.list.length).toFixed(2) : 0} 元</b></span>
+      </div>
+      <div class="toolbar">
+        <input id="cpKw" placeholder="搜竞品名 / 门店 / 业务员" value="${esc(kw)}">
+        <button class="btn btn-sm btn-ghost" onclick="cpSearch()">查询</button>
+        <span class="grow"></span>
+        <span class="muted" style="font-size:12.5px">由业务员在手机端拜访时登记</span>
+      </div>
+      <div class="panel" style="padding:0;overflow:hidden">
+        <table><thead><tr><th>竞品</th><th>门店 / 业务员</th><th>竞品价</th><th>我方价</th><th>价差</th><th>登记时间</th><th style="text-align:right">操作</th></tr></thead>
+        <tbody>${d.list.map(x => `<tr>
+          <td>${x.photo ? `<div class="goods-cell"><img src="${x.photo}"><div><b>${esc(x.productName)}</b><br><small class="muted">${esc(x.spec || '—')}</small></div></div>` : `<b>${esc(x.productName)}</b><br><small class="muted">${esc(x.spec || '—')}</small>`}${x.note ? `<br><small class="muted">${esc(x.note)}</small>` : ''}</td>
+          <td>${esc(x.shopName || '—')}<br><small class="muted">${esc(x.salesName || '')}</small></td>
+          <td class="price">${money(x.price)}</td>
+          <td>${x.ourPrice == null ? '<span class="muted">未匹配</span>' : money(x.ourPrice) + `<br><small class="muted">${esc(x.ourName)}</small>`}</td>
+          <td>${x.diff == null ? '—' : `<span class="badge ${x.diff > 0 ? 'b-green' : (x.diff < 0 ? 'b-red' : 'b-gray')}">${x.diff > 0 ? '+' : ''}${money(x.diff)} ${x.diffRate > 0 ? '+' : ''}${x.diffRate}%</span>`}</td>
+          <td class="muted">${new Date(x.createdAt).toLocaleDateString('zh-CN')}</td>
+          <td style="text-align:right"><button class="btn btn-sm btn-danger" onclick="cpDel('${x.id}')">删除</button></td>
+        </tr>`).join('') || '<tr><td colspan="7"><div class="empty">还没有竞品价记录，业务员在拜访页登记后会出现在这里</div></td></tr>'}</tbody></table>
+      </div>`;
+    page.querySelector('#cpKw').onkeydown = e => { if (e.key === 'Enter') cpSearch(); };
+    return;
+  }
   if (tab === 'coupons') {
     const d = await api('/api/admin/coupons');
     page.innerHTML = tabs + `
@@ -1511,6 +1543,7 @@ async function renderMembers(page) {
   const mtab = S.tab.members || 'list';
   if (mtab === 'quals') return renderQuals(page);
   if (mtab === 'replenish') return renderReplenish(page);
+  if (mtab === 'credit') return renderCredit(page);
   const d = await api('/api/admin/users');
   S.cache.members = d.list;
   const kw = S.cache.mKeyword || '';
@@ -1533,7 +1566,7 @@ async function renderMembers(page) {
   const withOrders = users.filter(u => u.orderCount > 0).length;
   const repeat = users.filter(u => u.orderCount >= 2).length;
   const totalAmount = users.reduce((s, u) => s + u.amount, 0);
-  page.innerHTML = setTabs('members', [['list', '客户列表'], ['replenish', '补货提醒'], ['quals', '首营审核']], mtab) + `
+  page.innerHTML = setTabs('members', [['list', '客户列表'], ['replenish', '补货提醒'], ['credit', '账期风控'], ['quals', '首营审核']], mtab) + `
     <div class="stat-strip">
       <span>客户账号 <b>${users.length}</b></span>
       <span>有成交 <b>${withOrders}</b></span>
@@ -3010,12 +3043,27 @@ window.exportReplenish = async () => {
 async function renderQuals(page) {
   const tab = S.cache.qStatus || 'pending';
   const d = await api('/api/admin/qualifications?status=' + tab);
+  const ex = await api('/api/admin/qualifications/expiry').catch(() => ({ list: [], blockExpired: false }));
+  const exList = ex.list || [];
+  const expiredCount = exList.filter(x => x.expired.length).length;
+  const expiryBoard = exList.length ? `<div class="panel" style="margin-bottom:14px;${expiredCount ? 'border-color:#f3c7c7;background:#fffafa' : 'border-color:#f0d9a8;background:#fffdf6'}">
+      <div class="panel-head" style="margin-bottom:8px"><h3 style="font-size:15px">证照到期看板</h3><span class="sub">已过期 ${expiredCount} 家 · 临期 ${exList.filter(x => x.expiring.length).length} 家 · ${ex.blockExpired ? '过期后禁止下单' : '过期不拦截'}</span></div>
+      ${exList.map(u => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px dashed var(--line)">
+        <b style="min-width:150px">${esc(u.company || u.name)}</b>
+        <span class="muted" style="font-size:12.5px;flex:1">${esc(u.name)} · ${esc(u.phone)}${u.salesName ? ' · ' + esc(u.salesName) : ''}</span>
+        ${u.expired.map(x => `<span class="badge b-red">${esc(x.name)} 已过期 ${-x.days} 天</span>`).join('')}
+        ${u.expiring.map(x => `<span class="badge b-gold">${esc(x.name)} 剩 ${x.days} 天</span>`).join('')}
+        ${u.blocked ? '<span class="badge b-red">下单已拦截</span>' : ''}
+      </div>`).join('')}
+      <div style="margin-top:10px"><button class="btn btn-sm btn-ghost" onclick="remindQuals()">立即生成到期提醒</button></div>
+    </div>` : '';
   page.innerHTML = setTabs('members', [['list', '客户列表'], ['quals', '首营审核']], 'quals') + `
     <div class="stat-strip">
       <span>待审核 <b class="warn">${d.pending}</b> 家</span>
       <span>当前筛选 <b>${d.list.length}</b> 家</span>
       <span>资质将到期 <b>${d.list.filter(x => x.expiring).length}</b> 家</span>
     </div>
+    ${expiryBoard}
     <div class="toolbar">
       <div class="seg">${['pending', 'approved', 'rejected', 'all'].map(k => `<button class="${tab === k ? 'on' : ''}" onclick="qTab('${k}')">${k === 'all' ? '全部' : QUAL_TEXT[k]}</button>`).join('')}</div>
       <span class="grow"></span><span class="muted" style="font-size:12.5px">通过后自动开通对应经营范围</span>
@@ -3040,6 +3088,10 @@ async function renderQuals(page) {
     </div>`).join('') || '<div class="empty">没有符合条件的客户</div>'}`;
 }
 window.qTab = k => { S.cache.qStatus = k; renderPage(); };
+window.remindQuals = async () => {
+  try { const r = await api('/api/admin/qualifications/remind', { method: 'POST', body: {} }); toast(`已生成 ${r.created} 条到期提醒`); }
+  catch (e) { toast(e.message); }
+};
 window.qualAudit = async (id, pass) => {
   if (!confirm(pass ? '确认该客户首营资料审核通过？' : '确认驳回？')) return;
   try {
@@ -3350,4 +3402,153 @@ window.gcSubmit = async () => {
     document.querySelectorAll('.modal-mask').forEach(x => x.remove());
     toast(`已向 ${r.granted} 位客户发放`);
   } catch (e) { toast(e.message); }
+};
+
+/* ==================== 账期风控 ==================== */
+async function renderCredit(page) {
+  const d = await api('/api/admin/credit/board');
+  const s = d.summary;
+  const bar = r => {
+    const raw = Number(r.ratio || 0);
+    const pct = raw <= 1 ? raw * 100 : raw;
+    const p = Math.min(100, Math.round(pct));
+    const color = r.over ? '#d9534f' : (r.warn ? '#e0a32e' : '#3b9b6d');
+    return `<div style="min-width:120px"><div style="height:6px;background:#eef1ef;border-radius:4px;overflow:hidden"><div style="height:100%;width:${p}%;background:${color}"></div></div><small class="muted">${p}%</small></div>`;
+  };
+  page.innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">授信总额</div><div class="kpi-value">${money(s.limit)}</div><div class="kpi-sub">${s.customers} 家月结客户</div></div>
+      <div class="kpi"><div class="kpi-label">已占用额度</div><div class="kpi-value">${money(s.used)}</div><div class="kpi-sub">占总授信 ${s.ratio}%</div></div>
+      <div class="kpi"><div class="kpi-label">临近额度</div><div class="kpi-value" style="color:#b8860b">${s.warn} 家</div><div class="kpi-sub">超过 80% 未超额</div></div>
+      <div class="kpi"><div class="kpi-label">已超额</div><div class="kpi-value" style="color:#c0392b">${s.over} 家</div><div class="kpi-sub">下单将被拦截</div></div>
+      <div class="kpi"><div class="kpi-label">逾期客户</div><div class="kpi-value" style="color:#c0392b">${s.overdueCustomers} 家</div><div class="kpi-sub">逾期金额 ${money(s.overdueAmount)}</div></div>
+      <div class="kpi"><div class="kpi-label">7 天内到期</div><div class="kpi-value">${money(s.dueSoonAmount)}</div><div class="kpi-sub">逾期前优先催收</div></div>
+    </div>
+    <div class="toolbar">
+      <button class="btn btn-sm btn-primary" onclick="creditRemind()">生成到期提醒</button>
+      <span class="grow"></span>
+      <span class="muted" style="font-size:12.5px">逾期或超额度客户下单会被自动拦截，催收记录会同步给客户与业务员</span>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table><thead><tr><th>客户</th><th>授信 / 已用</th><th>额度占用</th><th>待结账单</th><th>最近到期</th><th>逾期</th><th>最近催收</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${d.list.map(r => `<tr>
+        <td><b>${esc(r.company || r.name)}</b><br><small class="muted">${esc(r.name)} · ${esc(r.salesName)}${r.monthlyEnabled ? '' : ' · 未开月结'}</small></td>
+        <td>${money(r.limit)}<br><small class="muted">已用 ${money(r.used)} / 可用 ${money(r.available)}</small></td>
+        <td>${bar(r)}</td>
+        <td>${r.orders ? r.orders + ' 笔<br><small class="muted">' + money(r.orders > 0 ? r.bills.reduce((x, b) => x + b.pay, 0) : 0) + '</small>' : '<span class="muted">无</span>'}</td>
+        <td>${r.nearestDue ? new Date(r.nearestDue).toLocaleDateString('zh-CN') + (r.nearestOverdueDays > 0 ? `<br><small style="color:#c0392b">逾期 ${r.nearestOverdueDays} 天</small>` : '') : '—'}</td>
+        <td>${r.overdueCount ? `<span class="badge b-red">${r.overdueCount} 笔 ${money(r.overdueAmount)}</span>` : (r.dueSoonCount ? `<span class="badge b-gold">${r.dueSoonCount} 笔将到期</span>` : '<span class="badge b-green">正常</span>')}</td>
+        <td class="muted">${r.lastDunningAt ? new Date(r.lastDunningAt).toLocaleDateString('zh-CN') : '未催收'}</td>
+        <td style="text-align:right"><button class="btn btn-sm btn-primary" onclick="dunning('${r.id}','${esc(r.company || r.name)}')">催收</button></td>
+      </tr>`).join('') || '<tr><td colspan="8"><div class="empty">还没有开通月结或存在待结账单的客户</div></td></tr>'}</tbody></table>
+    </div>`;
+}
+window.creditRemind = async () => {
+  try { const r = await api('/api/admin/credit/remind', { method: 'POST', body: {} }); toast(`已生成 ${r.created} 条账期提醒`); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+window.dunning = (userId, name) => {
+  openModal(`催收 · ${name}`, `
+    <div class="field"><label>催收方式</label><select id="dnCh"><option value="phone">电话</option><option value="wechat">微信</option><option value="visit">上门</option><option value="sms">短信</option></select></div>
+    <div class="field"><label>沟通记录</label><textarea id="dnNote" rows="3" placeholder="例如：已联系财务，本周五前回款 3000 元"></textarea></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" onclick="dunningSave('${userId}')">提交并通知</button></div>`);
+};
+window.dunningSave = async userId => {
+  const body = { channel: document.getElementById('dnCh').value, note: document.getElementById('dnNote').value };
+  try { await api('/api/admin/credit/' + userId + '/dunning', { method: 'POST', body }); closeModal(); toast('催收已记录'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+
+/* ==================== 采购补货 ==================== */
+async function renderPurchase(body) {
+  const cover = S.cache.poCover || 30;
+  const all = S.cache.poAll ? '1' : '0';
+  const d = await api(`/api/admin/purchase/suggest?cover=${cover}&all=${all}`);
+  const picked = S.cache.poPick || {};
+  const sel = d.rows.filter(r => picked[r.productId + '|' + r.spec]);
+  const selAmount = sel.reduce((s, r) => s + (picked[r.productId + '|' + r.spec] || 0) * r.cost, 0);
+  body.innerHTML = `
+    <div class="toolbar">
+      <span style="font-size:12.5px">补货覆盖</span>
+      <input id="poCover" type="number" min="7" max="120" value="${cover}" style="width:80px">
+      <span style="font-size:12.5px">天</span>
+      <button class="btn btn-sm" onclick="poApply()">重算</button>
+      <label style="font-size:12.5px"><input type="checkbox" ${all === '1' ? 'checked' : ''} onchange="poToggleAll(this.checked)"> 显示全部品种</label>
+      <span class="grow"></span>
+      <span class="muted" style="font-size:12.5px">建议 ${d.count} 个规格 · 预计金额 ${money(d.amount)}</span>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <table><thead><tr><th>商品 / 规格</th><th>当前库存</th><th>日均销量</th><th>可售天数</th><th>30/60 天销量</th><th>建议采购</th><th>采购数量</th><th>进价 / 金额</th></tr></thead>
+      <tbody>${d.rows.map(r => {
+        const k = r.productId + '|' + r.spec;
+        const q = picked[k] != null ? picked[k] : r.suggestQty;
+        return `<tr>
+        <td><div class="goods-cell"><input type="checkbox" class="po-ck" data-k="${esc(k)}" ${picked[k] != null ? 'checked' : ''} onchange="poCheck(this)" style="margin-right:8px;width:16px;height:16px;flex:none">${r.img ? `<img src="${r.img}">` : ''}<div><b>${esc(r.name)}</b><br><small class="muted">${esc(r.spec)}</small></div></div></td>
+        <td>${r.stock}</td><td>${r.daily}</td>
+        <td>${r.coverDays == null ? '<span class="muted">无销量</span>' : (r.coverDays < 15 ? `<span class="badge b-red">${r.coverDays} 天</span>` : r.coverDays < 30 ? `<span class="badge b-gold">${r.coverDays} 天</span>` : r.coverDays + ' 天')}</td>
+        <td class="muted">${r.sales30} / ${r.sales60}</td>
+        <td class="price">${r.suggestQty}</td>
+        <td><input class="po-qty" data-k="${esc(k)}" type="number" min="0" value="${q}" style="width:76px;height:30px;border:1px solid #e6eae7;border-radius:6px;padding:0 6px" onchange="poQty(this)"></td>
+        <td>${money(r.cost)}<br><small class="muted">${money(q * r.cost)}</small></td>
+      </tr>`; }).join('') || '<tr><td colspan="8"><div class="empty">当前覆盖天数下暂无需要补货的品种</div></td></tr>'}</tbody></table>
+    </div>
+    <div class="panel" style="margin-top:14px">
+      <div class="panel-head" style="margin-bottom:10px"><h3 style="font-size:15px">生成采购单</h3><span class="sub">已选 ${sel.length} 项 · 合计 ${money(selAmount)}</span></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+        <div class="field" style="margin:0;flex:1;min-width:180px"><label>供应商</label><input id="poSupplier" placeholder="例如：广东XX医药有限公司"></div>
+        <div class="field" style="margin:0;flex:2;min-width:220px"><label>备注</label><input id="poRemark" placeholder="到货要求、结算方式等"></div>
+        <button class="btn btn-primary" onclick="poCreate()">生成采购单</button>
+      </div>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden;margin-top:14px">
+      <div style="padding:14px 22px" class="panel-head"><h3 style="font-size:15px">采购单历史</h3><span class="sub">入库后自动回写库存与最新进价</span></div>
+      <table><thead><tr><th>单号</th><th>供应商</th><th>明细</th><th>金额</th><th>状态</th><th>时间</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${(d.history || []).map(o => `<tr>
+        <td><b>${esc(o.no)}</b></td><td>${esc(o.supplier || '—')}</td>
+        <td class="muted">${o.items.slice(0, 3).map(i => esc(i.name) + ' ' + esc(i.spec) + '×' + i.qty).join('；')}${o.items.length > 3 ? ' 等 ' + o.items.length + ' 项' : ''}</td>
+        <td class="price">${money(o.amount)}</td>
+        <td><span class="badge ${o.status === 'received' ? 'b-green' : o.status === 'cancelled' ? 'b-gray' : o.status === 'ordered' ? 'b-blue' : 'b-gold'}">${{ draft: '草稿', ordered: '已下单', received: '已入库', cancelled: '已取消' }[o.status] || o.status}</span></td>
+        <td class="muted">${new Date(o.createdAt).toLocaleDateString('zh-CN')}</td>
+        <td style="text-align:right">${o.status === 'draft' ? `<button class="btn btn-sm" onclick="poStatus('${o.id}','ordered')">标为已下单</button> <button class="btn btn-sm btn-ghost" onclick="poStatus('${o.id}','cancelled')">取消</button>` : o.status === 'ordered' ? `<button class="btn btn-sm btn-primary" onclick="poStatus('${o.id}','received')">确认入库</button>` : '<span class="muted" style="font-size:12.5px">' + (o.receivedBy ? '经手 ' + esc(o.receivedBy) : '—') + '</span>'}</td>
+      </tr>`).join('') || '<tr><td colspan="7"><div class="empty">还没有采购单</div></td></tr>'}</tbody></table>
+    </div>`;
+  body.querySelector('#poCover').onkeydown = e => { if (e.key === 'Enter') poApply(); };
+}
+window.poApply = () => { S.cache.poCover = Number(document.getElementById('poCover').value || 30); renderPage(); };
+window.poToggleAll = v => { S.cache.poAll = v; renderPage(); };
+window.poCheck = el => {
+  const k = el.dataset.k;
+  S.cache.poPick = S.cache.poPick || {};
+  if (el.checked) { const q = document.querySelector(`.po-qty[data-k="${CSS.escape(k)}"]`); S.cache.poPick[k] = Number(q.value || 0) || 1; }
+  else delete S.cache.poPick[k];
+  renderPage();
+};
+window.poQty = el => {
+  const k = el.dataset.k;
+  S.cache.poPick = S.cache.poPick || {};
+  if (S.cache.poPick[k] != null) S.cache.poPick[k] = Number(el.value || 0);
+  const ck = document.querySelector(`.po-ck[data-k="${CSS.escape(k)}"]`);
+  if (ck && !ck.checked && Number(el.value) > 0) { S.cache.poPick[k] = Number(el.value); renderPage(); }
+};
+window.poCreate = async () => {
+  const pick = S.cache.poPick || {};
+  const rows = (S.cache.poRows || []);
+  const items = Object.keys(pick).map(k => { const [productId, spec] = k.split('|'); return { productId, spec, qty: pick[k] }; });
+  if (!items.length) return toast('请先勾选要采购的品种');
+  const body = { items, supplier: document.getElementById('poSupplier').value, remark: document.getElementById('poRemark').value };
+  try { const r = await api('/api/admin/purchase/orders', { method: 'POST', body }); S.cache.poPick = {}; toast('已生成采购单 ' + r.order.no); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+window.poStatus = async (id, status) => {
+  const txt = { ordered: '标为已下单？', received: '确认入库？库存与进价会按本单回写', cancelled: '取消该采购单？' }[status];
+  if (!confirm(txt)) return;
+  try { await api('/api/admin/purchase/orders/' + id + '/status', { method: 'POST', body: { status } }); toast('已更新'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+
+/* ==================== 竞品价库 ==================== */
+window.cpSearch = () => { const el = document.getElementById('cpKw'); S.cache.cpKeyword = el ? el.value.trim() : ''; renderPage(); };
+window.cpDel = async id => {
+  if (!confirm('删除这条竞品价记录？')) return;
+  try { await api('/api/admin/competitor-prices/' + id, { method: 'DELETE' }); toast('已删除'); renderPage(); } catch (e) { toast(e.message); }
 };

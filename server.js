@@ -4507,6 +4507,12 @@ require('./server-ext')({
   saveStats: () => ({ saveCount, saveFails, lastSaveAt, lastSaveError })
 });
 
+/* 运营升级模块：常购复购、账期风控、资质到期、采购补货、竞品价库 */
+require('./server-upgrade')({
+  db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS,
+  round, DATA_DIR, saveImageBuffer
+});
+
 /* ------------------------------------------------------------------ 静态资源 */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
 

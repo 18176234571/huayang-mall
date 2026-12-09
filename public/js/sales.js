@@ -590,7 +590,7 @@ async function renderPlace(page) {
     </div>
     <div class="panel mt16" style="padding:0;overflow:hidden">
       <div class="panel-head" style="padding:18px 22px"><h3>选择商品</h3><span class="sub">库存实时同步</span></div>
-      <div class="toolbar" style="padding:0 22px"><input id="pickKeyword" placeholder="搜索商品名称" oninput="filterProductPick(this.value)"><span class="grow"></span><span class="muted" style="font-size:12px">选择规格和数量后加入清单</span></div>
+      <div class="toolbar" style="padding:0 22px"><input id="pickKeyword" placeholder="搜索商品名称" oninput="filterProductPick(this.value)"><button class="btn btn-sm btn-ghost" onclick="pullFrequent()">带出常购商品</button><span class="grow"></span><span class="muted" style="font-size:12px">选择规格和数量后加入清单</span></div>
       <table><thead><tr><th>商品</th><th>价格</th><th>库存</th><th>规格</th><th>数量</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${prodRes.list.filter(p => p.status === 'on').map(p => `<tr data-pname="${esc((p.name + ' ' + (p.sub || '')).toLowerCase())}">
         <td><div class="product-pick"><img src="${p.img}"><div class="nm"><b>${esc(p.name)}</b><small>${esc(p.sub || '')}</small></div></div></td>
@@ -883,12 +883,92 @@ window.openVisit = async customerId => {
   const options = S.cache.customers.map(c => `<option value="${c.id}" ${c.id === customerId ? 'selected' : ''}>${esc(c.name)}${c.company ? ' · ' + esc(c.company) : ''}</option>`).join('');
   openModal(`<h3>新增拜访记录</h3>
     <div class="field"><label>拜访客户</label><select id="vCustomer"><option value="">不关联客户</option>${options}</select></div>
-    <div class="field"><label>拜访内容</label><textarea id="vContent" placeholder="客户反馈、库存情况、政策沟通、需要协调的问题"></textarea></div>
+    <div class="field"><label style="display:flex;align-items:center;gap:8px">拜访内容<span class="grow" style="flex:1"></span><button type="button" class="btn btn-sm btn-ghost" id="vVoice" onclick="voiceVisit()">🎙 语音转文字</button></label><textarea id="vContent" placeholder="点“语音转文字”开口说话，或直接手输：客户反馈、库存情况、政策沟通、需要协调的问题"></textarea></div>
     <div class="field"><label>下次跟进日期</label><input id="vNext" type="date" value="${todayText()}"></div>
+    <div class="field"><label>顺带登记竞品价（选填）</label>
+      <div class="cp-box">
+        <div class="cp-row"><input id="cpName" placeholder="竞品品名，如 复方感冒灵颗粒"><input id="cpSpec" placeholder="规格，如 10袋"></div>
+        <div class="cp-row"><input id="cpPrice" type="number" step="0.01" placeholder="竞品售价（元）"><input id="cpShop" placeholder="门店，如 霞山惠民药房"></div>
+        <input id="cpNote" placeholder="备注：活动价 / 买赠 / 规格差异">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+          <label class="btn btn-sm btn-ghost" style="cursor:pointer;flex:none">📷 拍价签<input id="cpFile" type="file" accept="image/*" capture="environment" style="display:none" onchange="cpPick(this)"></label>
+          <span class="muted" style="font-size:12px" id="cpFileTxt">未选择照片</span>
+        </div>
+      </div>
+    </div>
     <div class="radar-loc" style="margin-bottom:14px"><span class="dot off" id="vDot"></span><span id="vGeoTxt">正在取到店位置…</span><span class="grow"></span><button class="btn btn-sm btn-ghost" onclick="visitGeoTry()">重试</button></div>
     <button class="btn btn-primary" onclick="saveVisit()">保存记录</button>`);
   S.cache.visitGeo = null;
+  S.cache.cpPhoto = '';
   visitGeoTry();
+};
+window.cpPick = async el => {
+  const f = el.files && el.files[0];
+  if (!f) return;
+  const t = $('#cpFileTxt'); if (t) t.textContent = '上传中…';
+  try {
+    const data = await shrinkImage(f, 1000, 0.78);
+    const r = await api('/api/sales/upload', { method: 'POST', body: { data } });
+    S.cache.cpPhoto = r.url;
+    if (t) t.textContent = '已上传（' + Math.round(r.size / 1024) + 'KB）';
+  } catch (e) { if (t) t.textContent = '上传失败：' + e.message; }
+};
+function shrinkImage(file, max, quality) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let w = img.width, h = img.height;
+        if (w > max || h > max) { const r = Math.min(max / w, max / h); w = Math.round(w * r); h = Math.round(h * r); }
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
+        resolve(cv.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => reject(new Error('图片读取失败'));
+      img.src = fr.result;
+    };
+    fr.onerror = () => reject(new Error('图片读取失败'));
+    fr.readAsDataURL(file);
+  });
+}
+window.voiceVisit = () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const btn = $('#vVoice'), ta = $('#vContent');
+  if (!SR) return toast('当前浏览器不支持语音识别，请直接用键盘输入');
+  if (S.cache.voiceRec) { try { S.cache.voiceRec.stop(); } catch (e) { } S.cache.voiceRec = null; if (btn) btn.textContent = '🎙 语音转文字'; return; }
+  const rec = new SR();
+  rec.lang = 'zh-CN'; rec.continuous = true; rec.interimResults = true;
+  let base = ta.value;
+  rec.onresult = e => {
+    let add = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) add += e.results[i][0].transcript;
+    if (add) ta.value = (base + (base && !/[\s，。]$/.test(base) ? '，' : '') + add).trim();
+  };
+  rec.onerror = ev => { toast('语音识别出错：' + (ev.error === 'not-allowed' ? '未授权麦克风' : ev.error)); };
+  rec.onend = () => { S.cache.voiceRec = null; if (btn) btn.textContent = '🎙 语音转文字'; if (ta) { base = ta.value; } };
+  rec.start();
+  S.cache.voiceRec = rec;
+  if (btn) btn.textContent = '⏹ 停止转写';
+};
+window.pullFrequent = async () => {
+  captureAddress && captureAddress();
+  const cid = S.orderCustomer;
+  if (!cid) return toast('先选择客户');
+  try {
+    const d = await api('/api/sales/customers/' + cid + '/frequent');
+    const avail = d.list.filter(x => x.available);
+    if (!avail.length) return toast('该客户还没有可复购的常购商品');
+    let added = 0;
+    avail.forEach(x => {
+      const ex = S.cart.find(i => i.productId === x.productId && i.spec === x.spec);
+      if (ex) { ex.qty = Math.min(ex.stock, ex.qty + x.suggestQty); added++; return; }
+      S.cart.push({ productId: x.productId, name: x.name, spec: x.spec, price: x.price, qty: x.suggestQty, img: x.img, stock: x.stock });
+      added++;
+    });
+    toast(`已按常购带出 ${added} 个商品`);
+    renderPage();
+  } catch (e) { toast(e.message); }
 };
 window.visitGeoTry = async () => {
   try {
@@ -907,8 +987,22 @@ window.saveVisit = async () => {
   if (g) { body.lat = g.lat; body.lng = g.lng; body.accuracy = g.accuracy; }
   try {
     const d = await api('/api/sales/visits', { method: 'POST', body });
+    let extra = '';
+    const cpName = ($('#cpName') || {}).value ? $('#cpName').value.trim() : '';
+    const cpPrice = Number((($('#cpPrice') || {}).value) || 0);
+    if (cpName && cpPrice > 0) {
+      try {
+        await api('/api/sales/competitor-prices', { method: 'POST', body: {
+          productName: cpName, spec: ($('#cpSpec') || {}).value || '', price: cpPrice,
+          shopName: (($('#cpShop') || {}).value || ''),
+          note: ($('#cpNote') || {}).value || '', customerId: body.customerId || '',
+          photo: S.cache.cpPhoto || ''
+        } });
+        extra = '，竞品价已登记';
+      } catch (e) { extra = '，竞品价登记失败：' + e.message; }
+    } else if (cpName) { extra = '，竞品价缺价格未登记'; }
     closeModal();
-    toast(d.geoFixed ? '拜访已保存，客户坐标已一并校准' : '拜访记录已保存');
+    toast((d.geoFixed ? '拜访已保存，客户坐标已一并校准' : '拜访记录已保存') + extra);
     renderPage();
   } catch (e) { toast(e.message); }
 };
