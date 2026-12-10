@@ -345,35 +345,41 @@ module.exports = function install(ctx) {
   /* ---------------- 自动赔付：已签收但超承诺送达 ----------------
      每 30 分钟扫一次；只赔一次，赔完打标记 */
   function autoCompensate() {
-    const c = cfg().compensate;
-    if (!c.enabled || !c.autoDeliver) return;
-    /* 自动赔付只对启用后的订单生效，避免上线时把历史老单一次性全赔掉 */
-    if (!db.settings.sla.compensate.since) {
-      db.settings.sla.compensate.since = new Date().toISOString();
-      save();
+    try {
+      const c = cfg().compensate;
+      if (!c.enabled || !c.autoDeliver) return;
+      /* 自动赔付只对启用后的订单生效，避免上线时把历史老单一次性全赔掉 */
+      if (!db.settings.sla) db.settings.sla = {};
+      if (!db.settings.sla.compensate) db.settings.sla.compensate = Object.assign({}, c);
+      if (!db.settings.sla.compensate.since) {
+        db.settings.sla.compensate.since = new Date().toISOString();
+        save();
+      }
+      const since = new Date(db.settings.sla.compensate.since).getTime();
+      const now = Date.now();
+      let changed = false;
+      for (const o of (db.orders || [])) {
+        if (o.status === 'cancelled' || o.slaCompensated) continue;
+        if (new Date(o.paidAt || o.createdAt || 0).getTime() < since) continue;
+        const sla = promiseOf(o, now);
+        if (!sla.lateDeliver) continue;
+        const delivered = sla.deliveredAt && new Date(sla.deliveredAt).getTime();
+        const overdueLong = now - new Date(sla.deliverAt).getTime() > DAY;
+        if (!delivered && !overdueLong) continue;
+        const amount = Math.min(c.max, Math.max(c.min, Math.round(Number(o.pay || 0) * c.rate * 100) / 100));
+        if (!(amount > 0)) continue;
+        addFund(o.userId, amount, 'sla', `送达超时自动赔付（${o.orderNo}）`, o.id);
+        o.slaCompensated = true;
+        o.slaCompensatedAt = new Date().toISOString();
+        o.slaCompensateAmount = amount;
+        o.timeline = o.timeline || [];
+        o.timeline.push({ time: new Date().toISOString(), text: `送达超时，自动赔付 ${amount.toFixed(2)} 元到货款金余额` });
+        changed = true;
+      }
+      if (changed) save();
+    } catch (e) {
+      console.error('[sla] 自动赔付异常：', e && e.message);
     }
-    const since = new Date(db.settings.sla.compensate.since).getTime();
-    const now = Date.now();
-    let changed = false;
-    for (const o of (db.orders || [])) {
-      if (o.status === 'cancelled' || o.slaCompensated) continue;
-      if (new Date(o.paidAt || o.createdAt || 0).getTime() < since) continue;
-      const sla = promiseOf(o, now);
-      if (!sla.lateDeliver) continue;
-      const delivered = sla.deliveredAt && new Date(sla.deliveredAt).getTime();
-      const overdueLong = now - new Date(sla.deliverAt).getTime() > DAY;
-      if (!delivered && !overdueLong) continue;
-      const amount = Math.min(c.max, Math.max(c.min, Math.round(Number(o.pay || 0) * c.rate * 100) / 100));
-      if (!(amount > 0)) continue;
-      addFund(o.userId, amount, 'sla', `送达超时自动赔付（${o.orderNo}）`, o.id);
-      o.slaCompensated = true;
-      o.slaCompensatedAt = new Date().toISOString();
-      o.slaCompensateAmount = amount;
-      o.timeline = o.timeline || [];
-      o.timeline.push({ time: new Date().toISOString(), text: `送达超时，自动赔付 ${amount.toFixed(2)} 元到货款金余额` });
-      changed = true;
-    }
-    if (changed) save();
   }
   ctx.HOOKS.slaAutoCompensate = autoCompensate;
   setTimeout(autoCompensate, 60 * 1000);
