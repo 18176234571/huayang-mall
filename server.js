@@ -1517,7 +1517,9 @@ route('POST', '/api/orders/:id/pay', async (req, res, p) => {
     order.pointsAwarded = true;
   }
   afterOrderPaid(order);
-  save(); ok(res, { order });
+  save();
+  if (HOOKS.notifySla) { try { HOOKS.notifySla('paid', order); } catch (e) { } }
+  ok(res, { order });
 });
 
 /* ---- 线下收款：客户标记已转账 → 后台确认到账 ---- */
@@ -2252,11 +2254,26 @@ route('POST', '/api/admin/orders/:id/ship', async (req, res, p) => {
   const codUnpaid = orderPaymentMethod(order) === 'offline' && order.offlineType === 'cod' && order.status === 'pending';
   if (order.status !== 'paid' && !codUnpaid) return fail(res, '仅待发货订单可发货');
   const b = await readBody(req);
+  /* 超出承诺发货时间必须填原因，便于事后复盘和客户解释 */
+  const slaBefore = HOOKS.orderSla ? HOOKS.orderSla(order) : null;
+  const reason = String(b.reason || '').trim().slice(0, 120);
+  if (slaBefore && slaBefore.lateShip && !reason) {
+    return fail(res, `已超承诺发货时间（${slaBefore.shipText}），请填写超时原因后再发货`, 400);
+  }
   order.status = 'shipped';
+  order.shippedAt = new Date().toISOString();
   order.express = { company: b.company || '顺丰速运', no: b.no || ('SF' + Date.now()) };
-  order.timeline.push({ time: new Date().toISOString(), text: `已发货：${order.express.company} ${order.express.no}` });
-  audit(req, 'order.ship', `订单 ${order.orderNo} 发货（${order.express.company} ${order.express.no}）`, me);
-  save(); ok(res, { order });
+  if (reason) {
+    order.slaShipReason = reason;
+    order.slaShipLate = Boolean(slaBefore && slaBefore.lateShip);
+    order.timeline.push({ time: new Date().toISOString(), text: `已发货：${order.express.company} ${order.express.no}（超时原因：${reason}）` });
+  } else {
+    order.timeline.push({ time: new Date().toISOString(), text: `已发货：${order.express.company} ${order.express.no}` });
+  }
+  audit(req, 'order.ship', `订单 ${order.orderNo} 发货（${order.express.company} ${order.express.no}）${reason ? '，超时原因：' + reason : ''}`, me);
+  save();
+  if (HOOKS.notifySla) { try { HOOKS.notifySla('ship', order); } catch (e) { /* 通知失败不影响发货 */ } }
+  ok(res, { order: HOOKS.decorateOrder ? HOOKS.decorateOrder({ ...order }) : order });
 });
 
 route('POST', '/api/admin/orders/:id/settle', (req, res, p) => {
@@ -4542,6 +4559,10 @@ require('./server-region')({
 
 require('./server-sla')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, addFund, HOOKS
+});
+
+require('./server-notify')({
+  db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS
 });
 
 /* ------------------------------------------------------------------ 静态资源 */

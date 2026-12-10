@@ -900,6 +900,7 @@ async function renderOrderDetail(id) {
       <div><div class="k">实际签收</div><div class="v">${fmtSlaTs(o.sla.deliveredAt)}</div></div>
     </div>
     <p class="muted" style="font-size:12px;margin-top:10px">${esc(o.sla.shortText)}。送达超承诺时，系统按应付金额的 3%（最低 5 元、最高 50 元）自动赔付到货款金余额。</p>
+    ${o.slaShipReason ? `<p class="muted" style="font-size:12px;margin-top:6px">发货延迟原因：${esc(o.slaShipReason)}</p>` : ''}
   </div>` : ''}
   ${offlineTodo ? `<div class="panel" style="margin-top:18px;border:1px solid #d6e8de">
     <h3>${o.offlineType === 'cod' ? '货到付款' : '线下转账'} · 应付 ${money(o.pay)}</h3>

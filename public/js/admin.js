@@ -929,13 +929,24 @@ table.items th{background:#f5f7f6;font-weight:600}
 };
 
 window.shipOrder = id => {
+  const o = (S.cache.ordersList || []).find(x => x.id === Number(id)) || {};
+  const sla = o.sla || null;
+  const late = sla && sla.lateShip;
   openModal(`<h3>订单发货</h3>
-    <div class="field"><label>快递公司</label><select id="sCompany"><option>顺丰速运</option><option>京东物流</option><option>中通快递</option><option>圆通速递</option><option>邮政EMS</option></select></div>
+    ${sla ? `<div class="sla-line${late ? ' late' : ''}" style="margin-bottom:12px">🚚 ${esc(sla.shipText)} · ${esc(sla.deliverText)}${late ? '<br><b>已超承诺发货时间，需填写原因</b>' : ''}</div>` : ''}
+    <div class="field"><label>快递公司</label><select id="sCompany"><option>顺丰速运</option><option>京东物流</option><option>中通快递</option><option>圆通速递</option><option>邮政EMS</option><option>自营配送</option></select></div>
     <div class="field"><label>运单号</label><input id="sNo" placeholder="留空将自动生成"></div>
+    ${late ? `<div class="field"><label>超时原因（必填，客户可见）</label><textarea id="sReason" placeholder="如：批号待检、仓库盘点、缺货补货中"></textarea></div>` : ''}
     <button class="btn btn-primary" onclick="doShip(${id})">确认发货</button>`);
 };
 window.doShip = async id => {
-  try { await api('/api/admin/orders/' + id + '/ship', { method: 'POST', body: { company: $('#sCompany').value, no: $('#sNo').value.trim() } }); closeModal(); toast('已发货'); renderPage(); }
+  const body = { company: $('#sCompany').value, no: $('#sNo').value.trim() };
+  const rs = $('#sReason');
+  if (rs) {
+    body.reason = rs.value.trim();
+    if (!body.reason) return toast('已超承诺发货时间，请填写超时原因');
+  }
+  try { await api('/api/admin/orders/' + id + '/ship', { method: 'POST', body }); closeModal(); toast('已发货'); renderPage(); }
   catch (e) { toast(e.message); }
 };
 window.settleOrder = async id => {
@@ -979,9 +990,15 @@ window.statementMonthChange = v => { S.cache.stMonth = v; renderPage(); };
 
 /* ---------------- 时效看板 ---------------- */
 async function renderSla(page) {
-  const d = await api('/api/admin/sla/board?days=30');
-  S.cache.sla = d;
+  const [d, cl, nt] = await Promise.all([
+    api('/api/admin/sla/board?days=30'),
+    api('/api/admin/sla/claims?status=pending').catch(() => ({ list: [], summary: {} })),
+    api('/api/admin/notify/config').catch(() => ({ config: {}, logs: [] }))
+  ]);
+  S.cache.sla = d; S.cache.slaClaims = cl; S.cache.notify = nt;
   const k = d.kpi, cfg = d.config;
+  const ntc = nt.config || {};
+  const ntl = nt.logs || [];
   const pct = v => `${v}%`;
   const tone = v => v >= 95 ? 'good' : (v >= 85 ? '' : 'warn');
   const comp = cfg.compensate || {};
@@ -995,6 +1012,7 @@ async function renderSla(page) {
       <span>平均发货 <b>${k.avgShipH}h</b></span>
       <span>平均送达 <b>${k.avgDeliverH}h</b></span>
       <span>超时赔付 <b>${money(k.compensateAmount)}</b> <small class="muted">${k.compensateCount} 单</small></span>
+      <span>待审批赔付 <b class="${cl.summary.pending ? 'warn' : ''}">${cl.summary.pending || 0}</b> <small class="muted">${money(cl.summary.pendingAmount || 0)}</small></span>
     </div>
     <div class="panel">
       <div class="panel-head"><h3>区域时效规则</h3><span class="sub">截单 ${cfg.cutoffHour}:00 · 当日达 ${cfg.sameDayDeliverHour}:00 前送达</span></div>
@@ -1014,9 +1032,20 @@ async function renderSla(page) {
         <td data-label="订单号"><b>${x.orderNo}</b></td>
         <td data-label="客户 / 区域">${esc(x.customer)}<br><small class="muted">${esc(x.region)}</small></td>
         <td data-label="承诺送达">${fmtSla(x.deliverAt)}</td>
-        <td data-label="超时" class="${x.lateDeliver ? 'warn' : ''}">${x.lateDeliver ? Math.round(x.delayMin / 60) + ' 小时' : '发货超时'}</td>
+        <td data-label="超时" class="${x.lateDeliver ? 'warn' : ''}">${x.lateDeliver ? Math.round(x.delayMin / 60) + ' 小时' : '发货超时'}${x.shipReason ? `<br><small class="muted">原因：${esc(x.shipReason)}</small>` : ''}</td>
         <td data-label="" style="text-align:right">${x.compensated ? '<span class="badge b-gray">已赔付</span>' : `<button class="btn btn-sm btn-ghost" onclick="slaCompensate(${x.id})">赔付</button>`}</td>
       </tr>`).join('') || '<tr><td colspan="5"><div class="empty">近 30 天没有超时订单</div></td></tr>'}</tbody></table>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <div class="panel-head" style="padding:14px 16px 0"><h3>赔付审批</h3><span class="sub">待批 ${cl.summary.pending || 0} 笔 · 合计 ${money(cl.summary.pendingAmount || 0)}</span></div>
+      <table class="mstack"><thead><tr><th>订单号</th><th>客户 / 区域</th><th>超时情况</th><th>金额</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${(cl.list || []).map(c => `<tr>
+        <td data-label="订单号"><b>${esc(c.orderNo)}</b><br><small class="muted">${esc(c.source === 'manual' ? '手动发起' : '系统自动生成')}</small></td>
+        <td data-label="客户 / 区域">${esc(c.customer)}<br><small class="muted">${esc(c.region)}</small></td>
+        <td data-label="超时情况">${esc(c.lateText || '')}${c.note ? `<br><small class="muted">${esc(c.note)}</small>` : ''}</td>
+        <td data-label="金额" class="price">${money(c.amount)}</td>
+        <td data-label="" style="text-align:right;white-space:nowrap"><button class="btn btn-sm btn-primary" onclick="slaApprove('${c.id}')">批准</button> <button class="btn btn-sm btn-ghost" onclick="slaReject('${c.id}')">驳回</button></td>
+      </tr>`).join('') || '<tr><td colspan="5"><div class="empty">没有待审批的赔付</div></td></tr>'}</tbody></table>
     </div>
     <div class="panel">
       <div class="panel-head"><h3>时效设置</h3><span class="sub">改完立即对新订单生效</span></div>
@@ -1028,9 +1057,37 @@ async function renderSla(page) {
         <div class="field"><label>超时赔付比例（%）</label><input id="slaRate" type="number" step="0.5" value="${Math.round((comp.rate || 0) * 1000) / 10}"></div>
         <div class="field"><label>赔付下限 / 上限（元）</label><div style="display:flex;gap:8px"><input id="slaMin" type="number" value="${comp.min || 0}"><input id="slaMax" type="number" value="${comp.max || 0}"></div></div>
       </div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0 12px"><input id="slaAuto" type="checkbox" ${comp.autoDeliver !== false ? 'checked' : ''} style="width:16px;height:16px"> 送达超时自动赔付到客户货款金余额</label>
-      <div class="muted" style="font-size:12px;margin-bottom:12px">自动赔付只对 ${comp.since ? fmtSla(comp.since) + ' 之后付款' : '功能启用后付款'}的订单生效，历史旧单不会被批量赔付。区域时效（发货小时 / 送达天数 / 送达时点）在接口里按 zone 配置，当前：${d.config.zones.map(z => `${esc(z.name)} ${z.shipHours}h/${z.sameDay ? '当日' : z.deliverDays + '天'}/${z.deliverHour}:00`).join('；')}</div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0 10px"><input id="slaAuto" type="checkbox" ${comp.autoDeliver !== false ? 'checked' : ''} style="width:16px;height:16px"> 系统自动识别超时并生成赔付申请</label>
+      <div class="field" style="max-width:320px"><label>赔付到账方式</label>
+        <select id="slaMode">
+          <option value="approval" ${comp.mode !== 'auto' ? 'selected' : ''}>先审批，批准后再打款（推荐）</option>
+          <option value="auto" ${comp.mode === 'auto' ? 'selected' : ''}>自动到账，无需审批</option>
+        </select>
+      </div>
+      <div class="muted" style="font-size:12px;margin-bottom:12px">自动识别只对 ${comp.since ? fmtSla(comp.since) + ' 之后付款' : '功能启用后付款'}的订单生效，历史旧单不会被批量赔付。区域时效（发货小时 / 送达天数 / 送达时点）在接口里按 zone 配置，当前：${d.config.zones.map(z => `${esc(z.name)} ${z.shipHours}h/${z.sameDay ? '当日' : z.deliverDays + '天'}/${z.deliverHour}:00`).join('；')}</div>
       <button class="btn btn-primary" onclick="saveSlaConfig()">保存设置</button>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>时效消息通知</h3><span class="sub">站内消息必发，微信模板消息配好后自动推送</span></div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px"><input id="ntEnabled" type="checkbox" ${ntc.enabled !== false ? 'checked' : ''} style="width:16px;height:16px"> 开启消息通知</label>
+      <div class="row2">
+        <div class="field"><label>公众号 AppID</label><input id="ntAppId" value="${esc(ntc.wechat ? ntc.wechat.appId : '')}" placeholder="wx 开头"></div>
+        <div class="field"><label>AppSecret</label><input id="ntSecret" type="password" value="${esc(ntc.wechat ? ntc.wechat.appSecret : '')}" placeholder="未修改留空"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>模板 ID · 已付款</label><input id="ntTplPaid" value="${esc(ntc.templates ? ntc.templates.paid : '')}"></div>
+        <div class="field"><label>模板 ID · 已发货</label><input id="ntTplShip" value="${esc(ntc.templates ? ntc.templates.ship : '')}"></div>
+      </div>
+      <div class="field" style="max-width:340px"><label>模板 ID · 赔付到账</label><input id="ntTplComp" value="${esc(ntc.templates ? ntc.templates.compensate : '')}"></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 14px">
+        <button class="btn btn-primary" onclick="saveNotifyConfig()">保存通知配置</button>
+        <button class="btn btn-ghost" onclick="testNotify()">发一条测试消息</button>
+      </div>
+      <div class="muted" style="font-size:12px;margin-bottom:10px">微信限制：客户要在公众号里关注并绑定手机号后才能收到；未绑定真实微信的客户只发站内消息。</div>
+      <div style="font-size:12.5px">${(ntl || []).slice(0, 6).map(l => `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px dashed #eef1f4">
+        <span>${esc(l.orderNo || '')} · ${esc({ paid: '已付款', ship: '已发货', compensate: '赔付' }[l.event] || l.event)}</span>
+        <span class="muted">${l.status === 'sent' ? '已推送' : l.status === 'failed' ? '失败' : '跳过'}${l.note ? '（' + esc(l.note) + '）' : ''}</span>
+      </div>`).join('') || '<div class="muted">还没有推送记录</div>'}</div>
     </div>`;
 }
 function fmtSla(ts) {
@@ -1047,11 +1104,39 @@ window.saveSlaConfig = async () => {
       rate: Number($('#slaRate').value) / 100,
       min: Number($('#slaMin').value),
       max: Number($('#slaMax').value),
-      autoDeliver: $('#slaAuto').checked
+      autoDeliver: $('#slaAuto').checked,
+      mode: $('#slaMode').value
     }
   };
   try { await api('/api/admin/sla/config', { method: 'PUT', body }); toast('时效设置已保存'); renderPage(); }
   catch (e) { toast(e.message); }
+};
+window.slaApprove = async id => {
+  if (!confirm('批准后立即把赔付金额打到客户货款金余额？')) return;
+  try { const r = await api('/api/admin/sla/claims/' + id + '/approve', { method: 'POST', body: {} }); toast(`已赔付 ${money(r.claim.amount)}`); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+window.slaReject = async id => {
+  const note = prompt('驳回原因（客户看不到，用于内部记录）', '');
+  if (note === null) return;
+  try { await api('/api/admin/sla/claims/' + id + '/reject', { method: 'POST', body: { note } }); toast('已驳回'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+window.saveNotifyConfig = async () => {
+  const body = {
+    enabled: $('#ntEnabled').checked,
+    wechat: { appId: $('#ntAppId').value.trim(), appSecret: $('#ntSecret').value.trim() },
+    templates: { paid: $('#ntTplPaid').value.trim(), ship: $('#ntTplShip').value.trim(), compensate: $('#ntTplComp').value.trim() }
+  };
+  try { await api('/api/admin/notify/config', { method: 'PUT', body }); toast('通知配置已保存'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+window.testNotify = async () => {
+  try {
+    const r = await api('/api/admin/notify/test', { method: 'POST', body: {} });
+    toast(r.sent ? '测试消息已推送' : `站内消息已发，微信跳过：${r.skipped || r.failed || '未配置'}`);
+    setTimeout(() => renderPage(), 600);
+  } catch (e) { toast(e.message); }
 };
 window.slaCompensate = async id => {
   if (!confirm('按规则给该客户赔付到货款金余额？')) return;
