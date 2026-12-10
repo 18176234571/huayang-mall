@@ -65,7 +65,8 @@ module.exports = function install(ctx) {
         rate: Number(s.compensate && s.compensate.rate != null ? s.compensate.rate : 0.03),
         min: Number(s.compensate && s.compensate.min != null ? s.compensate.min : 5),
         max: Number(s.compensate && s.compensate.max != null ? s.compensate.max : 50),
-        autoDeliver: s.compensate ? s.compensate.autoDeliver !== false : true
+        autoDeliver: s.compensate ? s.compensate.autoDeliver !== false : true,
+        since: (s.compensate && s.compensate.since) || null
       },
       holidays: Array.isArray(s.holidays) ? s.holidays.map(String).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)) : [],
       updatedAt: s.updatedAt || null
@@ -284,7 +285,8 @@ module.exports = function install(ctx) {
         rate: Math.min(0.3, Math.max(0, Number(b.compensate.rate == null ? cur.compensate.rate : b.compensate.rate))),
         min: Math.max(0, Number(b.compensate.min == null ? cur.compensate.min : b.compensate.min)),
         max: Math.max(0, Number(b.compensate.max == null ? cur.compensate.max : b.compensate.max)),
-        autoDeliver: b.compensate.autoDeliver !== false
+        autoDeliver: b.compensate.autoDeliver !== false,
+        since: cur.compensate.since || new Date().toISOString()
       } : cur.compensate,
       holidays: Array.isArray(b.holidays) ? b.holidays : cur.holidays,
       updatedAt: new Date().toISOString()
@@ -345,10 +347,17 @@ module.exports = function install(ctx) {
   function autoCompensate() {
     const c = cfg().compensate;
     if (!c.enabled || !c.autoDeliver) return;
+    /* 自动赔付只对启用后的订单生效，避免上线时把历史老单一次性全赔掉 */
+    if (!db.settings.sla.compensate.since) {
+      db.settings.sla.compensate.since = new Date().toISOString();
+      save();
+    }
+    const since = new Date(db.settings.sla.compensate.since).getTime();
     const now = Date.now();
     let changed = false;
     for (const o of (db.orders || [])) {
       if (o.status === 'cancelled' || o.slaCompensated) continue;
+      if (new Date(o.paidAt || o.createdAt || 0).getTime() < since) continue;
       const sla = promiseOf(o, now);
       if (!sla.lateDeliver) continue;
       const delivered = sla.deliveredAt && new Date(sla.deliveredAt).getTime();

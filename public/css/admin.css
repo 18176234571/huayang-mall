@@ -460,3 +460,13 @@ td.table-ops .btn{margin-left:6px}
 .scope-provs label { gap: 5px; overflow: hidden; }
 /* 会员「客户类型」下拉：表格内窄版 */
 .biz-select { width: auto; min-width: 96px; height: 28px; padding: 0 6px; font-size: 12px; border: 1px solid #e6eae7; border-radius: 6px; background: #fff; color: #2b3a33; }
+
+/* 时效看板：区域列表 */
+.sla-zones { display: flex; flex-direction: column; }
+.sla-zone { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 11px 0; border-bottom: 1px dashed #eef1f4; font-size: 13px; }
+.sla-zone:last-child { border-bottom: none; }
+.sla-zone .n { font-weight: 600; }
+.sla-zone .m { color: #8a8f99; font-size: 12.5px; }
+.sla-zone .m b { color: #2c3e50; }
+.sla-zone .m b.good { color: #1c6b4a; }
+.sla-zone .m b.warn { color: #c0392b; }

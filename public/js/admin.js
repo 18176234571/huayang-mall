@@ -998,19 +998,24 @@ async function renderSla(page) {
     </div>
     <div class="panel">
       <div class="panel-head"><h3>区域时效规则</h3><span class="sub">截单 ${cfg.cutoffHour}:00 · 当日达 ${cfg.sameDayDeliverHour}:00 前送达</span></div>
-      <table><thead><tr><th>区域</th><th>近 30 天单量</th><th>发货及时率</th><th>准时送达率</th><th>平均送达</th></tr></thead>
-      <tbody>${d.byZone.map(z => `<tr><td>${esc(z.name)}${z.key === 'city' ? ' <span class="badge b-green">当日达</span>' : ''}</td><td>${z.orders}</td>
-        <td class="${tone(z.onTimeShip)}">${pct(z.onTimeShip)}</td><td class="${tone(z.onTimeDeliver)}">${pct(z.onTimeDeliver)}</td><td>${z.avgDeliverH}h</td></tr>`).join('')}</tbody></table>
+      <div class="sla-zones">
+        ${d.byZone.map(z => `<div class="sla-zone">
+          <div class="n">${esc(z.name)}${z.key === 'city' ? ' <span class="badge b-green">当日达</span>' : ''}</div>
+          <div class="m">${z.orders
+            ? `${z.orders} 单 · 发货 <b class="${tone(z.onTimeShip)}">${pct(z.onTimeShip)}</b> · 送达 <b class="${tone(z.onTimeDeliver)}">${pct(z.onTimeDeliver)}</b> · 均 ${z.avgDeliverH}h`
+            : '近 30 天暂无订单'}</div>
+        </div>`).join('')}
+      </div>
     </div>
     <div class="panel" style="padding:0;overflow:hidden">
       <div class="panel-head" style="padding:14px 16px 0"><h3>超时订单</h3><span class="sub">近 30 天发货或送达超承诺</span></div>
-      <table><thead><tr><th>订单号</th><th>客户 / 区域</th><th>承诺送达</th><th>超时</th><th style="text-align:right">操作</th></tr></thead>
+      <table class="mstack"><thead><tr><th>订单号</th><th>客户 / 区域</th><th>承诺送达</th><th>超时</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${d.late.map(x => `<tr>
-        <td><b>${x.orderNo}</b></td>
-        <td>${esc(x.customer)}<br><small class="muted">${esc(x.region)}</small></td>
-        <td>${fmtSla(x.deliverAt)}</td>
-        <td class="${x.lateDeliver ? 'warn' : ''}">${x.lateDeliver ? Math.round(x.delayMin / 60) + ' 小时' : '发货超时'}</td>
-        <td style="text-align:right">${x.compensated ? '<span class="badge b-gray">已赔付</span>' : `<button class="btn btn-sm btn-ghost" onclick="slaCompensate(${x.id})">赔付</button>`}</td>
+        <td data-label="订单号"><b>${x.orderNo}</b></td>
+        <td data-label="客户 / 区域">${esc(x.customer)}<br><small class="muted">${esc(x.region)}</small></td>
+        <td data-label="承诺送达">${fmtSla(x.deliverAt)}</td>
+        <td data-label="超时" class="${x.lateDeliver ? 'warn' : ''}">${x.lateDeliver ? Math.round(x.delayMin / 60) + ' 小时' : '发货超时'}</td>
+        <td data-label="" style="text-align:right">${x.compensated ? '<span class="badge b-gray">已赔付</span>' : `<button class="btn btn-sm btn-ghost" onclick="slaCompensate(${x.id})">赔付</button>`}</td>
       </tr>`).join('') || '<tr><td colspan="5"><div class="empty">近 30 天没有超时订单</div></td></tr>'}</tbody></table>
     </div>
     <div class="panel">
@@ -1024,7 +1029,7 @@ async function renderSla(page) {
         <div class="field"><label>赔付下限 / 上限（元）</label><div style="display:flex;gap:8px"><input id="slaMin" type="number" value="${comp.min || 0}"><input id="slaMax" type="number" value="${comp.max || 0}"></div></div>
       </div>
       <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0 12px"><input id="slaAuto" type="checkbox" ${comp.autoDeliver !== false ? 'checked' : ''} style="width:16px;height:16px"> 送达超时自动赔付到客户货款金余额</label>
-      <div class="muted" style="font-size:12px;margin-bottom:12px">区域时效（发货小时 / 送达天数 / 送达时点）在接口里按 zone 配置，当前：${d.config.zones.map(z => `${esc(z.name)} ${z.shipHours}h/${z.sameDay ? '当日' : z.deliverDays + '天'}/${z.deliverHour}:00`).join('；')}</div>
+      <div class="muted" style="font-size:12px;margin-bottom:12px">自动赔付只对 ${comp.since ? fmtSla(comp.since) + ' 之后付款' : '功能启用后付款'}的订单生效，历史旧单不会被批量赔付。区域时效（发货小时 / 送达天数 / 送达时点）在接口里按 zone 配置，当前：${d.config.zones.map(z => `${esc(z.name)} ${z.shipHours}h/${z.sameDay ? '当日' : z.deliverDays + '天'}/${z.deliverHour}:00`).join('；')}</div>
       <button class="btn btn-primary" onclick="saveSlaConfig()">保存设置</button>
     </div>`;
 }
