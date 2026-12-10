@@ -2079,6 +2079,8 @@ async function renderSettings(page) {
         <div class="field"><label>单笔充值上限（元）</label><input id="payRcMax" type="number" min="100" step="100" value="${Number(pay.rechargeMax || 50000)}"></div>
       </div>
       <div class="field"><label><input type="checkbox" id="payRcOn" style="width:auto;height:auto;margin-right:6px"${pay.rechargeEnabled !== false ? ' checked' : ''}>允许客户自助充值货款金</label></div>
+      <div class="field"><label><input type="checkbox" id="payShowMock" style="width:auto;height:auto;margin-right:6px"${pay.showMock !== false ? ' checked' : ''}>前台显示「在线支付（模拟）」通道</label></div>
+      <p class="muted" style="font-size:12px;margin:2px 0 12px">内测期建议取消勾选：前台只保留线下转账、货到付款（和已开通的微信/支付宝），客户不会点到不产生真实扣款的模拟支付。</p>
       <p class="muted" style="font-size:12px;margin:2px 0 12px">AppSecret 保存后不再回显；填了 AppID 才视为该通道已开通，未开通时前台支付与绑定走模拟流程并明确标注。真实收款还需在微信支付/支付宝后台配置回调域名。</p>
       <button class="btn btn-primary" onclick="savePay()">保存支付配置</button>
     </div>
@@ -2398,7 +2400,8 @@ window.savePay = async () => {
       notifyBase: $('#payNotifyBase').value.trim(),
       mode: $('#payMode').value,
       rechargeEnabled: $('#payRcOn').checked,
-      rechargeMax: Number($('#payRcMax').value || 50000)
+      rechargeMax: Number($('#payRcMax').value || 50000),
+      showMock: $('#payShowMock').checked
     } } });
     toast('支付配置已保存');
     $('#payWxSecret').value = ''; $('#payAliSecret').value = ''; $('#payWxV3').value = ''; $('#payWxKey').value = ''; $('#payAliPub').value = '';

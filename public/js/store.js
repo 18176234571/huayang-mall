@@ -586,15 +586,24 @@ async function renderCheckout(mode) {
   }
   const total = Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100;
   const freight = total >= 99 ? 0 : 8;
-  const channels = (walletRes && walletRes.channels) || { wechat: { ready: false }, alipay: { ready: false }, mock: { ready: true } };
+  const channels = (walletRes && walletRes.channels) || { wechat: { ready: false }, alipay: { ready: false }, mock: { ready: false } };
   const offlinePay = (walletRes && walletRes.wallet && walletRes.wallet.offlinePay) || { enabled: false };
   const payPref = (walletRes && walletRes.wallet && walletRes.wallet.payPref) || state.user.payPref || 'wechat';
   const cashRate = Number(((promoRes || {}).cashDiscount || {}).rate || 0);
+  /* 只展示真正可用的在线通道：未开通的微信/支付宝、被后台关掉的模拟通道都不出现 */
+  const chOn = k => Boolean(channels[k] && channels[k].ready);
+  const canTransfer = offlinePay.enabled !== false && offlinePay.transfer !== false;
+  const canCod = offlinePay.enabled !== false && offlinePay.cod !== false;
+  const onlineList = ['wechat', 'alipay', 'mock'].filter(chOn);
+  const onlineAny = onlineList.length > 0;
+  const defMethod = chOn(payPref) ? 'online' : (canTransfer ? 'offline' : (canCod ? 'offline' : 'online'));
+  const defChannel = chOn(payPref) ? payPref : (onlineList[0] || 'mock');
   state.checkout = {
     mode, items, total, freight, couponId: '', discount: 0, useFund: false, pointsUse: 0, bundleReq,
-    addressId: (addrs.find(a => a.isDefault) || addrs[0] || {}).id || '', addrs, paymentMethod: 'online',
-    payChannel: ['wechat', 'alipay', 'mock'].includes(payPref) ? payPref : 'wechat',
-    channels, cashRate, offlinePay, offlineType: '',
+    addressId: (addrs.find(a => a.isDefault) || addrs[0] || {}).id || '', addrs, paymentMethod: defMethod,
+    payChannel: defMethod === 'offline' ? 'offline' : defChannel,
+    offlineType: defMethod === 'offline' ? (canTransfer ? 'transfer' : 'cod') : '',
+    channels, cashRate, offlinePay,
     creditAvailable: Number(state.user.creditAvailable || 0), creditDays: Number(state.user.creditDays || 30),
     promo: promoRes || {}, fund: Number(me.fund || 0), points: Number(me.points || 0), tier: me
   };
@@ -623,12 +632,13 @@ async function renderCheckout(mode) {
       </div>
       <div class="panel" style="margin-top:18px"><h3>支付方式</h3>
         <div class="pay-choices" id="payChoices">
-          <label class="pay-choice${payPref === 'wechat' ? ' on' : ''}" data-pay="online" data-ch="wechat"><span class="dot"></span><div><b>微信支付</b><small>${channels.wechat && channels.wechat.ready ? '跳转微信收银台完成付款' : '微信支付未开通，走模拟通道'}</small></div></label>
-          <label class="pay-choice${payPref === 'alipay' ? ' on' : ''}" data-pay="online" data-ch="alipay"><span class="dot"></span><div><b>支付宝</b><small>${channels.alipay && channels.alipay.ready ? '跳转支付宝收银台完成付款' : '支付宝未开通，走模拟通道'}</small></div></label>
-          <label class="pay-choice${payPref === 'mock' ? ' on' : ''}" data-pay="online" data-ch="mock"><span class="dot"></span><div><b>在线支付（模拟）</b><small>演示用，不产生真实扣款${cashRate ? ` · 现结立减 ${(cashRate * 100).toFixed(1)}%` : ''}</small></div></label>
+          ${chOn('wechat') ? `<label class="pay-choice${defMethod === 'online' && defChannel === 'wechat' ? ' on' : ''}" data-pay="online" data-ch="wechat"><span class="dot"></span><div><b>微信支付</b><small>${cashRate ? `现结立减 ${(cashRate * 100).toFixed(1)}%` : '跳转微信收银台完成付款'}</small></div></label>` : ''}
+          ${chOn('alipay') ? `<label class="pay-choice${defMethod === 'online' && defChannel === 'alipay' ? ' on' : ''}" data-pay="online" data-ch="alipay"><span class="dot"></span><div><b>支付宝</b><small>${cashRate ? `现结立减 ${(cashRate * 100).toFixed(1)}%` : '跳转支付宝收银台完成付款'}</small></div></label>` : ''}
+          ${chOn('mock') ? `<label class="pay-choice${defMethod === 'online' && defChannel === 'mock' ? ' on' : ''}" data-pay="online" data-ch="mock"><span class="dot"></span><div><b>在线支付（模拟）</b><small>演示用，不产生真实扣款${cashRate ? ` · 现结立减 ${(cashRate * 100).toFixed(1)}%` : ''}</small></div></label>` : ''}
           ${state.user.monthlyEnabled ? `<label class="pay-choice" data-pay="monthly" data-ch=""><span class="dot"></span><div><b>月结</b><small>可用额度 ${money(state.user.creditAvailable)} · 账期 ${state.user.creditDays} 天，先发货后结算</small></div></label>` : ''}
-          ${offlinePay.enabled !== false && offlinePay.transfer !== false ? `<label class="pay-choice" data-pay="offline" data-ch="transfer"><span class="dot"></span><div><b>线下转账</b><small>银行转账 / 对公汇款，财务确认到账后当日出库</small></div></label>` : ''}
-          ${offlinePay.enabled !== false && offlinePay.cod !== false ? `<label class="pay-choice" data-pay="offline" data-ch="cod"><span class="dot"></span><div><b>货到付款</b><small>司机送达现场收款，可开收据</small></div></label>` : ''}
+          ${canTransfer ? `<label class="pay-choice${defMethod === 'offline' && state.checkout.offlineType !== 'cod' ? ' on' : ''}" data-pay="offline" data-ch="transfer"><span class="dot"></span><div><b>线下转账</b><small>银行转账 / 对公汇款，财务确认到账后当日出库</small></div></label>` : ''}
+          ${canCod ? `<label class="pay-choice${defMethod === 'offline' && state.checkout.offlineType === 'cod' ? ' on' : ''}" data-pay="offline" data-ch="cod"><span class="dot"></span><div><b>货到付款</b><small>司机送达现场收款，可开收据</small></div></label>` : ''}
+          ${onlineAny ? '' : '<p class="muted" style="font-size:12.5px;margin:4px 0 0">在线支付正在开通中，请选择线下转账或货到付款；开通后可直接在线结算。</p>'}
         </div>
         ${state.user.monthlyEnabled ? `<p class="muted" style="font-size:12px;margin-top:10px">月结订单会计入客户账期占用额度，回款后释放；超额度时需改用在线支付。</p>` : '<p class="muted" style="font-size:12px;margin-top:10px">当前账号为现款结算，如需月结请联系业务员申请开通。</p>'}
       </div>
@@ -646,11 +656,11 @@ async function renderCheckout(mode) {
       ${state.checkout.fund > 0 ? `<label class="order-line" style="cursor:pointer;align-items:center"><span style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="useFundChk"> 货款金抵扣</span><span id="fundText">-¥0.00</span></label>
       <p class="muted" style="font-size:11.5px;margin:-6px 0 8px">余额 ${money(state.checkout.fund)} · 单笔最多抵商品金额的 ${Math.round(Number(state.checkout.promo.rebate && state.checkout.promo.rebate.maxRatio || 0.3) * 100)}%</p>` : ''}
       ${state.checkout.points > 0 ? `<div class="order-line"><span>积分抵现（${state.checkout.points} 分）</span><span>100 分抵 ¥${state.checkout.promo.points ? state.checkout.promo.points.redeem : 3} <input id="pointsUse" type="number" min="0" step="100" value="0" style="width:74px;padding:2px 6px;margin-left:6px"></span></div>` : ''}
-      <div class="order-line"><span>支付方式</span><span id="payMethodText">${payPref === 'alipay' ? '支付宝' : payPref === 'wechat' ? '微信支付' : '在线支付（模拟）'}</span></div>
+      <div class="order-line"><span>支付方式</span><span id="payMethodText">${state.checkout.paymentMethod === 'offline' ? (state.checkout.offlineType === 'cod' ? '货到付款' : '线下转账') : (defChannel === 'wechat' ? '微信支付' : defChannel === 'alipay' ? '支付宝' : '在线支付（模拟）')}</span></div>
       <div class="order-line" id="cashRow" style="display:none"><span>现结立减</span><span id="cashText">-¥0.00</span></div>
       <div class="order-line total"><span>应付金额</span><b id="payText">${money(total + freight)}</b></div>
       <button class="btn btn-primary btn-lg" style="width:100%;margin-top:18px" id="submitOrder">提交订单</button>
-      <p class="muted" id="payHint" style="font-size:12px;margin-top:12px;text-align:center">提交后进入模拟支付，用于完整演示交易流程</p>
+      <p class="muted" id="payHint" style="font-size:12px;margin-top:12px;text-align:center">${state.checkout.paymentMethod === 'offline' ? (state.checkout.offlineType === 'cod' ? '提交后直接安排发货，签收时司机收款' : '提交后按页面提示转账，并点「我已转账」等待财务确认') : (defChannel === 'mock' ? '提交后进入模拟支付，用于完整演示交易流程' : '提交后跳转对应收银台完成付款')}</p>
       ${tierTip}
     </div>
   </div>`;
@@ -841,15 +851,17 @@ async function showPay(id, presetChannel) {
   const ch = presetChannel || (order && order.payChannel) || 'wechat';
   const amount = order ? order.pay : 0;
   const ready = k => Boolean(channels[k] && channels[k].ready);
-  const btn = (k, label, ico) => `<button class="btn btn-ghost" onclick="doPay(${id},'${k}')">${ico} ${label}${k !== 'mock' && !ready(k) ? '（模拟通道）' : ''}</button>`;
+  const btn = (k, label, ico) => `<button class="btn btn-ghost" onclick="doPay(${id},'${k}')">${ico} ${label}</button>`;
+  const opts = [
+    ready('wechat') ? btn('wechat', '微信支付', '💚') : '',
+    ready('alipay') ? btn('alipay', '支付宝', '💙') : '',
+    ready('mock') ? btn('mock', '在线支付（模拟）', '💳') : ''
+  ].filter(Boolean).join('');
   openModal(`<h3>收银台</h3>
     <p class="muted">订单 ${order ? esc(order.orderNo) : id} · 应付 <b style="color:#c0392b">${money(amount)}</b></p>
-    <div style="display:grid;gap:10px">
-      ${btn('wechat', '微信支付', '💚')}
-      ${btn('alipay', '支付宝', '💙')}
-      ${btn('mock', '在线支付', '💳')}
-    </div>
-    <p class="muted" style="font-size:12px;margin-top:12px">默认选中：${ch === 'wechat' ? '微信支付' : ch === 'alipay' ? '支付宝' : '在线支付'}。演示环境不产生真实扣款。</p>`);
+    ${opts ? `<div style="display:grid;gap:10px">${opts}</div>
+    <p class="muted" style="font-size:12px;margin-top:12px">默认选中：${ch === 'wechat' ? '微信支付' : ch === 'alipay' ? '支付宝' : '在线支付（模拟）'}。${ready('mock') ? '演示环境不产生真实扣款。' : ''}</p>`
+      : `<div class="empty" style="padding:20px 0">在线支付正在开通中<br><small class="muted">请返回订单页选择「线下转账」或「货到付款」，或联系业务员协助下单</small></div>`}`);
 }
 window.showPay = showPay;
 
@@ -986,9 +998,9 @@ function walletTabBody(w) {
     <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
       <h3 style="margin:0">货款金充值</h3>
       <span class="muted" style="font-size:12.5px">单笔 1–${max} 元；充值可用于下单抵扣，取消订单会原路退回余额</span>
-      <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="openRecharge()" ${w.recharge && w.recharge.enabled === false ? 'disabled' : ''}>充值</button>
+      <button class="btn btn-primary btn-sm" style="margin-left:auto" onclick="openRecharge()" ${w.recharge && w.recharge.enabled === false ? 'disabled' : ''}>${w.recharge && w.recharge.enabled === false ? '充值待开通' : '充值'}</button>
     </div>
-    <p class="muted" style="font-size:12px;margin-top:10px">当前支付通道：微信${ch.wechat && ch.wechat.ready ? '（已开通）' : '（未开通，走模拟通道）'} · 支付宝${ch.alipay && ch.alipay.ready ? '（已开通）' : '（未开通，走模拟通道）'}</p>
+    <p class="muted" style="font-size:12px;margin-top:10px">当前支付通道：微信${ch.wechat && ch.wechat.ready ? '（已开通）' : '（未开通）'} · 支付宝${ch.alipay && ch.alipay.ready ? '（已开通）' : '（未开通）'}${ch.mock && ch.mock.ready ? ' · 模拟通道（演示）' : ''}</p>
   </div>
 
   <div class="section-head" style="margin-top:28px"><h2>货款金流水</h2><span class="muted" style="font-size:12.5px">最近 ${funds.length} 笔</span></div>
@@ -1035,10 +1047,10 @@ function bindTabBody(bind) {
   <div class="section-head" style="margin-top:24px"><h2>默认支付方式</h2><span class="muted" style="font-size:12.5px">结算时默认选中</span></div>
   <div class="panel">
     <div class="pay-choices">
-      ${[['wechat', '微信支付', ch.wechat && ch.wechat.ready ? '' : '未开通，将走模拟通道'],
-         ['alipay', '支付宝', ch.alipay && ch.alipay.ready ? '' : '未开通，将走模拟通道'],
-         ['mock', '在线支付（模拟）', '演示用，不产生真实扣款']]
-        .map(([k, t, s]) => `<label class="pay-choice${(bind.payPref || 'wechat') === k ? ' on' : ''}" onclick="setPayPref('${k}')"><span class="dot"></span><div><b>${t}</b><small>${s || '已开通'}</small></div></label>`).join('')}
+      ${[['wechat', '微信支付', '已开通'], ['alipay', '支付宝', '已开通'], ['mock', '在线支付（模拟）', '演示用，不产生真实扣款']]
+        .filter(([k]) => ch[k] && ch[k].ready)
+        .map(([k, t, s]) => `<label class="pay-choice${(bind.payPref || 'wechat') === k ? ' on' : ''}" onclick="setPayPref('${k}')"><span class="dot"></span><div><b>${t}</b><small>${s}</small></div></label>`).join('')
+        || '<p class="muted" style="font-size:12.5px;margin:4px 0">在线支付正在开通中，暂无可选通道；结算时请用线下转账或货到付款。</p>'}
     </div>
     <p class="muted" style="font-size:12px;margin-top:12px">真实支付需在后台「店铺设置 → 支付与登录」填写微信/支付宝 AppID 与密钥，并由服务商开通商户号与回调域名；未开通前所有在线支付均为模拟，不会产生真实扣款。</p>
   </div>`;

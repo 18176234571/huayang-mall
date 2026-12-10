@@ -376,7 +376,8 @@ const PAY_DEFAULTS = {
   alipay: { appId: '', appSecret: '' },
   mode: 'mock',
   rechargeEnabled: true,
-  rechargeMax: 50000
+  rechargeMax: 50000,
+  showMock: true
 };
 db.payConfig = db.payConfig && typeof db.payConfig === 'object' ? db.payConfig : {};
 let payDirty = false;
@@ -1507,6 +1508,9 @@ route('POST', '/api/orders/:id/pay', async (req, res, p) => {
   if (channel !== 'mock' && !channelReady(channel)) {
     return fail(res, `${CHANNEL_TEXT[channel]}尚未开通，请联系客服或改用其他支付方式`);
   }
+  if (channel === 'mock' && payCfg().showMock === false) {
+    return fail(res, '在线支付尚未开放，请选择线下转账或货到付款');
+  }
   order.status = 'paid'; order.paymentStatus = 'paid'; order.paidAt = new Date().toISOString();
   order.payChannel = channel;
   order.payChannelText = CHANNEL_TEXT[channel];
@@ -1621,10 +1625,11 @@ function walletView(user) {
   };
 }
 function channelsView() {
+  const cfg = payCfg();
   return {
     wechat: { ready: channelReady('wechat'), text: '微信支付' },
     alipay: { ready: channelReady('alipay'), text: '支付宝' },
-    mock: { ready: true, text: '在线支付（模拟）' }
+    mock: { ready: cfg.showMock !== false, text: '在线支付（模拟）' }
   };
 }
 
@@ -4072,7 +4077,8 @@ function payConfigView() {
     alipay: { appId: c.alipay.appId || '', appSecret: maskSecret(c.alipay.appSecret), ready: channelReady('alipay') },
     mode: c.mode || 'mock',
     rechargeEnabled: c.rechargeEnabled !== false,
-    rechargeMax: Number(c.rechargeMax || 50000)
+    rechargeMax: Number(c.rechargeMax || 50000),
+    showMock: c.showMock !== false
   };
 }
 
@@ -4104,6 +4110,7 @@ route('PUT', '/api/admin/pay', async (req, res) => {
     c.mode = m;
   }
   if (patch.rechargeEnabled != null) c.rechargeEnabled = Boolean(patch.rechargeEnabled);
+  if (patch.showMock != null) c.showMock = Boolean(patch.showMock);
   if (patch.rechargeMax != null) {
     const n = Number(patch.rechargeMax);
     if (!Number.isFinite(n) || n < 100 || n > 500000) return fail(res, '单笔充值上限需在 100–500000 之间');
