@@ -306,6 +306,7 @@ function renderProduct(p, related) {
       </div>
       <div class="meta-row"><span>累计销量 ${p.sales} 件</span><span>库存 ${p.stock} 件</span><span>发货地 广东湛江</span>${p.coldChain ? '<span>冷链配送</span>' : ''}${p.traceRequired ? '<span>批号可追溯</span>' : ''}</div>
       ${saleScopeText(p) ? `<div class="scope-note">📍 销售限制：${esc(saleScopeText(p))}，下单时按收货地址与客户类型校验</div>` : ''}
+      <div class="sla-line">🚚 湛江市区每日 17:00 前下单，当日 20:00 前送达；辖县次日达，省内 2 天，省外 3 天</div>
       <div class="spec-block"><div class="label">选择规格</div><div class="spec-opts" id="specOpts">${specs}</div></div>
       <div class="spec-block"><div class="label">购买数量</div>
         <div class="qty"><button id="qMinus">−</button><span id="qNum">1</span><button id="qPlus">+</button></div>
@@ -591,7 +592,7 @@ async function renderCheckout(mode) {
   const cashRate = Number(((promoRes || {}).cashDiscount || {}).rate || 0);
   state.checkout = {
     mode, items, total, freight, couponId: '', discount: 0, useFund: false, pointsUse: 0, bundleReq,
-    addressId: (addrs.find(a => a.isDefault) || addrs[0] || {}).id || '', paymentMethod: 'online',
+    addressId: (addrs.find(a => a.isDefault) || addrs[0] || {}).id || '', addrs, paymentMethod: 'online',
     payChannel: ['wechat', 'alipay', 'mock'].includes(payPref) ? payPref : 'wechat',
     channels, cashRate, offlinePay, offlineType: '',
     creditAvailable: Number(state.user.creditAvailable || 0), creditDays: Number(state.user.creditDays || 30),
@@ -612,6 +613,7 @@ async function renderCheckout(mode) {
             <p>${esc(a.region)} ${esc(a.detail)}</p></div>`).join('')}
           <div class="addr new" onclick="openAddress()">＋ 新增收货地址</div>
         </div>
+        <div id="slaLine" class="sla-line">正在计算预计送达时间…</div>
       </div>
       <div class="panel" style="margin-top:18px"><h3>商品清单</h3>
         ${items.map(i => `<div class="ogood" style="width:100%;justify-content:space-between;margin-bottom:14px">
@@ -654,6 +656,26 @@ async function renderCheckout(mode) {
   </div>`;
 }
 
+function fmtSlaTs(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return '—';
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+window.refreshSla = async () => {
+  const box = $('#slaLine');
+  const co = state.checkout;
+  if (!box || !co) return;
+  const a = (co.addrs || []).find(x => String(x.id) === String(co.addressId)) || (co.addrs || [])[0];
+  if (!a) { box.textContent = ''; return; }
+  try {
+    const r = await api('/api/sla/quote?region=' + encodeURIComponent(a.region || ''));
+    box.classList.remove('late');
+    box.innerHTML = `🚚 <b>${esc(r.text)}</b><br><small class="muted">${esc(r.zoneName)} · 每日 ${r.cutoffHour}:00 截单，超时顺延次日</small>`;
+    co.slaQuote = r;
+  } catch (e) { box.textContent = ''; }
+};
+
 function bindCheckout() {
   const co = state.checkout;
   const pr = co.promo || {};
@@ -686,7 +708,9 @@ function bindCheckout() {
     co.addressId = el.dataset.id;
     document.querySelectorAll('#addrList .addr').forEach(x => x.classList.remove('on'));
     el.classList.add('on');
+    if (typeof window.refreshSla === 'function') window.refreshSla();
   });
+  if (typeof window.refreshSla === 'function') window.refreshSla();
   document.querySelectorAll('#payChoices .pay-choice[data-pay]').forEach(el => el.onclick = () => {
     const method = el.dataset.pay;
     const ch = el.dataset.ch || '';
@@ -783,6 +807,7 @@ function orderCard(o) {
       <div class="order-goods">${o.items.map(i => `<div class="ogood"><img src="${i.img}" loading="lazy" alt="${esc(i.name)}"><div><b style="font-size:13.5px">${esc(i.name)}</b><br><small>${esc(i.spec)} × ${i.qty}</small></div></div>`).join('')}</div>
       <div class="order-amount"><small class="muted">${o.paymentMethod === 'monthly' ? '月结金额' : '实付'}</small><br><b>${money(o.pay)}</b><br><small class="muted">含运费 ${money(o.freight)}</small></div>
     </div>
+    ${o.sla ? `<div class="sla-line${(o.sla.state === 'late' || o.sla.state === 'late_done') ? ' late' : ''}">🚚 ${esc(o.sla.shortText)}${o.sla.state === 'late' ? ' · 已超承诺，请联系客服申请时效赔付' : ''}</div>` : ''}
     <div class="order-actions">
       <button class="btn btn-sm btn-ghost" onclick="location.hash='#/order/${o.id}'">订单详情</button>
       ${o.status === 'pending' ? `<button class="btn btn-sm btn-ghost" onclick="cancelOrder(${o.id})">取消订单</button>${o.paymentMethod === 'offline' ? `<button class="btn btn-sm btn-primary" onclick="location.hash='#/order/${o.id}'">查看收款信息</button>` : `<button class="btn btn-sm btn-primary" onclick="payOrder(${o.id})">立即付款</button>`}` : ''}
@@ -861,6 +886,21 @@ async function renderOrderDetail(id) {
     ${o.status === 'pending' && o.paymentMethod !== 'offline' ? `<p style="margin-top:14px;color:#c0392b;font-size:13px">请在 24 小时内完成支付，超时订单将自动取消（演示环境不会自动取消）。</p>` : ''}
     ${o.paymentMethod === 'monthly' ? `<p class="credit-note">本单为月结订单 · ${o.paymentStatus === 'settled' ? '已完成回款' : `应结日期 ${o.settlementDueAt ? new Date(o.settlementDueAt).toLocaleDateString('zh-CN') : '-'}`}</p>` : ''}
   </div>
+  ${o.sla ? `<div class="panel" style="margin-top:18px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <h3 style="margin:0">配送时效</h3>
+      <span class="sla-badge${o.sla.state === 'late' ? ' late' : (o.sla.state === 'done' || o.sla.state === 'late_done') ? ' done' : ''}">${esc(o.sla.zoneName)}${o.sla.sameDay ? ' · 当日达' : ''}</span>
+      ${o.sla.state === 'late' ? '<span class="sla-badge late">已超承诺</span>' : ''}
+      ${o.sla.state === 'late_done' ? '<span class="sla-badge late">超时送达</span>' : ''}
+    </div>
+    <div class="sla-box" style="margin-top:12px">
+      <div><div class="k">承诺发货</div><div class="v${o.sla.lateShip ? ' late' : ''}">${fmtSlaTs(o.sla.shipAt)}${o.sla.lateShip ? '（已超时）' : ''}</div></div>
+      <div><div class="k">承诺送达</div><div class="v${o.sla.lateDeliver ? ' late' : ''}">${fmtSlaTs(o.sla.deliverAt)}${o.sla.lateDeliver ? '（已超时）' : ''}</div></div>
+      <div><div class="k">实际发货</div><div class="v">${fmtSlaTs(o.sla.shippedAt)}</div></div>
+      <div><div class="k">实际签收</div><div class="v">${fmtSlaTs(o.sla.deliveredAt)}</div></div>
+    </div>
+    <p class="muted" style="font-size:12px;margin-top:10px">${esc(o.sla.shortText)}。送达超承诺时，系统按应付金额的 3%（最低 5 元、最高 50 元）自动赔付到货款金余额。</p>
+  </div>` : ''}
   ${offlineTodo ? `<div class="panel" style="margin-top:18px;border:1px solid #d6e8de">
     <h3>${o.offlineType === 'cod' ? '货到付款' : '线下转账'} · 应付 ${money(o.pay)}</h3>
     ${o.offlineType === 'cod' ? `<p style="font-size:13.5px;line-height:1.9">本单为货到付款，司机送达时现场收款并开具收据；无需提前转账，收到货后付款即可。</p>`

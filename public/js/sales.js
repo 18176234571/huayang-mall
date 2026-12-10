@@ -572,6 +572,8 @@ async function renderPlace(page) {
   const freeFreight = Number(home.settings.freeFreight || 99), freightFee = Number(home.settings.freight || 8);
   const freight = subtotal >= freeFreight ? 0 : freightFee;
   const total = subtotal + freight;
+  let slaTxt = '';
+  try { const q = await api('/api/sla/quote?region=' + encodeURIComponent(addr.region || '')); slaTxt = `🚚 ${q.text}（${q.zoneName} · ${q.cutoffHour}:00 截单）`; } catch (e) { slaTxt = ''; }
   page.innerHTML = `
     <div class="panel customer-picker">
       <div class="field" style="margin-bottom:10px"><label>选择客户</label>
@@ -582,7 +584,8 @@ async function renderPlace(page) {
         <div class="field"><label>收货人</label><input id="poName" value="${esc(addr.name || '')}"></div>
         <div class="field"><label>收货手机号</label><input id="poPhone" value="${esc(addr.phone || '')}"></div>
       </div>
-      <div class="field"><label>区域</label><input id="poRegion" value="${esc(addr.region || '')}" placeholder="如 广东省 湛江市 赤坎区"></div>
+      <div class="field"><label>区域</label><input id="poRegion" value="${esc(addr.region || '')}" placeholder="如 广东省 湛江市 赤坎区" oninput="previewSla(this.value)"></div>
+      <div id="soSla" class="sla-line">${esc(slaTxt)}</div>
       <div class="field"><label>详细地址</label><input id="poDetail" value="${esc(addr.detail || '')}" placeholder="街道、门牌、楼层"></div>
       <div class="field"><label>支付方式</label>
         <div class="pay-tabs" id="soPay">
@@ -628,6 +631,14 @@ async function renderPlace(page) {
       </div>
     </div>`;
 }
+window.previewSla = async region => {
+  const box = document.getElementById('soSla');
+  if (!box) return;
+  try {
+    const q = await api('/api/sla/quote?region=' + encodeURIComponent(region || ''));
+    box.textContent = `🚚 ${q.text}（${q.zoneName} · ${q.cutoffHour}:00 截单）`;
+  } catch (e) { box.textContent = ''; }
+};
 window.filterProductPick = keyword => {
   const k = String(keyword || '').trim().toLowerCase();
   document.querySelectorAll('tbody tr[data-pname]').forEach(tr => { tr.style.display = tr.dataset.pname.includes(k) ? '' : 'none'; });
@@ -796,6 +807,7 @@ window.viewSalesOrder = async id => {
       <table style="font-size:12.5px"><tr><td>商品合计</td><td style="text-align:right">${money(o.total)}</td></tr><tr><td>运费</td><td style="text-align:right">${money(o.freight)}</td></tr><tr><td>支付方式</td><td style="text-align:right">${o.paymentMethod === 'monthly' ? '月结' : '现款'}</td></tr><tr><td><b>${o.paymentMethod === 'monthly' ? '月结金额' : '应付'}</b></td><td style="text-align:right" class="price"><b>${money(o.pay)}</b></td></tr></table>
       ${o.paymentMethod === 'monthly' ? `<p class="credit-note">${o.paymentStatus === 'settled' ? `月结已回款（${fmtDate(o.settledAt)}）` : `月结未结 · 应结日期 ${fmtDate(o.settlementDueAt)}`}</p>` : ''}
       <p style="margin-top:14px;font-size:12.5px"><b>收货：</b>${esc((o.address || {}).name || '')} ${esc((o.address || {}).phone || '')}<br><span class="muted">${esc((o.address || {}).region || '')} ${esc((o.address || {}).detail || '')}</span></p>
+      ${o.sla ? `<div class="sla-line${o.sla.state === 'late' ? ' late' : ''}" style="margin-top:10px">🚚 ${esc(o.sla.shortText)}<br><small>承诺发货 ${fmtTime(o.sla.shipAt)} · 承诺送达 ${fmtTime(o.sla.deliverAt)}</small></div>` : ''}
       ${o.remark ? `<p style="font-size:12.5px;margin-top:8px"><b>备注：</b>${esc(o.remark)}</p>` : ''}
       ${o.express ? `<p style="font-size:12.5px;margin-top:8px"><b>物流：</b>${esc(o.express.company)} ${esc(o.express.no)}</p>` : ''}
       ${o.status === 'pending' ? `<button class="btn btn-primary" style="width:100%;margin-top:14px" onclick="markPaid(${o.id})">登记收款</button><button class="btn btn-ghost" style="width:100%;margin-top:8px" onclick="cancelSalesOrder(${o.id})">取消订单</button>` : ''}

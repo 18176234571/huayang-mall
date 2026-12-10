@@ -189,3 +189,7 @@ body{min-height:100dvh}
   .tabs .tab{padding:10px 4px}
   .top{padding-bottom:14px}
 }
+
+/* 承诺时效（当日达） */
+.sla-chip { margin: 8px 0 0; padding: 6px 9px; font-size: 12px; line-height: 1.5; border-radius: 8px; background: #eefaf3; border: 1px solid #b7e3cc; color: #1c6b4a; }
+.sla-chip.late { background: #fdf0f0; border-color: #f0c6c6; color: #b03030; font-weight: 600; }

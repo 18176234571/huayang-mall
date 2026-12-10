@@ -683,6 +683,7 @@ async function renderOrders(page) {
   const tab = S.tab.orders || 'all';
   if (tab === 'statement') return renderStatements(page);
   if (tab === 'returns') return renderReturns(page);
+  if (tab === 'sla') return renderSla(page);
   if (tab === 'invoices') return renderInvoices(page);
   if (tab === 'reconcile') return renderReconcile(page);
   const qs = new URLSearchParams({ status: tab });
@@ -706,7 +707,7 @@ async function renderOrders(page) {
   S.cache.oSel = S.cache.oSel || [];
   const sel = S.cache.oSel;
   const sum = rows.reduce((s, o) => s + o.pay, 0);
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['shipped', '已发货'], ['completed', '已完成']], tab) + `
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']], tab) + `
     <div class="toolbar">
       <input id="oKeyword" placeholder="搜索订单号 / 收货人" value="${esc(S.cache.oKeyword || '')}">
       <input type="date" id="oFrom" value="${esc(S.cache.oFrom || '')}"><span class="muted sep">至</span>
@@ -975,6 +976,83 @@ function currentMonth() {
   return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0');
 }
 window.statementMonthChange = v => { S.cache.stMonth = v; renderPage(); };
+
+/* ---------------- 时效看板 ---------------- */
+async function renderSla(page) {
+  const d = await api('/api/admin/sla/board?days=30');
+  S.cache.sla = d;
+  const k = d.kpi, cfg = d.config;
+  const pct = v => `${v}%`;
+  const tone = v => v >= 95 ? 'good' : (v >= 85 ? '' : 'warn');
+  const comp = cfg.compensate || {};
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']], 'sla') + `
+    <div class="stat-strip">
+      <span>待发货 <b>${k.waitingShip}</b></span>
+      <span>发货超时 <b class="${k.lateShip ? 'warn' : ''}">${k.lateShip}</b></span>
+      <span>送达超时 <b class="${k.lateDeliver ? 'warn' : ''}">${k.lateDeliver}</b></span>
+      <span>发货及时率 <b class="${tone(k.shipOnTime)}">${pct(k.shipOnTime)}</b></span>
+      <span>准时送达率 <b class="${tone(k.deliverOnTime)}">${pct(k.deliverOnTime)}</b></span>
+      <span>平均发货 <b>${k.avgShipH}h</b></span>
+      <span>平均送达 <b>${k.avgDeliverH}h</b></span>
+      <span>超时赔付 <b>${money(k.compensateAmount)}</b> <small class="muted">${k.compensateCount} 单</small></span>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>区域时效规则</h3><span class="sub">截单 ${cfg.cutoffHour}:00 · 当日达 ${cfg.sameDayDeliverHour}:00 前送达</span></div>
+      <table><thead><tr><th>区域</th><th>近 30 天单量</th><th>发货及时率</th><th>准时送达率</th><th>平均送达</th></tr></thead>
+      <tbody>${d.byZone.map(z => `<tr><td>${esc(z.name)}${z.key === 'city' ? ' <span class="badge b-green">当日达</span>' : ''}</td><td>${z.orders}</td>
+        <td class="${tone(z.onTimeShip)}">${pct(z.onTimeShip)}</td><td class="${tone(z.onTimeDeliver)}">${pct(z.onTimeDeliver)}</td><td>${z.avgDeliverH}h</td></tr>`).join('')}</tbody></table>
+    </div>
+    <div class="panel" style="padding:0;overflow:hidden">
+      <div class="panel-head" style="padding:14px 16px 0"><h3>超时订单</h3><span class="sub">近 30 天发货或送达超承诺</span></div>
+      <table><thead><tr><th>订单号</th><th>客户 / 区域</th><th>承诺送达</th><th>超时</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${d.late.map(x => `<tr>
+        <td><b>${x.orderNo}</b></td>
+        <td>${esc(x.customer)}<br><small class="muted">${esc(x.region)}</small></td>
+        <td>${fmtSla(x.deliverAt)}</td>
+        <td class="${x.lateDeliver ? 'warn' : ''}">${x.lateDeliver ? Math.round(x.delayMin / 60) + ' 小时' : '发货超时'}</td>
+        <td style="text-align:right">${x.compensated ? '<span class="badge b-gray">已赔付</span>' : `<button class="btn btn-sm btn-ghost" onclick="slaCompensate(${x.id})">赔付</button>`}</td>
+      </tr>`).join('') || '<tr><td colspan="5"><div class="empty">近 30 天没有超时订单</div></td></tr>'}</tbody></table>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h3>时效设置</h3><span class="sub">改完立即对新订单生效</span></div>
+      <div class="row2">
+        <div class="field"><label>当日达截单时间（点）</label><input id="slaCutoff" type="number" min="0" max="23" value="${cfg.cutoffHour}"></div>
+        <div class="field"><label>当日达最晚送达（点）</label><input id="slaDeliverHour" type="number" min="0" max="23" value="${cfg.sameDayDeliverHour}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>超时赔付比例（%）</label><input id="slaRate" type="number" step="0.5" value="${Math.round((comp.rate || 0) * 1000) / 10}"></div>
+        <div class="field"><label>赔付下限 / 上限（元）</label><div style="display:flex;gap:8px"><input id="slaMin" type="number" value="${comp.min || 0}"><input id="slaMax" type="number" value="${comp.max || 0}"></div></div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0 12px"><input id="slaAuto" type="checkbox" ${comp.autoDeliver !== false ? 'checked' : ''} style="width:16px;height:16px"> 送达超时自动赔付到客户货款金余额</label>
+      <div class="muted" style="font-size:12px;margin-bottom:12px">区域时效（发货小时 / 送达天数 / 送达时点）在接口里按 zone 配置，当前：${d.config.zones.map(z => `${esc(z.name)} ${z.shipHours}h/${z.sameDay ? '当日' : z.deliverDays + '天'}/${z.deliverHour}:00`).join('；')}</div>
+      <button class="btn btn-primary" onclick="saveSlaConfig()">保存设置</button>
+    </div>`;
+}
+function fmtSla(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+window.saveSlaConfig = async () => {
+  const body = {
+    cutoffHour: Number($('#slaCutoff').value),
+    sameDayDeliverHour: Number($('#slaDeliverHour').value),
+    compensate: {
+      enabled: true,
+      rate: Number($('#slaRate').value) / 100,
+      min: Number($('#slaMin').value),
+      max: Number($('#slaMax').value),
+      autoDeliver: $('#slaAuto').checked
+    }
+  };
+  try { await api('/api/admin/sla/config', { method: 'PUT', body }); toast('时效设置已保存'); renderPage(); }
+  catch (e) { toast(e.message); }
+};
+window.slaCompensate = async id => {
+  if (!confirm('按规则给该客户赔付到货款金余额？')) return;
+  try { const r = await api('/api/admin/orders/' + id + '/compensate', { method: 'POST', body: {} }); toast(`已赔付 ${money(r.amount)}`); renderPage(); }
+  catch (e) { toast(e.message); }
+};
 
 async function renderStatements(page) {
   const month = S.cache.stMonth || currentMonth();
@@ -2905,7 +2983,7 @@ const SCOPE_NAME = { drug: '药品', device: '医疗器械', food: '食品保健
 async function renderReturns(page) {
   const tab = S.cache.rStatus || 'pending';
   const d = await api('/api/admin/returns?status=' + tab);
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['shipped', '已发货'], ['completed', '已完成']], 'returns') + `
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']], 'returns') + `
     <div class="stat-strip">
       <span>待审核 <b class="warn">${d.stat.pending}</b> 笔</span>
       <span>已通过待收货 <b>${d.stat.approved}</b> 笔</span>
@@ -2957,7 +3035,7 @@ window.retReceive = async id => {
 async function renderInvoices(page) {
   const tab = S.cache.iStatus || 'pending';
   const d = await api('/api/admin/invoices?status=' + tab);
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['shipped', '已发货'], ['completed', '已完成']], 'invoices') + `
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']], 'invoices') + `
     <div class="stat-strip">
       <span>待开票 <b class="warn">${d.stat.pending}</b> 张</span>
       <span>已开票 <b>${d.stat.issued}</b> 张</span>
@@ -3001,7 +3079,7 @@ window.exportInvoices = () => {
 
 async function renderReconcile(page) {
   const d = await api('/api/admin/reconcile');
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['shipped', '已发货'], ['completed', '已完成']], 'reconcile') + `
+  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']], 'reconcile') + `
     <div class="panel">
       <div class="panel-head" style="margin-bottom:10px"><h3>导入支付账单</h3><span class="sub">把微信/支付宝后台导出的对账单直接粘贴进来，自动按商城单号匹配</span></div>
       <div class="toolbar">

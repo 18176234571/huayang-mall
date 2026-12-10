@@ -8,6 +8,12 @@ const $ = (s, r = document) => r.querySelector(s);
 const money = n => '¥' + Number(n || 0).toFixed(2);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtTime = v => v ? new Date(v).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-';
+const fmtSlaClock = v => {
+  if (!v) return '-';
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return '-';
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
 const todayText = () => { const d = new Date(); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };
 
 const STATUS = {
@@ -127,6 +133,7 @@ function taskCard(t) {
     <div class="cust">${esc(t.customer.company || t.customer.name || '客户')}</div>
     <div class="addr">${esc(addr.region || '')} ${esc(addr.detail || '')}<br>${esc(addr.name || '')} ${esc(addr.phone || '')}</div>
     <div class="meta"><span><i>件数</i> ${t.qty} 件</span><span><i>金额</i> ${money(t.pay)}${t.paymentMethod === 'monthly' ? '（月结）' : ''}</span><span><i>派单</i> ${fmtTime(t.delivery.assignedAt)}</span></div>
+    ${t.sla ? `<div class="sla-chip${t.sla.lateDeliver ? ' late' : ''}">${t.sla.lateDeliver ? '⏰ 已超承诺送达' : (t.sla.sameDay ? '⚡ 当日达' : '🚚')} · 需在 ${fmtSlaClock(t.sla.deliverAt)} 前送达${t.delivery.status === 'signed' ? '（已签收）' : ''}</div>` : ''}
     ${exLine}
     <div class="acts">${acts}</div>
   </div>`;
@@ -448,6 +455,7 @@ window.openTask = async id => {
       <div class="sub">${esc(t.orderNo)} · <span class="pill ${st[1]}">${st[0]}</span></div>
       <div class="sec">
         <div class="sec-t">收货信息${t.stop && t.stop.seq ? `（第 ${t.stop.seq} 站${t.stop.total ? ' / 共 ' + t.stop.total + ' 站' : ''}）` : ''}</div>
+        ${t.sla ? `<div class="sla-chip${t.sla.lateDeliver ? ' late' : ''}" style="margin:0 0 8px">${t.sla.lateDeliver ? '⏰ 已超承诺送达' : (t.sla.sameDay ? '⚡ 当日达' : '🚚 承诺时效')} · 送达截止 ${fmtSlaClock(t.sla.deliverAt)}（发货截止 ${fmtSlaClock(t.sla.shipAt)}）</div>` : ''}
         <div class="kv">
           ${esc(addr.name || '')} ${esc(addr.phone || '')}<br>
           <span class="muted">${esc(addr.region || '')} ${esc(addr.detail || '')}</span>

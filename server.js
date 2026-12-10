@@ -1480,21 +1480,21 @@ route('POST', '/api/orders', async (req, res) => {
   if (calc.fundUse > 0) addFund(user.id, -calc.fundUse, 'use', `下单抵扣货款（${order.orderNo}）`, order.id);
   if (pointsUsed > 0) addPoints(user.id, -pointsUsed, 'use', `下单抵现（${order.orderNo}）`, order.id);
   db.orders.unshift(order); save();
-  ok(res, { order });
+  ok(res, { order: HOOKS.decorateOrder ? HOOKS.decorateOrder({ ...order }) : order });
 });
 
 route('GET', '/api/orders', (req, res, p, query) => {
   const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
   let list = db.orders.filter(o => o.userId === user.id);
   if (query.status && query.status !== 'all') list = list.filter(o => o.status === query.status);
-  ok(res, { list });
+  ok(res, { list: list.map(o => (HOOKS.decorateOrder ? HOOKS.decorateOrder({ ...o }) : o)) });
 });
 
 route('GET', '/api/orders/:id', (req, res, p) => {
   const user = currentUser(req); if (!user) return fail(res, '请先登录', 401);
   const order = db.orders.find(o => o.id === Number(p.id) && o.userId === user.id);
   if (!order) return fail(res, '订单不存在', 404);
-  ok(res, { order });
+  ok(res, { order: HOOKS.decorateOrder ? HOOKS.decorateOrder({ ...order }) : order });
 });
 
 route('POST', '/api/orders/:id/pay', async (req, res, p) => {
@@ -2187,11 +2187,12 @@ route('GET', '/api/admin/orders', (req, res, p, query) => {
       photos: o.delivery.photos || [], exception: o.delivery.exception || null,
       seq: o.delivery.seq || 0, routeDate: o.delivery.routeDate || ''
     } : null;
-    return {
+    const view = {
       ...o, salesId: orderSalesId(o), salesName: o.salesName || orderSalesName(o), delivery: dv,
       cost: round((o.items || []).reduce((s, i) => s + Number(i.cost || 0) * i.qty, 0)),
       customer: { company: u.company || '', licenseNo: u.licenseNo || '', phone: u.phone || '', name: u.name || '' }
     };
+    return HOOKS.decorateOrder ? HOOKS.decorateOrder(view) : view;
   }) });
 });
 
@@ -2552,6 +2553,7 @@ function taskView(order, detail) {
       return { seq: d.seq || 0, total };
     })()
   };
+  v.sla = HOOKS.orderSla ? HOOKS.orderSla(order) : null;
   if (detail) { v.lines = taskLines(order); v.salesName = orderSalesName(order); }
   return v;
 }
@@ -4118,7 +4120,8 @@ function customerAddress(c) {
 }
 function salesOrderView(o) {
   const customer = db.users.find(u => u.id === o.userId);
-  return { ...o, customerName: (customer && customer.name) || (o.address && o.address.name) || '', customerPhone: (customer && customer.phone) || (o.address && o.address.phone) || '', salesName: o.salesName || orderSalesName(o) };
+  const view = { ...o, customerName: (customer && customer.name) || (o.address && o.address.name) || '', customerPhone: (customer && customer.phone) || (o.address && o.address.phone) || '', salesName: o.salesName || orderSalesName(o) };
+  return HOOKS.decorateOrder ? HOOKS.decorateOrder(view) : view;
 }
 
 route('GET', '/api/sales/profile', (req, res) => {
@@ -4535,6 +4538,10 @@ require('./server-upgrade')({
 
 require('./server-region')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS
+});
+
+require('./server-sla')({
+  db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, addFund, HOOKS
 });
 
 /* ------------------------------------------------------------------ 静态资源 */
