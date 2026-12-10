@@ -2133,6 +2133,14 @@ route('POST', '/api/admin/products/import', async (req, res) => {
   };
   const iId = idxOf(['商品ID', 'ID']), iName = idxOf(['商品名称', '名称']), iCat = idxOf(['分类', '分类ID']);
   const iPrice = idxOf(['售价', '价格']), iCost = idxOf(['成本价', '成本']), iStock = idxOf(['库存']), iStatus = idxOf(['状态']);
+  /* 药品主数据：规格、经营范围、批准文号、厂家、条形码 —— 有列就落库，没列不影响老模板 */
+  const iSpec = idxOf(['规格', '包装规格']), iScope = idxOf(['经营范围', '品类']);
+  const iAppr = idxOf(['批准文号', '注册证号']), iMfr = idxOf(['生产企业', '厂家']);
+  const iBarcode = idxOf(['条形码', '条码']), iMarket = idxOf(['市场价', '原价']), iUnit = idxOf(['单位']);
+  const iBatch = idxOf(['批号', '生产批号']), iExpire = idxOf(['有效期至', '效期', '到期日']);
+  const dayOk = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '').trim()) ? String(v).trim() : '');
+  const SCOPE_MAP = { '药品': 'drug', '器械': 'device', '医疗器械': 'device', '食品': 'food', '保健': 'food', '化妆品': 'cosmetic' };
+  const scopeOf = v => SCOPE_MAP[String(v || '').trim()] || '';
   if (iName < 0 || iPrice < 0) return fail(res, '表头缺少「商品名称」或「售价」列');
   let created = 0, updated = 0, skipped = 0;
   for (const line of lines.slice(1)) {
@@ -2146,6 +2154,18 @@ route('POST', '/api/admin/products/import', async (req, res) => {
     const catRaw = iCat >= 0 ? c[iCat] : '';
     const cat = db.categories.find(x => x.id === catRaw || x.name === catRaw) || db.categories[0];
     const statusText = iStatus >= 0 ? c[iStatus] : '';
+    const cell = i => (i >= 0 && c[i] != null ? String(c[i]).trim() : '');
+    const specName = cell(iSpec).slice(0, 60);
+    const meta = {
+      scope: scopeOf(cell(iScope)),
+      approvalNo: cell(iAppr).slice(0, 40),
+      manufacturer: cell(iMfr).slice(0, 60),
+      barcode: cell(iBarcode).slice(0, 40),
+      unit: cell(iUnit).slice(0, 10),
+      marketPrice: Number(cell(iMarket)) > 0 ? Number(cell(iMarket)) : null,
+      batchNo: cell(iBatch).slice(0, 30),
+      expireDate: dayOk(cell(iExpire))
+    };
     let target = id ? db.products.find(x => x.id === id) : db.products.find(x => x.name === name);
     if (target) {
       target.price = price;
@@ -2154,6 +2174,13 @@ route('POST', '/api/admin/products/import', async (req, res) => {
       if (statusText) target.status = /下架|off/i.test(statusText) ? 'off' : 'on';
       if (cat) target.catId = cat.id;
       if (target.specs.length === 1) target.specs[0].price = price;
+      if (specName && target.specs.length === 1) target.specs[0].name = specName;
+      if (meta.scope) target.scope = meta.scope;
+      if (meta.approvalNo) target.approvalNo = meta.approvalNo;
+      if (meta.manufacturer) target.manufacturer = meta.manufacturer;
+      if (meta.barcode) target.barcode = meta.barcode;
+      if (meta.unit) target.unit = meta.unit;
+      if (meta.marketPrice) { target.marketPrice = meta.marketPrice; }
       updated++;
     } else {
       const product = Object.assign({
@@ -2161,10 +2188,24 @@ route('POST', '/api/admin/products/import', async (req, res) => {
         createdAt: new Date().toISOString()
       }, productFromBody({
         name, catId: cat ? cat.id : 'c1', price, cost: cost == null ? undefined : cost,
-        stock: stock == null ? 0 : stock, status: statusText && /下架|off/i.test(statusText) ? 'off' : 'on'
+        stock: stock == null ? 0 : stock, status: statusText && /下架|off/i.test(statusText) ? 'off' : 'on',
+        specs: [{ name: specName || '默认规格', price, stock: stock == null ? 0 : stock }],
+        marketPrice: meta.marketPrice || price
       }));
+      if (meta.scope) product.scope = meta.scope;
+      if (meta.approvalNo) product.approvalNo = meta.approvalNo;
+      if (meta.manufacturer) product.manufacturer = meta.manufacturer;
+      if (meta.barcode) product.barcode = meta.barcode;
+      if (meta.unit) product.unit = meta.unit;
+      if (!product.scope) product.scope = 'drug';   /* 未填经营范围按药品，避免被当成食品在药品客户处过滤掉 */
       ensureSpecBatches(product);
       recalcProductStock(product);
+      /* 填了批号/有效期就用真实批次覆盖期初批次，直接进近效期与追溯体系 */
+      if (meta.expireDate && product.specs[0] && product.specs[0].batches && product.specs[0].batches[0]) {
+        const b0 = product.specs[0].batches[0];
+        b0.expireDate = meta.expireDate;
+        if (meta.batchNo) b0.batchNo = meta.batchNo;
+      }
       db.products.push(product);
       created++;
     }

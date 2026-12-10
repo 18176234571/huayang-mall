@@ -640,7 +640,7 @@ async function renderCheckout(mode) {
           ${canCod ? `<label class="pay-choice${defMethod === 'offline' && state.checkout.offlineType === 'cod' ? ' on' : ''}" data-pay="offline" data-ch="cod"><span class="dot"></span><div><b>货到付款</b><small>司机送达现场收款，可开收据</small></div></label>` : ''}
           ${onlineAny ? '' : '<p class="muted" style="font-size:12.5px;margin:4px 0 0">在线支付正在开通中，请选择线下转账或货到付款；开通后可直接在线结算。</p>'}
         </div>
-        ${state.user.monthlyEnabled ? `<p class="muted" style="font-size:12px;margin-top:10px">月结订单会计入客户账期占用额度，回款后释放；超额度时需改用在线支付。</p>` : '<p class="muted" style="font-size:12px;margin-top:10px">当前账号为现款结算，如需月结请联系业务员申请开通。</p>'}
+        ${state.user.monthlyEnabled ? `<p class="muted" style="font-size:12px;margin-top:10px">月结订单会计入客户账期占用额度，回款后释放；超额度时${onlineAny ? '需改用在线支付' : '请联系业务员或改用线下转账'}。</p>` : '<p class="muted" style="font-size:12px;margin-top:10px">当前账号为现款结算，如需月结请联系业务员申请开通。</p>'}
       </div>
       <div class="panel" style="margin-top:18px">
         <h3>订单备注</h3>
