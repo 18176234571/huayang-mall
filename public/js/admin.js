@@ -78,7 +78,7 @@ function orderBadgeClass(o) {
   if (o.paymentMethod === 'offline' && o.paymentStatus !== 'paid' && o.status !== 'cancelled') return 'b-gold';
   return STATUS_BADGE[o.status] || 'b-gray';
 }
-const STATUS_BADGE = { pending: 'b-gold', paid: 'b-blue', shipped: 'b-green', completed: 'b-gray', cancelled: 'b-gray' };
+const STATUS_BADGE = { pending: 'b-gold', paid: 'b-navy1', shipped: 'b-navy2', completed: 'b-navy3', cancelled: 'b-gray' };
 
 /* ---------------- 登录 ---------------- */
 $('#loginBtn').onclick = async () => {

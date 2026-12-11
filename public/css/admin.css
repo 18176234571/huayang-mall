@@ -483,3 +483,7 @@ td.table-ops .btn{margin-left:6px}
 .content-top{box-shadow:0 2px 10px rgba(16,32,56,.04)}
 .kpi{box-shadow:0 2px 10px rgba(16,32,56,.06)}
 .kpi b,.kpi .num{letter-spacing:.3px}
+/* 订单状态三档深浅（藏青） */
+.b-navy1{background:#e8eef7;color:#16325b}
+.b-navy2{background:#d6e2f2;color:#12305a}
+.b-navy3{background:#16325b;color:#fff}

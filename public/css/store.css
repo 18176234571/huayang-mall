@@ -232,8 +232,8 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
 /* ---------------- orders ---------------- */
 .order-card{background:#fff;border-radius:14px;box-shadow:var(--shadow);margin-bottom:16px;overflow:hidden}
 .order-top{display:flex;align-items:center;gap:18px;padding:14px 20px;background:#fafbfd;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line)}
-.order-top .status{margin-left:auto;font-size:13px;font-weight:600}
-.status-pending{color:#d68910}.status-paid{color:#1f6fb2}.status-shipped{color:#16325b}.status-completed{color:#6b7a8d}.status-cancelled{color:#a4ada8}
+.order-top .status{margin-left:auto;font-size:12px;font-weight:500}
+.status-pending{background:#fbf1de;color:#8a6011}.status-paid{background:#e8eef7;color:#16325b}.status-shipped{background:#d6e2f2;color:#12305a}.status-completed{background:#16325b;color:#fff}.status-cancelled{background:#edf0f5;color:#8a97a8}
 .order-body{padding:16px 20px;display:flex;gap:16px;align-items:center}
 .order-goods{display:flex;gap:14px;flex-wrap:wrap;flex:1}
 .ogood{display:flex;gap:10px;align-items:center;width:280px}
@@ -468,7 +468,7 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
   /* 订单卡：操作按钮两列等宽、金额下移 */
   .order-card{border-radius:12px}
   .order-top{flex-wrap:wrap;gap:4px 10px;padding:10px 14px;font-size:11.5px}
-  .order-top .status{margin-left:auto;font-size:12px}
+  .order-top .status{margin-left:auto;font-size:11.5px}
   .order-body{flex-direction:row;flex-wrap:wrap;padding:12px 14px;gap:8px}
   .order-goods{flex:1 1 100%;gap:10px}
   .ogood img{width:52px;height:52px;border-radius:8px}
@@ -620,3 +620,20 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
 .hero-copy .eyebrow{color:#d8b877}
 .mainnav a.active,.mainnav a:hover{color:#16325b;border-color:#16325b}
 .tag-green{background:#e8eef7;color:#0e2440}
+
+/* ---------- 信息色块（库存/效期/冷链） ---------- */
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+.chip{font-size:11px;line-height:18px;padding:0 7px;border-radius:5px;background:#eef2f8;color:#4a5a6c;white-space:nowrap;border:1px solid transparent}
+.chip.ok{background:#e8eef7;color:#16325b}
+.chip.warn{background:#fbf1de;color:#8a6011}
+.chip.danger{background:#fdecea;color:#b03030}
+.chip.gold{background:#faf3e3;color:#8a6011}
+.chip.line{background:#fff;border-color:#dbe4f1;color:#3d5a80}
+.status{display:inline-flex;align-items:center;padding:1px 9px;border-radius:20px;font-size:11.5px;line-height:19px;white-space:nowrap}
+.meta-row{gap:8px;flex-wrap:wrap;display:flex;align-items:center}
+.meta-row span{font-size:12px;color:#4a5768}
+
+/* ---------- 卡片内小色块与标签同排 ---------- */
+.tags{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.tags .chip,.meta-row .chip{font-size:10.5px;line-height:16px;padding:0 6px;border-radius:4px;font-weight:500}
+.meta-row .chip{font-size:11px;line-height:18px;padding:0 7px;border-radius:5px}

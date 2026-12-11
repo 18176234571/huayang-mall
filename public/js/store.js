@@ -103,6 +103,21 @@ async function refreshCartCount() {
 }
 
 /* ---------------- 通用组件 ---------------- */
+function stockChip(n, small) {
+  const v = Number(n) || 0;
+  if (v <= 0) return '<span class="chip danger">暂时缺货</span>';
+  if (v < 10) return `<span class="chip warn">仅剩 ${v} 件</span>`;
+  if (v < 50) return `<span class="chip">库存 ${v} 件</span>`;
+  return `<span class="chip ok">现货充足${small ? '' : ' · ' + v + ' 件'}</span>`;
+}
+function productChips(p) {
+  const out = [stockChip(p.stock, true)];
+  if (p.coldChain) out.push('<span class="chip line">冷链配送</span>');
+  if (p.traceRequired) out.push('<span class="chip line">批号可追溯</span>');
+  if (p.nearExpire) out.push('<span class="chip gold">近效期特惠</span>');
+  return out.join('');
+}
+
 function productCard(p) {
   const off = p.marketPrice > p.price ? (p.marketPrice - p.price) : 0;
   return `<a class="pcard" href="#/product/${p.id}">
@@ -112,7 +127,7 @@ function productCard(p) {
     <div class="body">
       <h3>${esc(p.name)}</h3>
       <div class="sub">${esc(p.sub)}</div>
-      <div class="tags">${(p.tags || []).slice(0, 2).map(t => `<span class="tag tag-green">${esc(t)}</span>`).join('')}</div>
+      <div class="tags">${(p.tags || []).slice(0, 2).map(t => `<span class="tag tag-green">${esc(t)}</span>`).join('')}${productChips(p)}</div>
       <div class="foot">
         <div><span class="price"><small>¥</small>${Number(p.price).toFixed(2)}</span>${p.marketPrice > p.price ? `<span class="market">${money(p.marketPrice)}</span>` : ''}</div>
         <span class="sales">已售 ${p.sales}</span>
@@ -304,7 +319,7 @@ function renderProduct(p, related) {
         <span class="market">${money(p.marketPrice)}</span>
         <span class="off">${off ? off + ' 折' : '自营价'}</span>
       </div>
-      <div class="meta-row"><span>累计销量 ${p.sales} 件</span><span>库存 ${p.stock} 件</span><span>发货地 广东湛江</span>${p.coldChain ? '<span>冷链配送</span>' : ''}${p.traceRequired ? '<span>批号可追溯</span>' : ''}</div>
+      <div class="meta-row"><span>累计销量 ${p.sales} 件</span>${stockChip(p.stock)}<span class="chip">发货地 广东湛江</span>${p.coldChain ? '<span class="chip line">冷链配送</span>' : ''}${p.traceRequired ? '<span class="chip line">批号可追溯</span>' : ''}</div>
       ${saleScopeText(p) ? `<div class="scope-note">📍 销售限制：${esc(saleScopeText(p))}，下单时按收货地址与客户类型校验</div>` : ''}
       <div class="sla-line">🚚 湛江市区每日 17:00 前下单，当日 20:00 前送达；辖县次日达，省内 2 天，省外 3 天</div>
       <div class="spec-block"><div class="label">选择规格</div><div class="spec-opts" id="specOpts">${specs}</div></div>

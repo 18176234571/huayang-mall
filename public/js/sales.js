@@ -45,7 +45,7 @@ const TITLES = {
   visits: ['拜访记录', '客户回访、问题记录与下次跟进']
 };
 const STATUS_TEXT = { pending: '待付款', paid: '待发货', shipped: '已发货', completed: '已完成', cancelled: '已取消' };
-const STATUS_BADGE = { pending: 'b-gold', paid: 'b-blue', shipped: 'b-green', completed: 'b-gray', cancelled: 'b-gray' };
+const STATUS_BADGE = { pending: 'b-gold', paid: 'b-navy1', shipped: 'b-navy2', completed: 'b-navy3', cancelled: 'b-gray' };
 function orderStatusText(o) {
   const base = STATUS_TEXT[o.status] || o.status;
   if (o.paymentMethod === 'monthly') {
