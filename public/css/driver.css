@@ -1,15 +1,15 @@
 [hidden]{display:none !important}
 /* 华阳自营 · 司机配送端（移动优先） */
 :root {
-  --green: #0f6b57;
-  --green-d: #0a4f40;
-  --green-l: #e8f2ee;
+  --green: #16325b;
+  --green-d: #123b66;
+  --green-l: #e8eef7;
   --gold: #b8924a;
-  --bg: #f4f7f5;
+  --bg: #f3f6fa;
   --card: #ffffff;
-  --text: #12251f;
-  --muted: #7c8a83;
-  --line: #e7ecea;
+  --text: #17212e;
+  --muted: #6b7a8d;
+  --line: #e3e8f0;
   --red: #c0392b;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -22,7 +22,7 @@ body {
 .app { max-width: 560px; margin: 0 auto; }
 
 /* ---------- 登录 ---------- */
-.gate { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 22px; background: linear-gradient(160deg, #0f6b57 0%, #0a4f40 46%, #0d3f34 100%); }
+.gate { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 22px; background: linear-gradient(160deg, #16325b 0%, #123b66 46%, #0e2440 100%); }
 .gate-card { width: 100%; max-width: 380px; background: #fff; border-radius: 18px; padding: 26px 22px 22px; box-shadow: 0 18px 50px rgba(6, 40, 33, .28); }
 .gate-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
 .brand-mark { width: 38px; height: 38px; border-radius: 11px; background: var(--green); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 700; }
@@ -32,7 +32,7 @@ body {
 .gate-card .muted { color: var(--muted); font-size: 12.5px; line-height: 1.6; margin: 0 0 18px; }
 .field { margin-bottom: 14px; }
 .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
-.field input { width: 100%; height: 46px; border: 1px solid var(--line); border-radius: 11px; padding: 0 13px; font-size: 15px; background: #fbfdfc; }
+.field input { width: 100%; height: 46px; border: 1px solid var(--line); border-radius: 11px; padding: 0 13px; font-size: 15px; background: #fbfcfe; }
 .field input:focus { outline: none; border-color: var(--green); background: #fff; }
 .btn { border: none; border-radius: 11px; height: 46px; padding: 0 16px; font-size: 15px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .btn-primary { background: var(--green); color: #fff; }
@@ -43,7 +43,7 @@ body {
 .gate-tip { margin: 14px 0 0; text-align: center; font-size: 12px; color: var(--muted); }
 
 /* ---------- 顶部 ---------- */
-.top { background: linear-gradient(140deg, #0f6b57, #0a4f40); color: #fff; padding: 18px 16px 16px; border-radius: 0 0 20px 20px; }
+.top { background: linear-gradient(140deg, #16325b, #123b66); color: #fff; padding: 18px 16px 16px; border-radius: 0 0 20px 20px; }
 .top-row { display: flex; align-items: flex-start; justify-content: space-between; }
 .top-name { font-size: 19px; font-weight: 700; letter-spacing: .3px; }
 .top-sub { font-size: 12.5px; opacity: .82; margin-top: 4px; }
@@ -66,7 +66,7 @@ body {
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .card-no { font-size: 13px; color: var(--muted); letter-spacing: .2px; }
 .pill { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
-.pill.assigned { background: #eef3f1; color: #4b6159; }
+.pill.assigned { background: #eef3f1; color: #4b5a6d; }
 .pill.delivering { background: #e6f3ef; color: var(--green); }
 .pill.signed { background: #eef0ef; color: #6c7a74; }
 .pill.exception { background: #fdecea; color: var(--red); }
@@ -92,17 +92,17 @@ body {
 .sheet .close { position: absolute; right: 14px; top: 12px; font-size: 22px; color: #9aa8a2; line-height: 1; padding: 4px 8px; }
 .sec { margin-top: 16px; }
 .sec-t { font-size: 12.5px; color: var(--green); font-weight: 700; margin-bottom: 8px; letter-spacing: .3px; }
-.line { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px dashed #eef2f0; font-size: 13px; }
+.line { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px dashed #eef2f8; font-size: 13px; }
 .line:last-child { border-bottom: none; }
 .line small { color: var(--muted); }
 .kv { font-size: 13px; line-height: 1.75; }
 .kv b { color: var(--text); }
 .kv .muted { color: var(--muted); }
-.note-box { background: #f7faf8; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: #4b6159; line-height: 1.6; }
+.note-box { background: #f7f9fc; border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: #4b5a6d; line-height: 1.6; }
 .photos { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .photos img { width: 74px; height: 74px; object-fit: cover; border-radius: 9px; border: 1px solid var(--line); }
 .photo-add { width: 74px; height: 74px; border-radius: 9px; border: 1px dashed #c8d6d0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; background: #fafcfb; }
-.sheet .field input, .sheet .field select, .sheet .field textarea { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font-size: 15px; font-family: inherit; background: #fbfdfc; }
+.sheet .field input, .sheet .field select, .sheet .field textarea { width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font-size: 15px; font-family: inherit; background: #fbfcfe; }
 .sheet .field textarea { min-height: 74px; resize: vertical; }
 .sheet-acts { display: flex; gap: 8px; margin-top: 18px; }
 .sheet-acts .btn { flex: 1; }
@@ -133,7 +133,7 @@ body {
 .shift-bar b.off{color:#ffb4a8}
 .shift-bar b.none{color:rgba(255,255,255,.55);font-weight:400}
 .shift-bar small{color:rgba(255,255,255,.7);font-size:11px}
-.stop-chip{display:inline-flex;align-items:center;gap:1px;padding:2px 8px;border-radius:20px;background:#eef7f2;color:#0f6b57;font-size:11.5px;font-weight:600}
+.stop-chip{display:inline-flex;align-items:center;gap:1px;padding:2px 8px;border-radius:20px;background:#eef7f2;color:#16325b;font-size:11.5px;font-weight:600}
 .stop-chip i{font-style:normal;color:#7d9689;font-size:10.5px}
 
 /* ---------------- 路线图 ---------------- */
@@ -147,9 +147,9 @@ body {
 .rh-acts { display: flex; gap: 8px; margin: 4px 0 10px; }
 .rh-acts .btn { flex: 0 0 auto; }
 .route-svg { width: 100%; height: auto; display: block; margin: 2px 0 10px; }
-.rm-bg { fill: #f7faf8; stroke: var(--line); }
+.rm-bg { fill: #f7f9fc; stroke: var(--line); }
 .rm-line { fill: none; stroke: var(--green); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; opacity: .75; stroke-dasharray: 6 4; }
-.rm-leg { font-size: 10.5px; fill: var(--muted); text-anchor: middle; paint-order: stroke; stroke: #f7faf8; stroke-width: 3px; }
+.rm-leg { font-size: 10.5px; fill: var(--muted); text-anchor: middle; paint-order: stroke; stroke: #f7f9fc; stroke-width: 3px; }
 .rm-origin circle { fill: var(--gold); }
 .rm-origin text { font-size: 11px; fill: #fff; text-anchor: middle; font-weight: 700; }
 .rm-dot { cursor: pointer; }
@@ -159,7 +159,7 @@ body {
 .rm-dot.go text { fill: #fff; }
 .rm-dot.ok circle { fill: #dfe7e3; stroke: #a8b6b0; }
 .rm-dot.ok text { fill: #6c7a74; }
-.route-empty-map { padding: 26px 10px; text-align: center; font-size: 12.5px; color: var(--muted); background: #f7faf8; border: 1px dashed var(--line); border-radius: 14px; margin-bottom: 10px; }
+.route-empty-map { padding: 26px 10px; text-align: center; font-size: 12.5px; color: var(--muted); background: #f7f9fc; border: 1px dashed var(--line); border-radius: 14px; margin-bottom: 10px; }
 .route-warn { font-size: 11.5px; color: #8a6a1f; background: #fdf7e7; border: 1px solid #f2e4bd; border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; line-height: 1.6; }
 .route-list { display: flex; flex-direction: column; }
 .rrow { display: flex; gap: 10px; align-items: flex-start; padding: 11px 0; border-top: 1px solid var(--line); }
@@ -174,7 +174,7 @@ body {
 .rmeta { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
 .geobadge { font-style: normal; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; }
 .geobadge.gps { background: #e6f3ef; color: var(--green); }
-.geobadge.manual { background: #eef3f1; color: #4b6159; }
+.geobadge.manual { background: #eef3f1; color: #4b5a6d; }
 .geobadge.region { background: #fdf7e7; color: #8a6a1f; }
 .geobadge.none { background: #fdecea; color: var(--red); }
 .racts { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; }
@@ -191,5 +191,10 @@ body{min-height:100dvh}
 }
 
 /* 承诺时效（当日达） */
-.sla-chip { margin: 8px 0 0; padding: 6px 9px; font-size: 12px; line-height: 1.5; border-radius: 8px; background: #eefaf3; border: 1px solid #b7e3cc; color: #1c6b4a; }
+.sla-chip { margin: 8px 0 0; padding: 6px 9px; font-size: 12px; line-height: 1.5; border-radius: 8px; background: #eef4fb; border: 1px solid #b9cfe6; color: #1b3f6d; }
 .sla-chip.late { background: #fdf0f0; border-color: #f0c6c6; color: #b03030; font-weight: 600; }
+
+/* ================= 藏青皮肤（司机端） ================= */
+:root{--navy:#16325b;--navy-deep:#0e2440}
+.btn-primary{background:linear-gradient(135deg,#1b3f6d,#122c4f)}
+.btn-primary:hover{background:linear-gradient(135deg,#16325b,#0e2440)}

@@ -214,7 +214,7 @@ window.openShare = () => {
   const W = 560, H = 780; cv.width = W; cv.height = H;
   const g = cv.getContext('2d');
   const grad = g.createLinearGradient(0, 0, W, 260);
-  grad.addColorStop(0, '#0f6b57'); grad.addColorStop(1, '#1a9c78');
+  grad.addColorStop(0, '#16325b'); grad.addColorStop(1, '#2f6f9e');
   g.fillStyle = grad; g.fillRect(0, 0, W, 260);
   g.fillStyle = '#fff'; g.font = 'bold 34px "Microsoft YaHei",sans-serif';
   g.fillText('华阳自营商城', 36, 78);
@@ -240,7 +240,7 @@ window.openShare = () => {
   g.fillStyle = '#7b8a85'; g.font = '18px "Microsoft YaHei",sans-serif';
   g.fillText('客服 0759-8888888', W / 2, 648);
   g.textAlign = 'left';
-  g.fillStyle = '#0f6b57'; g.font = '18px "Microsoft YaHei",sans-serif';
+  g.fillStyle = '#16325b'; g.font = '18px "Microsoft YaHei",sans-serif';
   g.fillText('保存后发到微信群 / 打印贴店，客户扫码即建档归属', 36, 730);
   const dataUrl = cv.toDataURL('image/png');
   window.__sharePoster = dataUrl;
@@ -356,7 +356,7 @@ async function loadRadar(geo) {
   page_dot_on();
   $('#radarStat').textContent = `半径 ${radius / 1000} km 内 ${d.stats.count} 家 · 我的 ${d.stats.mine} · 他人 ${d.stats.other} · 最近 ${kmText(d.stats.nearest)}`;
   const map = $('#radarMap');
-  if (map) map.innerHTML = radarSvg(d) + `<div class="radar-legend"><span><i style="background:#0f6b57"></i>我的客户</span><span><i style="background:#c9a35a"></i>他人客户</span><span><i style="background:#fff;border:1px dashed #9fb3ab"></i>坐标估算</span></div>`;
+  if (map) map.innerHTML = radarSvg(d) + `<div class="radar-legend"><span><i style="background:#16325b"></i>我的客户</span><span><i style="background:#c9a35a"></i>他人客户</span><span><i style="background:#fff;border:1px dashed #9fb3ab"></i>坐标估算</span></div>`;
   const list = $('#radarList');
   if (list) {
     list.innerHTML = `<div class="panel-head"><h3>附近客户</h3><span class="sub">按距离由近到远</span></div>` + (d.list.map(r => radarRow(r)).join('') || '<div class="empty-compact">这个范围内没有客户，试试放大半径</div>');
@@ -402,7 +402,7 @@ function radarSvg(d) {
     const rr = R * Math.min(1, r.distance / d.radius);
     const x = C + rr * Math.sin(th), y = C - rr * Math.cos(th);
     const est = r.precision === 'region';
-    const fill = r.mine ? '#0f6b57' : '#c9a35a';
+    const fill = r.mine ? '#16325b' : '#c9a35a';
     const style = est ? `fill="#fff" stroke="${fill}" stroke-dasharray="2 2"` : `fill="${fill}" stroke="#fff" stroke-width="1"`;
     return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.mine ? 5 : 4.2}" ${style}><title>${esc(r.name)} · ${kmText(r.distance)}</title></circle>`;
   }).join('');
@@ -412,7 +412,7 @@ function radarSvg(d) {
     <line x1="${C}" y1="${C - R}" x2="${C}" y2="${C + R}" stroke="#f2f6f4"/>
     <text x="${C}" y="${C - R - 8}" font-size="10" fill="#b8c4be" text-anchor="middle">北</text>
     <circle cx="${C}" cy="${C}" r="9" fill="rgba(47,154,125,.14)"/>
-    <circle cx="${C}" cy="${C}" r="4" fill="#2f9a7d" stroke="#fff" stroke-width="1.5"/>
+    <circle cx="${C}" cy="${C}" r="4" fill="#2f6f9e" stroke="#fff" stroke-width="1.5"/>
     ${pts}
   </svg>`;
 }
@@ -750,7 +750,7 @@ async function renderSalesStatements(page) {
         <td class="price">${money(x.periodAmount)}</td>
         <td class="muted">${money(x.onlineAmount || 0)}</td>
         <td>${money(x.paidAmount)}</td>
-        <td><b style="color:${x.closing > 0 ? '#c0392b' : '#0f6b57'}">${money(x.closing)}</b></td>
+        <td><b style="color:${x.closing > 0 ? '#c0392b' : '#16325b'}">${money(x.closing)}</b></td>
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="showSalesStatement('${x.userId}','${month}')">对账单</button></td>
       </tr>`).join('') || '<tr><td colspan="8"><div class="empty">本月没有月结客户</div></td></tr>'}</tbody></table></div>
     </div>`;
@@ -767,10 +767,10 @@ window.showSalesStatement = async (userId, month) => {
       <div style="background:#f7faf8;border-radius:9px;padding:9px 11px"><small class="muted">期末未结</small><br><b style="color:#c0392b">${money(d.closing)}</b></div>
     </div>
     <div class="st-mini">
-    <p style="font-size:12.5px;color:#0f6b57;font-weight:600;margin:8px 0 0">期初未结</p>
+    <p style="font-size:12.5px;color:#16325b;font-weight:600;margin:8px 0 0">期初未结</p>
     <table style="font-size:12.5px"><thead><tr><th>日期</th><th>订单号</th><th>商品</th><th>金额</th><th>状态</th></tr></thead>
     <tbody>${d.openingItems.map(statementLine).join('') || '<tr><td colspan="5" class="muted">无</td></tr>'}</tbody></table>
-    <p style="font-size:12.5px;color:#0f6b57;font-weight:600;margin:14px 0 0">本期发生</p>
+    <p style="font-size:12.5px;color:#16325b;font-weight:600;margin:14px 0 0">本期发生</p>
     <table style="font-size:12.5px"><thead><tr><th>日期</th><th>订单号</th><th>商品</th><th>金额</th><th>状态</th></tr></thead>
     <tbody>${d.items.map(statementLine).join('') || '<tr><td colspan="5" class="muted">无</td></tr>'}</tbody></table>
     </div>

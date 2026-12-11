@@ -200,7 +200,7 @@ async function renderDashboard(page) {
   const k = ins.kpi, t = ins.todos;
   const maxSales = Math.max(1, ...ins.trend.map(x => x.sales));
   const catMax = Math.max(1, ...ins.cats.map(x => x.amount));
-  const catColors = ['#0f6b57', '#2f9a7d', '#6cb9a1', '#b8924a', '#c9a55f', '#a9b3ad'];
+  const catColors = ['#16325b', '#2f6f9e', '#7fa5c4', '#b8924a', '#c9a55f', '#a9b3c4'];
   const rLabel = ins.range.from === ins.range.to ? ins.range.from : `${ins.range.from} ~ ${ins.range.to}`;
 
   page.innerHTML = setTabs('dashboard', [['home', '经营驾驶舱'], ['profit', '毛利月报']], 'home') + `
@@ -1170,7 +1170,7 @@ async function renderStatements(page) {
         <td class="price">${money(x.periodAmount)}</td>
         <td class="muted">${money(x.onlineAmount || 0)}</td>
         <td>${money(x.paidAmount)}</td>
-        <td><b style="color:${x.closing > 0 ? '#c0392b' : '#0f6b57'}">${money(x.closing)}</b></td>
+        <td><b style="color:${x.closing > 0 ? '#c0392b' : '#16325b'}">${money(x.closing)}</b></td>
         <td class="muted" title="授信总额 ${money(x.creditLimit)}">${money(x.creditAvailable)}<small> / ${Math.round(x.creditLimit)}</small></td>
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="showStatement('${x.userId}','${month}')">对账单</button><button class="btn btn-sm btn-ghost" onclick="exportStatement('${x.userId}','${month}')">导出</button></td>
       </tr>`).join('') || '<tr><td colspan="10"><div class="empty">本月没有月结客户</div></td></tr>'}</tbody></table></div>
@@ -1815,7 +1815,7 @@ async function renderMembers(page) {
     <div class="panel" style="padding:0;overflow:hidden">
       <table><thead><tr><th>会员</th><th>手机号</th><th>角色</th><th>客户类型</th><th>订单数</th><th>累计消费</th><th>货款金</th><th>积分</th><th>账期</th><th>最近下单</th><th>注册时间</th></tr></thead>
       <tbody>${view.map(u => `<tr>
-        <td><div class="goods-cell"><div style="width:34px;height:34px;border-radius:50%;background:#eaf5f0;color:#0f6b57;display:flex;align-items:center;justify-content:center">${esc(String(u.name || '?').slice(0, 1))}</div><div><b>${esc(u.name)}</b>${u.company ? `<br><small class="muted">${esc(u.company)}</small>` : ''}</div></div></td>
+        <td><div class="goods-cell"><div style="width:34px;height:34px;border-radius:50%;background:#e8eef7;color:#16325b;display:flex;align-items:center;justify-content:center">${esc(String(u.name || '?').slice(0, 1))}</div><div><b>${esc(u.name)}</b>${u.company ? `<br><small class="muted">${esc(u.company)}</small>` : ''}</div></div></td>
         <td>${u.phone}</td><td><span class="badge ${u.role === 'admin' ? 'b-gold' : (u.role === 'sales' ? 'b-blue' : 'b-green')}">${u.role === 'admin' ? '管理员' : (u.role === 'sales' ? '业务员' : '会员')}</span>${u.role === 'user' ? `<br><small class="muted">${esc(u.salesName || '未分配业务员')}</small>` : ''}</td>
         <td>${u.role === 'user' ? `<select class="biz-select" onchange="setMemberBizType('${u.id}', this.value)"><option value="terminal" ${u.bizType !== 'commercial' ? 'selected' : ''}>第三终端</option><option value="commercial" ${u.bizType === 'commercial' ? 'selected' : ''}>商业公司</option></select>` : '-'}</td>
         <td>${u.orderCount}${u.orderCount >= 2 ? ' <span class="badge b-green">复购</span>' : ''}</td>
@@ -2657,7 +2657,7 @@ function openOptResult(routes) {
         ${x.after.unmapped ? `<span class="badge b-gold">${x.after.unmapped} 站无坐标</span>` : '<span class="badge b-green">全部有坐标</span>'}
       </div>
       <div class="opt-nums">${x.count} 站 · ${x.before.roadKm} km → <b>${x.after.roadKm} km</b>
-        ${save > 0 ? `<span style="color:#0f6b57">省 ${save} km</span>` : '<span class="muted">已是最短</span>'}
+        ${save > 0 ? `<span style="color:#16325b">省 ${save} km</span>` : '<span class="muted">已是最短</span>'}
         <span class="muted">约 ${et(x.after.etaMin)}</span></div>
       <div class="opt-path">${x.stops.map(s => `${s.seq}. ${esc(s.customer || s.orderNo)}`).join(' → ')}</div>
     </div>`;

@@ -171,7 +171,7 @@ function renderHome() {
     <div class="hero-side">
       <div class="hero-mini">
         <h3>自营仓储 · 当日出库</h3>
-        <p>16:00 前下单，仓库当天打包发出</p>
+        <p>17:00 前付款，仓库当天打包发出</p>
         <div class="amount">99<small> 元包邮</small></div>
       </div>
       <div class="hero-mini gold">
@@ -383,7 +383,7 @@ function bindProduct(p) {
       ? p.detail.map(x => `<p>${esc(x)}</p>`).join('')
       : t === 1
         ? `<table class="param-table">${p.params.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>`
-        : `<p><b>正品保障：</b>平台自营采购，全链路可追溯，假一赔十。</p><p><b>七天无理由：</b>签收后 7 天内，商品不影响二次销售可申请退货。</p><p><b>发货时效：</b>每日 16:00 前支付的订单当日出库，节假日顺延。</p><p><b>售后客服：</b>0759-8888888（08:30–21:00）。</p>`;
+        : `<p><b>正品保障：</b>平台自营采购，全链路可追溯，假一赔十。</p><p><b>七天无理由：</b>签收后 7 天内，商品不影响二次销售可申请退货。</p><p><b>发货时效：</b>每日 17:00 前付款的订单当日出库，节假日顺延。</p><p><b>售后客服：</b>0759-8888888（08:30–21:00）。</p>`;
   });
 }
 
@@ -417,7 +417,7 @@ async function openPoster(p, specIdx) {
   const g = cv.getContext('2d');
   g.fillStyle = '#f5f7f6'; g.fillRect(0, 0, W, H);
   const grad = g.createLinearGradient(0, 0, W, 300);
-  grad.addColorStop(0, '#0f6b57'); grad.addColorStop(1, '#1a9c78');
+  grad.addColorStop(0, '#16325b'); grad.addColorStop(1, '#2f6f9e');
   g.fillStyle = grad; g.fillRect(0, 0, W, 300);
   g.fillStyle = '#fff'; g.font = 'bold 46px "Microsoft YaHei",sans-serif';
   g.fillText('华阳自营商城', 50, 105);
@@ -455,7 +455,7 @@ async function openPoster(p, specIdx) {
       g.strokeStyle = '#9aa8a3'; g.lineWidth = 2;
       g.beginPath(); g.moveTo(tx, ty - 8); g.lineTo(tx + tw, ty - 8); g.stroke();
     }
-    g.fillStyle = '#0f6b57'; g.font = 'bold 24px "Microsoft YaHei",sans-serif';
+    g.fillStyle = '#16325b'; g.font = 'bold 24px "Microsoft YaHei",sans-serif';
     g.fillText('自营价 · 批号可追溯 · 当日出库', 70, priceY + 54);
 
     // 二维码固定在卡片右下角，和左侧文案分区，避免压字
@@ -474,7 +474,7 @@ async function openPoster(p, specIdx) {
     g.fillStyle = '#7b8a85'; g.font = '21px "Microsoft YaHei",sans-serif';
     g.fillText('客服 0759-8888888', 70, priceY + 96);
     g.fillText('湛江市区当日达 · 省内次日达', 70, priceY + 130);
-    g.fillStyle = '#0f6b57'; g.font = '20px "Microsoft YaHei",sans-serif';
+    g.fillStyle = '#16325b'; g.font = '20px "Microsoft YaHei",sans-serif';
     g.fillText('长按识别二维码 / 微信扫一扫，进入华阳自营商城', 70, 1150);
 
     const dataUrl = cv.toDataURL('image/png');
@@ -1493,7 +1493,7 @@ function creditPanel(c) {
   if (!c || !c.monthlyEnabled || !c.limit) return '';
   const over = c.overdue > 0 || (c.bills || []).some(b => b.overdueDays > 0);
   const pct = Math.min(100, Math.round(c.used / Math.max(1, c.limit) * 100));
-  const color = c.over ? '#c0392b' : (c.warn ? '#b8860b' : '#0f6b57');
+  const color = c.over ? '#c0392b' : (c.warn ? '#b8860b' : '#16325b');
   const nearest = (c.bills || [])[0];
   return `<div class="panel" style="margin-top:20px${over ? ';border-color:#f0d9a8;background:#fffdf6' : ''}">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
