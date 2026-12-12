@@ -162,6 +162,13 @@ function productCard(p) {
 
 const STATUS_TEXT = { pending: '待付款', paid: '待发货', shipped: '已发货', completed: '已完成', cancelled: '已取消' };
 function orderStatusText(o) {
+  if (o.fulfillment === 'pickup' && o.pickup) {
+    if (o.pickup.status === 'picked') return '已提货';
+    if (o.pickup.status === 'ready') return '待自提';
+    if (o.status === 'pending') return '待付款 · 到店自提';
+    return '门店备货中';
+  }
+  if (o.presale) return '预订待配货';
   const base = STATUS_TEXT[o.status] || o.status;
   if (o.paymentMethod === 'monthly') {
     if (o.paymentStatus === 'settled') return base + ' · 月结已结';
@@ -357,9 +364,12 @@ function renderProduct(p, related) {
           ? '<button class="btn btn-primary btn-lg" id="offlineTip" disabled>该商品已下架</button>'
           : (p.stock > 0
             ? '<button class="btn btn-ghost btn-lg" id="addCart">加入购物车</button><button class="btn btn-primary btn-lg" id="buyNow">立即购买</button>'
-            : '<button class="btn btn-primary btn-lg" id="notifyMe">暂时缺货，到货通知我</button>')}
+            : (p.allowPresell
+              ? '<button class="btn btn-primary btn-lg" id="buyNow">缺货预订</button>'
+              : '<button class="btn btn-primary btn-lg" id="notifyMe">暂时缺货，到货通知我</button>'))}
         <button class="btn btn-ghost btn-lg" id="sharePoster">分享海报</button>
       </div>
+      ${p.allowPresell ? '<div class="scope-note" style="background:#fdf6e7;border-color:#f0dcae;color:#8a5a12">📦 该品种支持缺货预订：现在下单锁定价格，到货后自动配货发出</div>' : ''}
       <div class="assure"><span>正品保障</span><span>满 99 包邮</span><span>七天无理由</span><span>自营仓直发</span></div>
     </div>
   </div>
@@ -616,10 +626,12 @@ window.selectAll = async checked => {
 /* ---------------- 结算 ---------------- */
 async function renderCheckout(mode) {
   if (!state.user) return `<div class="empty card"><span class="ico">🔒</span>请先登录后再结算<div style="margin-top:18px"><button class="btn btn-primary" onclick="openLogin()">去登录</button></div></div>`;
-  const [addrRes, cartRes, couponRes, promoRes, walletRes] = await Promise.all([
+  const [addrRes, cartRes, couponRes, promoRes, walletRes, pkRes] = await Promise.all([
     api('/api/addresses'), api('/api/cart'), api('/api/coupons/mine'), api('/api/promotions').catch(() => null),
-    api('/api/me/wallet').catch(() => null)
+    api('/api/me/wallet').catch(() => null), api('/api/pickup/stores').catch(() => null)
   ]);
+  const stores = (pkRes && pkRes.list) || [];
+  const pickupOn = Boolean(pkRes && pkRes.enabled !== false && stores.length);
   const addrs = addrRes.list;
   const coupons = couponRes.list.filter(c => c.status === 'unused' && couponActive(c));
   let bundleReq = null;
@@ -669,7 +681,8 @@ async function renderCheckout(mode) {
     offlineType: defMethod === 'offline' ? (canTransfer ? 'transfer' : 'cod') : '',
     channels, cashRate, offlinePay,
     creditAvailable: Number(state.user.creditAvailable || 0), creditDays: Number(state.user.creditDays || 30),
-    promo: promoRes || {}, fund: Number(me.fund || 0), points: Number(me.points || 0), tier: me
+    promo: promoRes || {}, fund: Number(me.fund || 0), points: Number(me.points || 0), tier: me,
+    stores, pickupOn, delivery: 'express', pickupStoreId: (stores[0] || {}).id || '', baseFreight: freight
   };
   const tierTip = me.tier && me.tier !== 'C'
     ? `<p class="muted" style="font-size:12px;margin-top:10px">已享 ${esc(me.tierName || '等级价')}：商品按 ${(Number(me.discount) * 10).toFixed(1)} 折成交，下单自动生效，以下金额按折后价预演。</p>`
@@ -678,15 +691,27 @@ async function renderCheckout(mode) {
   <div class="section-head" style="margin-top:18px"><h2>确认订单</h2></div>
   <div class="checkout-grid">
     <div>
-      <div class="panel"><h3>收货地址</h3>
-        <div class="addr-list" id="addrList">
-          ${addrs.map(a => `<div class="addr${a.isDefault ? ' on' : ''}" data-id="${a.id}">
-            ${a.isDefault ? '<span class="def">默认地址</span>' : ''}
-            <b>${esc(a.name)}</b><span class="phone">${esc(a.phone)}</span>
-            <p>${esc(a.region)} ${esc(a.detail)}</p></div>`).join('')}
-          <div class="addr new" onclick="openAddress()">＋ 新增收货地址</div>
+      <div class="panel"><h3>收货方式</h3>
+        ${pickupOn ? `<div class="seg" id="dlvSeg" style="margin-bottom:14px">
+          <button class="on" data-d="express">快递配送</button>
+          <button data-d="pickup">到店自提（免运费）</button>
+        </div>` : ''}
+        <div id="addrBox">
+          <div class="addr-list" id="addrList">
+            ${addrs.map(a => `<div class="addr${a.isDefault ? ' on' : ''}" data-id="${a.id}">
+              ${a.isDefault ? '<span class="def">默认地址</span>' : ''}
+              <b>${esc(a.name)}</b><span class="phone">${esc(a.phone)}</span>
+              <p>${esc(a.region)} ${esc(a.detail)}</p></div>`).join('')}
+            <div class="addr new" onclick="openAddress()">＋ 新增收货地址</div>
+          </div>
+          <div id="slaLine" class="sla-line">正在计算预计送达时间…</div>
         </div>
-        <div id="slaLine" class="sla-line">正在计算预计送达时间…</div>
+        <div id="pkBox" style="display:none">
+          ${stores.map(s => `<div class="addr pk${s.id === (stores[0] || {}).id ? ' on' : ''}" data-sid="${s.id}">
+            <b>${esc(s.name)}</b><span class="phone">${esc(s.hours)}</span>
+            <p>${esc(s.address)}${s.phone ? ' · ' + esc(s.phone) : ''}</p></div>`).join('')}
+          <div class="sla-line" id="pkLine">🏪 备货完成后短信通知，凭取货码到店提货，免运费</div>
+        </div>
       </div>
       <div class="panel" style="margin-top:18px"><h3>商品清单</h3>
         ${items.map(i => `<div class="ogood" style="width:100%;justify-content:space-between;margin-bottom:14px">
@@ -714,7 +739,7 @@ async function renderCheckout(mode) {
     <div class="panel" style="position:sticky;top:140px">
       <h3>订单汇总</h3>
       <div class="order-line"><span>商品合计</span><span>${money(total)}</span></div>
-      <div class="order-line"><span>运费</span><span>${freight ? money(freight) : '包邮'}</span></div>
+      <div class="order-line"><span>运费</span><span id="freightText">${freight ? money(freight) : '包邮'}</span></div>
       <div class="coupon-select" id="couponPick"><span>优惠券</span><span id="couponText">${coupons.length ? coupons.length + ' 张可用' : '暂无可用'} ›</span></div>
       <div class="order-line"><span>优惠</span><span id="discountText">-¥0.00</span></div>
       ${state.checkout.fund > 0 ? `<label class="order-line" style="cursor:pointer;align-items:center"><span style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="useFundChk"> 货款金抵扣</span><span id="fundText">-¥0.00</span></label>
@@ -775,6 +800,26 @@ function bindCheckout() {
   };
   const fundChk = $('#useFundChk');
   if (fundChk) fundChk.onchange = () => { co.useFund = fundChk.checked; recalc(); };
+  /* 收货方式：到店自提免运费，切换后金额、地址区与时效提示一起变 */
+  const dlvSeg = $('#dlvSeg');
+  if (dlvSeg) dlvSeg.querySelectorAll('button').forEach(btn => btn.onclick = () => {
+    co.delivery = btn.dataset.d;
+    dlvSeg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === btn));
+    const pk = co.delivery === 'pickup';
+    co.freight = pk ? 0 : Number(co.baseFreight || 0);
+    const addrBox = $('#addrBox'), pkBox = $('#pkBox');
+    if (addrBox) addrBox.style.display = pk ? 'none' : '';
+    if (pkBox) pkBox.style.display = pk ? '' : 'none';
+    const ft = $('#freightText'); if (ft) ft.textContent = pk ? '到店自提免运费' : (co.freight ? money(co.freight) : '包邮');
+    const hint = $('#payHint');
+    if (hint && pk) hint.textContent = '到店自提：备货完成后短信通知，凭取货码到店提货';
+    recalc();
+  });
+  document.querySelectorAll('#pkBox .pk[data-sid]').forEach(el => el.onclick = () => {
+    co.pickupStoreId = el.dataset.sid;
+    document.querySelectorAll('#pkBox .pk').forEach(x => x.classList.remove('on'));
+    el.classList.add('on');
+  });
   const ptsInput = $('#pointsUse');
   if (ptsInput) ptsInput.oninput = () => { co.pointsUse = Number(ptsInput.value || 0); recalc(); };
   recalc();
@@ -832,8 +877,10 @@ function bindCheckout() {
     const sbtnOld = sbtn.textContent;
     sbtn.disabled = true; sbtn.textContent = '提交中…';
     const release = () => { sbtn.dataset.busy = ''; sbtn.disabled = false; sbtn.textContent = sbtnOld; };
-    if (!co.addressId) { release(); return toast('请选择收货地址'); }
-    const addrObj = addrs.find(a => a.id === co.addressId);
+    const isPickup = co.delivery === 'pickup';
+    if (!isPickup && !co.addressId) { release(); return toast('请选择收货地址'); }
+    if (isPickup && !co.pickupStoreId) { release(); return toast('请选择自提点'); }
+    const addrObj = isPickup ? null : addrs.find(a => a.id === co.addressId);
     if (addrObj) {
       try {
         const chk = await api('/api/region/check', { method: 'POST', body: { items: items.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address: addrObj } });
@@ -848,8 +895,12 @@ function bindCheckout() {
         payChannel: co.payChannel,
         offlineType: co.offlineType || undefined,
         useFund: co.useFund === true,
-        pointsUse: (co.calc && co.calc.ptsUse) || 0
+        pointsUse: (co.calc && co.calc.ptsUse) || 0,
+        delivery: isPickup ? 'pickup' : 'express',
+        storeId: isPickup ? co.pickupStoreId : undefined
       };
+      if (!isPickup) body.addressId = co.addressId;
+      else delete body.addressId;
       if (co.mode === 'buynow') body.items = co.items.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty, expiringBatchId: i.expiringBatchId }));
       if (co.mode === 'bundle' && co.bundleReq && co.bundleReq.length) body.bundles = co.bundleReq;
       const { order } = await api('/api/orders', { method: 'POST', body });
@@ -898,6 +949,10 @@ function orderCard(o) {
     </div>
   </div>`;
 }
+window.pickupConfirm = async id => {
+  if (!confirm('确认已在门店取到货？')) return;
+  try { await api('/api/orders/' + id + '/pickup-confirm', { method: 'POST', body: {} }); toast('已确认提货，感谢惠顾'); render(); } catch (e) { toast(e.message); }
+};
 window.rebuyOrder = async id => {
   try {
     const r = await api('/api/me/reorder', { method: 'POST', body: { orderId: id } });
@@ -964,12 +1019,29 @@ async function renderOrderDetail(id) {
       <div style="margin-left:auto;display:flex;gap:10px">
         ${o.status === 'pending' ? `<button class="btn btn-sm btn-ghost" onclick="cancelOrder(${o.id})">取消订单</button>${o.paymentMethod === 'offline' ? '' : `<button class="btn btn-sm btn-primary" onclick="showPay(${o.id})">去支付</button>`}` : ''}
         ${o.status === 'shipped' ? `<button class="btn btn-sm btn-primary" onclick="confirmOrder(${o.id})">确认收货</button>` : ''}
+        ${o.fulfillment === 'pickup' && o.pickup && o.pickup.status === 'ready' ? `<button class="btn btn-sm btn-primary" onclick="pickupConfirm(${o.id})">我已到店提货</button>` : ''}
         ${o.status !== 'cancelled' ? `<button class="btn btn-sm btn-ghost" onclick="rebuyOrder(${o.id})">再来一单</button>` : ''}
       </div>
     </div>
     ${o.status === 'pending' && o.paymentMethod !== 'offline' ? `<p style="margin-top:14px;color:#c0392b;font-size:13px">请在 24 小时内完成支付，超时订单将自动取消（演示环境不会自动取消）。</p>` : ''}
     ${o.paymentMethod === 'monthly' ? `<p class="credit-note">本单为月结订单 · ${o.paymentStatus === 'settled' ? '已完成回款' : `应结日期 ${o.settlementDueAt ? new Date(o.settlementDueAt).toLocaleDateString('zh-CN') : '-'}`}</p>` : ''}
   </div>
+  ${o.fulfillment === 'pickup' && o.pickup ? `<div class="panel" style="margin-top:18px;border:1px solid #cfdceb">
+    <h3>到店自提 · ${esc(o.pickup.name)}</h3>
+    <div style="display:flex;gap:22px;flex-wrap:wrap;align-items:center">
+      <div><div class="muted" style="font-size:12px">取货码</div><b style="font-size:30px;letter-spacing:6px;color:#16325b">${esc(o.pickup.code)}</b></div>
+      <div style="flex:1;min-width:220px;font-size:13.5px;line-height:1.9">
+        <div>门店地址：${esc(o.pickup.address)}</div>
+        <div>营业时间：${esc(o.pickup.hours || '08:30–18:00')}${o.pickup.phone ? ' · ' + esc(o.pickup.phone) : ''}</div>
+        <div>当前状态：<b>${o.pickup.status === 'picked' ? '已提货' : o.pickup.status === 'ready' ? '备货完成，可到店提货' : '门店备货中'}</b></div>
+      </div>
+    </div>
+    ${o.pickup.status === 'ready' ? `<button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="pickupConfirm(${o.id})">我已到店提货</button>` : ''}
+  </div>` : ''}
+  ${o.presale ? `<div class="panel" style="margin-top:18px;border:1px solid #f0dcae">
+    <h3>预订商品待配货</h3>
+    <p class="muted" style="font-size:13px;line-height:1.9">本单含缺货预订商品，到货后系统自动配货并转待发货，无需重复下单。可联系业务员了解到货时间。</p>
+  </div>` : ''}
   ${o.sla ? `<div class="panel" style="margin-top:18px">
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
       <h3 style="margin:0">配送时效</h3>

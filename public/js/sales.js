@@ -572,10 +572,10 @@ function captureAddress() {
   S.cache.addr = { name: $('#poName').value, phone: $('#poPhone').value, region: $('#poRegion').value, detail: $('#poDetail').value };
 }
 window.changeOrderCustomer = id => {
-  S.orderCustomer = id; S.cache.addr = null; S.payMethod = 'online';
+  S.orderCustomer = id; S.cache.addr = null; S.payMethod = 'online'; S.cache.orderPhoto = '';
   renderPage();
 };
-window.startOrder = id => { S.orderCustomer = id; S.cache.addr = null; S.payMethod = 'online'; S.cart = []; go('place'); };
+window.startOrder = id => { S.orderCustomer = id; S.cache.addr = null; S.payMethod = 'online'; S.cache.orderPhoto = ''; S.cart = []; go('place'); };
 window.startOrderProduct = pid => {
   const p = (S.cache.products || []).find(x => x.id === pid);
   if (!p) return;
@@ -624,6 +624,13 @@ async function renderPlace(page) {
       </div>
       <p class="pay-hint" id="soPayHint">${S.payMethod === 'monthly' ? '提交后先发货，客户在账期内回款，回款后释放额度' : '客户付款后，在订单页登记收款'}</p>
       <div class="field"><label>订单备注</label><textarea id="poRemark" placeholder="送货时间、拆零要求等（选填）"></textarea></div>
+      <div class="field"><label>拍照开单（选填）</label>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <label class="btn btn-sm btn-ghost" style="width:auto">📷 拍客户手写单<input type="file" accept="image/*" capture="environment" hidden onchange="opPick(this)"></label>
+          <span class="muted" id="opFileTxt" style="font-size:12px">${S.cache.orderPhoto ? '已上传，随单留档' : '支持现场拍照或相册，随单存证便于对账'}</span>
+          ${S.cache.orderPhoto ? `<img src="${S.cache.orderPhoto}" style="width:46px;height:46px;object-fit:cover;border-radius:8px"><button class="btn btn-sm btn-ghost" onclick="opClearPhoto()">移除</button>` : ''}
+        </div>
+      </div>
     </div>
     <div class="panel mt16" style="padding:0;overflow:hidden">
       <div class="panel-head" style="padding:18px 22px"><h3>选择商品</h3><span class="sub">库存实时同步</span></div>
@@ -734,9 +741,9 @@ window.submitSalesOrder = async () => {
     if (!chk.ok) return toast(chk.blocked[0].reason);
   } catch (e) { /* 预校验失败交给服务端兜底 */ }
   try {
-    const d = await api('/api/sales/orders', { method: 'POST', body: { customerId: S.orderCustomer, items: S.cart.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address, remark: $('#poRemark').value.trim(), paymentMethod: S.payMethod } });
+    const d = await api('/api/sales/orders', { method: 'POST', body: { customerId: S.orderCustomer, items: S.cart.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address, remark: $('#poRemark').value.trim(), paymentMethod: S.payMethod, photoUrl: S.cache.orderPhoto || undefined } });
     const monthly = d.order.paymentMethod === 'monthly';
-    S.cart = []; S.cache.addr = null; S.payMethod = 'online';
+    S.cart = []; S.cache.addr = null; S.cache.orderPhoto = ''; S.payMethod = 'online';
     toast(monthly ? `月结订单已提交：${d.order.orderNo}` : `订单已提交：${d.order.orderNo}`);
     S.tab.orders = 'all'; go('orders');
   } catch (e) { toast(e.message); }
@@ -963,6 +970,18 @@ window.cpPick = async el => {
     if (t) t.textContent = '已上传（' + Math.round(r.size / 1024) + 'KB）';
   } catch (e) { if (t) t.textContent = '上传失败：' + e.message; }
 };
+window.opPick = async el => {
+  const f = el.files && el.files[0];
+  if (!f) return;
+  const t = $('#opFileTxt'); if (t) t.textContent = '上传中…';
+  try {
+    const data = await shrinkImage(f, 1200, 0.72);
+    const r = await api('/api/sales/upload', { method: 'POST', body: { data } });
+    S.cache.orderPhoto = r.url;
+    toast('手写单已上传'); renderPage();
+  } catch (e) { if (t) t.textContent = '上传失败：' + e.message; }
+};
+window.opClearPhoto = () => { S.cache.orderPhoto = ''; renderPage(); };
 function shrinkImage(file, max, quality) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();

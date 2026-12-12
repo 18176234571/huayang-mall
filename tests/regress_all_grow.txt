@@ -1,0 +1,18 @@
+
+==============================================================
+测试套件                 结果     摘要
+--------------------------------------------------------------
+test_upgrade.py      PASS   失败项: 无
+test_region.py       PASS   通过 11 项，失败 0 项
+test_channel.py      PASS   通过 14 项，失败 0 项
+test_sla.py          PASS   通过 24 项，失败 0 项
+test_sla2.py         PASS   通过 14 项，失败 0 项
+test_sweep.py        PASS   通过 113 项，失败 0 项
+test_journey.py      PASS   通过 63 项，失败 0 项
+test_dedupe.py       PASS   通过 5 项，失败 0 项
+test_health.py       PASS   
+test_scenario.py     PASS   通过 78 项，失败 0 项，跳过 0 项
+test_biz.py          PASS   合计 48 项通过，0 项失败
+test_grow.py         PASS   合计 53 项通过，0 项失败
+==============================================================
+全绿

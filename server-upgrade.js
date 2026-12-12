@@ -420,6 +420,7 @@ module.exports = function install(ctx) {
       });
       order.receivedAt = nowStr();
       order.receivedBy = admin.name;
+      if (ctx.HOOKS && ctx.HOOKS.presaleAllocate) { try { ctx.HOOKS.presaleAllocate(); } catch (e) { } }
     }
     order.status = status;
     order.updatedAt = nowStr();
