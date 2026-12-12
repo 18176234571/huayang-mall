@@ -1649,12 +1649,12 @@ async function renderMarketing(page) {
       </div>
     </div>
     <div class="panel" style="margin-top:14px;max-width:700px">
-      <div class="panel-head"><h3>积分力度</h3><span class="muted">1% 抵现形同虚设，建议 3% 左右</span></div>
+      <div class="panel-head"><h3>积分力度</h3><span class="muted">下单按实付金额返积分，积分可抵现</span></div>
       <div class="row2">
-        <div class="field"><label>每消费 1 元得积分</label><input id="ptEarn" type="number" step="1" value="${p.points.earn}"></div>
+        <div class="field"><label>每消费 1 元得积分（0.1 = 10 元 1 分）</label><input id="ptEarn" type="number" step="0.1" min="0" value="${p.points.earn}"></div>
         <div class="field"><label>每 100 积分抵（元）</label><input id="ptRedeem" type="number" step="0.5" value="${p.points.redeem}"></div>
       </div>
-      <p class="muted" style="font-size:12.5px">折算返利 ${(Number(p.points.earn) * Number(p.points.redeem)).toFixed(2)} 元 / 100 元（即 ${(Number(p.points.earn) * Number(p.points.redeem)).toFixed(0)}%）；单笔最多抵商品金额 50%。</p>
+      <p class="muted" style="font-size:12.5px">折算返利 ${(Number(p.points.earn) * Number(p.points.redeem)).toFixed(2)} 元 / 100 元；10 元得 ${(Number(p.points.earn) * 10).toFixed(2)} 分；单笔最多抵商品金额 50%。</p>
       <button class="btn btn-primary" onclick="savePromoPoints()">保存积分规则</button>
     </div>`;
 }

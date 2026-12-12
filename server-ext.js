@@ -750,7 +750,7 @@ module.exports = function install(ctx) {
     order.timeline = order.timeline || [];
     order.timeline.push({ time: order.paidAt, text: `支付成功（${order.payChannelText}${tradeNo ? ' 流水 ' + tradeNo : ''}）` });
     if (!order.pointsAwarded) {
-      const earn = Math.max(0, Number((promo().points || {}).earn == null ? 3 : (promo().points || {}).earn));
+      const earn = Math.max(0, Number((promo().points || {}).earn == null ? 0.1 : (promo().points || {}).earn));
       addPoints(order.userId, Math.floor(order.pay * earn), 'earn', `订单积分（${order.orderNo}）`, order.id);
       order.pointsAwarded = true;
     }

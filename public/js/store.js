@@ -215,7 +215,7 @@ function renderHome() {
       </div>
       <div class="hero-mini gold">
         <h3>会员积分当钱花</h3>
-        <p>消费 1 元得 ${Number(pts.earn || 0)} 积分，100 积分抵 ${Number(pts.redeem || 0)} 元</p>
+        <p>消费 ${Number(pts.earn || 0) > 0 ? Math.round(10 / Number(pts.earn)) : 10} 元得 1 积分，100 积分抵 ${Number(pts.redeem || 1)} 元</p>
         <div class="amount">${state.user ? state.user.points : '0'}<small> 当前积分</small></div>
       </div>
     </div>
@@ -697,7 +697,7 @@ async function renderCheckout(mode) {
       <div class="order-line"><span>优惠</span><span id="discountText">-¥0.00</span></div>
       ${state.checkout.fund > 0 ? `<label class="order-line" style="cursor:pointer;align-items:center"><span style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="useFundChk"> 货款金抵扣</span><span id="fundText">-¥0.00</span></label>
       <p class="muted" style="font-size:11.5px;margin:-6px 0 8px">余额 ${money(state.checkout.fund)} · 单笔最多抵商品金额的 ${Math.round(Number(state.checkout.promo.rebate && state.checkout.promo.rebate.maxRatio || 0.3) * 100)}%</p>` : ''}
-      ${state.checkout.points > 0 ? `<div class="order-line"><span>积分抵现（${state.checkout.points} 分）</span><span>100 分抵 ¥${state.checkout.promo.points ? state.checkout.promo.points.redeem : 3} <input id="pointsUse" type="number" min="0" step="100" value="0" style="width:74px;padding:2px 6px;margin-left:6px"></span></div>` : ''}
+      ${state.checkout.points > 0 ? `<div class="order-line"><span>积分抵现（${state.checkout.points} 分）</span><span>100 分抵 ¥${state.checkout.promo.points ? state.checkout.promo.points.redeem : 1} <input id="pointsUse" type="number" min="0" step="100" value="0" style="width:74px;padding:2px 6px;margin-left:6px"></span></div>` : ''}
       <div class="order-line"><span>支付方式</span><span id="payMethodText">${state.checkout.paymentMethod === 'offline' ? (state.checkout.offlineType === 'cod' ? '货到付款' : '线下转账') : (defChannel === 'wechat' ? '微信支付' : defChannel === 'alipay' ? '支付宝' : '在线支付（模拟）')}</span></div>
       <div class="order-line" id="cashRow" style="display:none"><span>现结立减</span><span id="cashText">-¥0.00</span></div>
       <div class="order-line total"><span>应付金额</span><b id="payText">${money(total + freight)}</b></div>

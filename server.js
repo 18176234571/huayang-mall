@@ -337,7 +337,7 @@ const PROMO_DEFAULTS = {
   expiring: { enabled: true, days: 90, discount: 0.65 },
   cashDiscount: { enabled: true, rate: 0.008 },
   repurchase: { enabled: true, days: 7, amount: 5, min: 99 },
-  points: { earn: 3, redeem: 1 }
+  points: { earn: 0.1, redeem: 1 }
 };
 db.promotions = db.promotions && typeof db.promotions === 'object' ? db.promotions : {};
 let promoDirty = false;
@@ -350,6 +350,13 @@ Object.keys(PROMO_DEFAULTS).forEach(k => {
 });
 if (!Array.isArray(db.bundles)) { db.bundles = []; promoDirty = true; }
 if (!Array.isArray(db.fundLogs)) { db.fundLogs = []; promoDirty = true; }
+/* 积分规则一次性迁移：老库 3 分/元（3% 返利）改为 10 元 1 分（0.1 分/元，100 分抵 1 元） */
+if (db.settings.pointsRule !== 'v2') {
+  if (db.promotions.points && Number(db.promotions.points.earn) === 3) db.promotions.points.earn = 0.1;
+  if (db.promotions.points) db.promotions.points.redeem = 1;
+  db.settings.pointsRule = 'v2';
+  promoDirty = true;
+}
 const PROMO_TIERS = [
   { level: 'A', name: '战略客户', minAmount: 20000, discount: 0.96 },
   { level: 'B', name: '重点客户', minAmount: 8000, discount: 0.98 },
@@ -899,7 +906,7 @@ function settleMonthlyOrder(order, timelineText, now = new Date().toISOString())
   order.settledAt = now;
   order.paidAt = now;
   if (!order.pointsAwarded) {
-    const earn = Math.max(0, Number((promo().points || {}).earn == null ? 3 : (promo().points || {}).earn));
+    const earn = Math.max(0, Number((promo().points || {}).earn == null ? 0.1 : (promo().points || {}).earn));
     addPoints(order.userId, Math.floor(order.pay * earn), 'earn', `月结回款积分（${order.orderNo}）`, order.id);
     order.pointsAwarded = true;
   }
@@ -1559,7 +1566,7 @@ route('POST', '/api/orders/:id/pay', async (req, res, p) => {
   order.payChannelText = CHANNEL_TEXT[channel];
   order.timeline.push({ time: order.paidAt, text: `支付成功（${CHANNEL_TEXT[channel]}${channel === 'mock' ? '，模拟通道' : ''}）` });
   if (!order.pointsAwarded) {
-    const earn = Math.max(0, Number((promo().points || {}).earn == null ? 3 : (promo().points || {}).earn));
+    const earn = Math.max(0, Number((promo().points || {}).earn == null ? 0.1 : (promo().points || {}).earn));
     addPoints(order.userId, Math.floor(order.pay * earn), 'earn', `订单积分（${order.orderNo}）`, order.id);
     order.pointsAwarded = true;
   }
@@ -1585,7 +1592,7 @@ function markOfflinePaid(order, opt = {}) {
     text: `线下收款已确认：${order.offlinePayMethod} ${amount.toFixed(2)} 元${opt.note ? '（' + String(opt.note).slice(0, 60) + '）' : ''}${opt.by ? ' · 经办 ' + opt.by : ''}`
   });
   if (!order.pointsAwarded) {
-    const earn = Math.max(0, Number((promo().points || {}).earn == null ? 3 : (promo().points || {}).earn));
+    const earn = Math.max(0, Number((promo().points || {}).earn == null ? 0.1 : (promo().points || {}).earn));
     addPoints(order.userId, Math.floor(Number(order.pay) * earn), 'earn', `订单积分（${order.orderNo}）`, order.id);
     order.pointsAwarded = true;
   }
