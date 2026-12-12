@@ -22,6 +22,8 @@ SUITES = [
     ('test_sla2.py', 18087, DEMO),
     ('test_sweep.py', 18088, DEMO),
     ('test_journey.py', 18089, DEMO),
+    ('test_dedupe.py', 18090, DEMO),
+    ('test_health.py', 18092, DEMO),
 ]
 
 

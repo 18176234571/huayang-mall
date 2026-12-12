@@ -236,12 +236,12 @@ window.openShare = () => {
     const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
     const n = qr.getModuleCount(), cell = Math.floor(qrSize / (n + 2)), real = cell * n;
     const ox = qx + (qrSize - real) / 2, oy = qy + (qrSize - real) / 2;
-    g.fillStyle = '#0f2a23';
+    g.fillStyle = '#17212e';
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect(ox + c * cell, oy + r * cell, cell, cell);
   } catch (e) { }
-  g.fillStyle = '#0f2a23'; g.font = 'bold 26px "Microsoft YaHei",sans-serif'; g.textAlign = 'center';
+  g.fillStyle = '#17212e'; g.font = 'bold 26px "Microsoft YaHei",sans-serif'; g.textAlign = 'center';
   g.fillText('邀请码 ' + code, W / 2, 612);
-  g.fillStyle = '#7b8a85'; g.font = '18px "Microsoft YaHei",sans-serif';
+  g.fillStyle = '#6b7a8d'; g.font = '18px "Microsoft YaHei",sans-serif';
   g.fillText('客服 0759-8888888', W / 2, 648);
   g.textAlign = 'left';
   g.fillStyle = '#16325b'; g.font = '18px "Microsoft YaHei",sans-serif';

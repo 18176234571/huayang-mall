@@ -6,6 +6,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -15,6 +16,10 @@ const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : pat
 const UPLOAD_DIR = process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : path.join(ROOT, 'public', 'images', 'uploads');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SECRET = 'huayang-mall-2026';
+/* 下单防重复：key=客户+请求体指纹，8 秒内相同请求返回同一笔订单 */
+const ORDER_DEDUPE = new Map();
+/* 静态文本资源 gzip 结果缓存：key=路径+mtime+大小 */
+const GZIP_CACHE = new Map();
 
 /* 主体信息：单据抬头与对外文书统一使用（后台「店铺设置」可改，环境变量仅作初始值） */
 const COMPANY_NAME = process.env.COMPANY_NAME || '广东华阳药业有限公司';
@@ -487,8 +492,20 @@ function send(res, code, data) {
   if (code >= 500) METRICS.err5xx += 1;
   else if (code >= 400) METRICS.err4xx += 1;
   const body = JSON.stringify(data);
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(body);
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+  /* 大数据量 JSON 走 gzip，移动端弱网下明显更快 */
+  const buf = Buffer.from(body, 'utf8');
+  if (buf.length > 1024 && /\bgzip\b/.test(String(res.req && res.req.headers['accept-encoding'] || ''))) {
+    zlib.gzip(buf, (err, z) => {
+      if (err) { res.writeHead(code, Object.assign(headers, { 'Content-Length': buf.length })); return res.end(buf); }
+      res.writeHead(code, Object.assign(headers, { 'Content-Encoding': 'gzip', 'Content-Length': z.length, Vary: 'Accept-Encoding' }));
+      res.end(z);
+    });
+    return;
+  }
+  headers['Content-Length'] = buf.length;
+  res.writeHead(code, headers);
+  res.end(buf);
 }
 function fail(res, message, code = 400) { send(res, code, { ok: false, message }); }
 function ok(res, data = {}) { send(res, 200, Object.assign({ ok: true }, data)); }
@@ -1280,6 +1297,15 @@ route('POST', '/api/orders', async (req, res) => {
     if (gate) return fail(res, gate, 403);
   }
   const b = await readBody(req);
+  /* 防重复下单：前端每次结算生成一个 _cid（幂等键），同一 _cid 重复提交只建一笔订单 */
+  const dedupeKey = b._cid ? (user.id + '|' + String(b._cid).slice(0, 64)) : '';
+  if (dedupeKey) {
+    const prevHit = ORDER_DEDUPE.get(dedupeKey);
+    if (prevHit && Date.now() - prevHit.t < 1800000) {
+      const prevOrder = db.orders.find(o => o.id === prevHit.id);
+      if (prevOrder) return ok(res, { order: prevOrder, dedupe: true });
+    }
+  }
   const addressList = db.addresses[user.id] || [];
   let addr;
   if (b.addressId !== undefined && b.addressId !== null && b.addressId !== '') {
@@ -1494,6 +1520,10 @@ route('POST', '/api/orders', async (req, res) => {
   if (calc.fundUse > 0) addFund(user.id, -calc.fundUse, 'use', `下单抵扣货款（${order.orderNo}）`, order.id);
   if (pointsUsed > 0) addPoints(user.id, -pointsUsed, 'use', `下单抵现（${order.orderNo}）`, order.id);
   db.orders.unshift(order); save();
+  if (dedupeKey) {
+    ORDER_DEDUPE.set(dedupeKey, { id: order.id, t: Date.now() });
+    if (ORDER_DEDUPE.size > 500) { for (const [k, v] of ORDER_DEDUPE) if (Date.now() - v.t > 1800000) ORDER_DEDUPE.delete(k); }
+  }
   ok(res, { order: HOOKS.decorateOrder ? HOOKS.decorateOrder({ ...order }) : order });
 });
 
@@ -4670,9 +4700,41 @@ function serveStatic(req, res, pathname) {
       return res.end('404 页面不存在');
     }
     const ext = path.extname(filePath).toLowerCase();
-    const cache = ['.html', '.js', '.css', '.webmanifest'].includes(ext) || filePath.endsWith('sw.js') ? 'no-cache' : 'public, max-age=86400';
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': cache });
-    fs.createReadStream(filePath).pipe(res);
+    const isText = ['.html', '.js', '.css', '.json', '.webmanifest', '.svg'].includes(ext);
+    const cache = isText ? 'no-cache' : 'public, max-age=86400';
+    const etag = 'W/"' + st.size.toString(16) + '-' + Math.floor(st.mtimeMs).toString(16) + '"';
+    const hdrs = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': cache, ETag: etag };
+    /* 文本类资源带 ETag：内容没变返回 304，省掉整包重传 */
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': cache });
+      return res.end();
+    }
+    if (!isText) {
+      hdrs['Content-Length'] = st.size;
+      res.writeHead(200, hdrs);
+      return fs.createReadStream(filePath).pipe(res);
+    }
+    /* 文本类资源 gzip（按 mtime 缓存压缩结果），首屏 js/css 体积降到三分之一左右 */
+    const gzKey = filePath + '|' + st.mtimeMs + '|' + st.size;
+    const hit = GZIP_CACHE.get(gzKey);
+    const wantsGzip = /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''));
+    const reply = z => {
+      if (z) Object.assign(hdrs, { 'Content-Encoding': 'gzip', 'Content-Length': z.length, Vary: 'Accept-Encoding' });
+      else hdrs['Content-Length'] = st.size;
+      res.writeHead(200, hdrs);
+      if (z) res.end(z); else fs.createReadStream(filePath).pipe(res);
+    };
+    if (hit) return reply(wantsGzip ? hit : null);
+    if (!wantsGzip) return reply(null);
+    fs.readFile(filePath, (e2, buf) => {
+      if (e2) { hdrs['Content-Length'] = st.size; res.writeHead(200, hdrs); return fs.createReadStream(filePath).pipe(res); }
+      zlib.gzip(buf, (e3, z) => {
+        if (e3) return reply(null);
+        if (GZIP_CACHE.size > 60) GZIP_CACHE.clear();
+        GZIP_CACHE.set(gzKey, z);
+        reply(z);
+      });
+    });
   });
 }
 

@@ -19,10 +19,27 @@ function couponActive(c, now = Date.now()) {
 async function api(path, opt = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
-  const res = await fetch(path, { method: opt.method || 'GET', headers, body: opt.body ? JSON.stringify(opt.body) : undefined });
-  const data = await res.json().catch(() => ({ ok: false, message: '服务响应异常' }));
+  let res;
+  try {
+    res = await fetch(path, { method: opt.method || 'GET', headers, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  } catch (e) {
+    throw new Error('网络连接失败，请检查网络后重试');
+  }
+  const data = await res.json().catch(() => ({ ok: false, message: res.status === 502 || res.status === 503 ? '服务正在启动，请稍后重试' : '服务响应异常' }));
   if (!data.ok) throw new Error(data.message || '请求失败');
   return data;
+}
+
+function svcPhone() {
+  const s = (state.home && state.home.settings) || {};
+  return s.servicePhone || '0759-8888888';
+}
+/* 页头页脚客服电话跟随后台「店铺设置 → 客服电话」，避免两处不一致 */
+function syncSvcPhone() {
+  document.querySelectorAll('[data-svc-phone]').forEach(el => {
+    const isNav = el.classList.contains('nav-right');
+    el.textContent = (isNav ? '客服 ' : '客服热线 ') + svcPhone();
+  });
 }
 
 function toast(msg) {
@@ -405,7 +422,7 @@ function bindProduct(p) {
       ? p.detail.map(x => `<p>${esc(x)}</p>`).join('')
       : t === 1
         ? `<table class="param-table">${p.params.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>`
-        : `<p><b>正品保障：</b>平台自营采购，全链路可追溯，假一赔十。</p><p><b>七天无理由：</b>签收后 7 天内，商品不影响二次销售可申请退货。</p><p><b>发货时效：</b>每日 17:00 前付款的订单当日出库，节假日顺延。</p><p><b>售后客服：</b>0759-8888888（08:30–21:00）。</p>`;
+        : `<p><b>正品保障：</b>平台自营采购，全链路可追溯，假一赔十。</p><p><b>七天无理由：</b>签收后 7 天内，商品不影响二次销售可申请退货。</p><p><b>发货时效：</b>每日 17:00 前付款的订单当日出库，节假日顺延。</p><p><b>售后客服：</b>${esc(svcPhone())}（08:30–21:00）。</p>`;
   });
 }
 
@@ -459,9 +476,9 @@ async function openPoster(p, specIdx) {
   const draw = () => {
     const iw = 360, ih = 360, ix = (W - iw) / 2, iy = 262;
     try { g.drawImage(img, ix, iy, iw, ih); } catch { }
-    g.fillStyle = '#0f2a23'; g.font = 'bold 34px "Microsoft YaHei",sans-serif';
+    g.fillStyle = '#17212e'; g.font = 'bold 34px "Microsoft YaHei",sans-serif';
     let nameEnd = wrapText(g, p.name, 70, 668, 560, 42, 2);
-    g.fillStyle = '#7b8a85'; g.font = '23px "Microsoft YaHei",sans-serif';
+    g.fillStyle = '#6b7a8d'; g.font = '23px "Microsoft YaHei",sans-serif';
     g.fillText(String(s.name).slice(0, 22), 70, nameEnd + 14);
     const priceY = nameEnd + 88;
     g.fillStyle = '#e0483a'; g.font = 'bold 56px "Microsoft YaHei",sans-serif';
@@ -489,12 +506,12 @@ async function openPoster(p, specIdx) {
       const cell = Math.floor(qrSize / (n + 2));
       const real = cell * n;
       const ox = qx + (qrSize - real) / 2, oy = qy + (qrSize - real) / 2;
-      g.fillStyle = '#0f2a23';
+      g.fillStyle = '#17212e';
       for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect(ox + c * cell, oy + r * cell, cell, cell);
     } catch (e) { }
 
-    g.fillStyle = '#7b8a85'; g.font = '21px "Microsoft YaHei",sans-serif';
-    g.fillText('客服 0759-8888888', 70, priceY + 96);
+    g.fillStyle = '#6b7a8d'; g.font = '21px "Microsoft YaHei",sans-serif';
+    g.fillText('客服 ' + svcPhone(), 70, priceY + 96);
     g.fillText('湛江市区当日达 · 省内次日达', 70, priceY + 130);
     g.fillStyle = '#16325b'; g.font = '20px "Microsoft YaHei",sans-serif';
     g.fillText('长按识别二维码 / 微信扫一扫，进入华阳自营商城', 70, 1150);
@@ -783,16 +800,24 @@ function bindCheckout() {
     });
   };
   $('#submitOrder').onclick = async () => {
-    if (!co.addressId) return toast('请选择收货地址');
+    /* 防重复提交：连点只生成一笔订单 */
+    const sbtn = $('#submitOrder');
+    if (sbtn.dataset.busy === '1') return;
+    sbtn.dataset.busy = '1';
+    const sbtnOld = sbtn.textContent;
+    sbtn.disabled = true; sbtn.textContent = '提交中…';
+    const release = () => { sbtn.dataset.busy = ''; sbtn.disabled = false; sbtn.textContent = sbtnOld; };
+    if (!co.addressId) { release(); return toast('请选择收货地址'); }
     const addrObj = addrs.find(a => a.id === co.addressId);
     if (addrObj) {
       try {
         const chk = await api('/api/region/check', { method: 'POST', body: { items: items.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address: addrObj } });
-        if (!chk.ok) return toast(chk.blocked[0].reason);
+        if (!chk.ok) { release(); return toast(chk.blocked[0].reason); }
       } catch (e) { /* 预校验失败不阻断，交给下单接口兜底 */ }
     }
     try {
       const body = {
+        _cid: co.cid || (co.cid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)),
         addressId: co.addressId, couponId: co.couponId || null, remark: $('#remark').value.trim(),
         paymentMethod: co.paymentMethod,
         payChannel: co.payChannel,
@@ -816,7 +841,7 @@ function bindCheckout() {
       } else {
         setTimeout(() => showPay(order.id, co.payChannel), 450);
       }
-    } catch (e) { toast(e.message); }
+    } catch (e) { release(); toast(e.message); }
   };
 }
 
@@ -1326,45 +1351,45 @@ function parseHash() {
   return { seg: p.split('/').filter(Boolean), query: Object.fromEntries(new URLSearchParams(q || '')) };
 }
 
+let renderSeq = 0;
+
 async function render() {
   if (!state.home) {
     try { state.home = await api('/api/home'); } catch (e) { $('#app').innerHTML = `<div class="empty">服务未启动或数据加载失败：${esc(e.message)}</div>`; return; }
   }
   const r = state.route = parseHash();
   const app = $('#app');
+  const seq = ++renderSeq;
   app.innerHTML = '<div class="empty">加载中…</div>';
   const seg = r.seg;
+  let html = '', detail = null;
   try {
-    if (!seg.length) {
-      app.innerHTML = renderHome();
-      bindHome();
-    } else if (seg[0] === 'list') {
-      app.innerHTML = await renderList(r.query); bindList(r.query);
-    } else if (seg[0] === 'product') {
-      const detail = await api('/api/products/' + seg[1]);
-      app.innerHTML = renderProduct(detail.product, detail.related); bindProduct(detail.product);
-    } else if (seg[0] === 'cart') {
-      app.innerHTML = await renderCart();
-    } else if (seg[0] === 'checkout') {
-      app.innerHTML = await renderCheckout(r.query.mode); if (state.checkout) bindCheckout();
-    } else if (seg[0] === 'orders') {
-      app.innerHTML = await renderOrders(r.query.status || 'all');
-    } else if (seg[0] === 'order') {
-      app.innerHTML = await renderOrderDetail(seg[1]);
-    } else if (seg[0] === 'mine') {
-      app.innerHTML = await renderMine(r.query); syncHeader();
-    } else if (seg[0] === 'coupons') {
-      app.innerHTML = await renderCoupons();
-    } else if (seg[0] === 'bundles') {
-      app.innerHTML = await renderBundles();
-    } else if (seg[0] === 'expiring') {
-      app.innerHTML = await renderExpiring();
-    } else {
-      app.innerHTML = `<div class="empty">页面不存在</div>`;
-    }
+    if (!seg.length) html = renderHome();
+    else if (seg[0] === 'list') html = await renderList(r.query);
+    else if (seg[0] === 'product') { detail = await api('/api/products/' + seg[1]); html = renderProduct(detail.product, detail.related); }
+    else if (seg[0] === 'cart') html = await renderCart();
+    else if (seg[0] === 'checkout') html = await renderCheckout(r.query.mode);
+    else if (seg[0] === 'orders') html = await renderOrders(r.query.status || 'all');
+    else if (seg[0] === 'order') html = await renderOrderDetail(seg[1]);
+    else if (seg[0] === 'mine') html = await renderMine(r.query);
+    else if (seg[0] === 'coupons') html = await renderCoupons();
+    else if (seg[0] === 'bundles') html = await renderBundles();
+    else if (seg[0] === 'expiring') html = await renderExpiring();
+    else html = `<div class="empty">页面不存在</div>`;
   } catch (e) {
+    /* 切页过快时旧请求失败，不再打扰用户 */
+    if (seq !== renderSeq) return;
     app.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    return;
   }
+  /* 渲染期间用户已切到别的页面，丢弃这次结果 */
+  if (seq !== renderSeq) return;
+  app.innerHTML = html;
+  if (!seg.length) bindHome();
+  else if (seg[0] === 'list') bindList(r.query);
+  else if (seg[0] === 'product') bindProduct(detail.product);
+  else if (seg[0] === 'checkout' && state.checkout) bindCheckout();
+  else if (seg[0] === 'mine') syncHeader();
   // 导航高亮
   document.querySelectorAll('.mainnav a[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === (seg[0] || 'home')));
   if (seg[0] === 'list') document.querySelector('.mainnav a[data-nav="list"]').classList.add('active');
@@ -1402,6 +1427,7 @@ function boot() {
     try { state.home = await api('/api/home'); } catch { }
     try { state.promo = await api('/api/promotions'); } catch { }
     buildCatDrop();
+    syncSvcPhone();
     await refreshCartCount();
     render();
   })();
