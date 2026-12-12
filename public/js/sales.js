@@ -117,8 +117,12 @@ function setTabs(page, tabs, active) {
   return `<div class="tabs">${tabs.map(([k, t]) => `<div class="tab${active === k ? ' on' : ''}" onclick="switchTab('${page}','${k}')">${t}</div>`).join('')}</div>`;
 }
 
+/* 渲染序号：快速切换页面时，避免上一次异步渲染的结果覆盖当前页面 */
+let renderSeq = 0;
+
 async function renderPage() {
   const page = $('#page');
+  const seq = ++renderSeq;
   page.innerHTML = '<div class="empty">加载中…</div>';
   try {
     if (S.page === 'dashboard') await renderDashboard(page);
@@ -130,7 +134,7 @@ async function renderPage() {
     else if (S.page === 'products') await renderProducts(page);
     else if (S.page === 'visits') await renderVisits(page);
   } catch (e) {
-    page.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    if (seq === renderSeq) page.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
     if (String(e.message).includes('权限') || String(e.message).includes('登录')) {
       S.token = ''; localStorage.removeItem('hy_sales_token'); setTimeout(() => location.reload(), 800);
     }
@@ -281,13 +285,28 @@ function getPos(force) {
     const cached = loadGeo();
     if (cached && !force) return resolve(cached);
     if (!navigator.geolocation) return reject(new Error('当前浏览器不支持定位，请用手机浏览器打开本页'));
+    let done = false;
+    /* 兜底计时器：部分浏览器不弹授权框也不回调，不能让页面一直转圈 */
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      if (cached) return resolve({ ...cached, stale: true });
+      reject(new Error('定位超时：浏览器可能没弹授权框，或位置信号弱。请在浏览器里允许本站定位后点「重新定位」，也可先到客户门店再试'));
+    }, 13000);
     navigator.geolocation.getCurrentPosition(
       pos => {
+        if (done) return;
+        done = true; clearTimeout(timer);
         const g = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy || 0), at: Date.now() };
         localStorage.setItem(GEO_KEY, JSON.stringify(g));
         resolve(g);
       },
-      err => reject(new Error(err.code === 1 ? '定位权限被拒绝，请在浏览器设置里允许本站获取位置' : '定位失败，请到室外或开阔处重试')),
+      err => {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        if (cached && err.code !== 1) return resolve({ ...cached, stale: true });
+        reject(new Error(err.code === 1 ? '定位权限被拒绝，请在浏览器设置里允许本站获取位置' : '定位失败，请到室外或开阔处重试'));
+      },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
     );
   });
@@ -338,23 +357,33 @@ async function renderRadar(page) {
       <div class="panel radar-list" id="radarList"><div class="empty-compact">加载中…</div></div>
     </div>
     <div class="panel" id="radarSuggest" style="margin-top:14px"></div>`;
+  const seq = renderSeq;
   try {
     const geo = await getPos(false);
-    await loadRadar(geo);
+    if (seq !== renderSeq) return;
+    await loadRadar(geo, seq);
   } catch (e) {
-    $('#radarLocTxt').innerHTML = `<b>未获取定位</b> · ${esc(e.message)}`;
-    $('#radarList').innerHTML = `<div class="empty-compact">${esc(e.message)}<div style="margin-top:12px"><button class="btn btn-sm btn-primary" onclick="radarRelocate()">再试一次</button></div></div>`;
+    if (seq !== renderSeq) return;
+    const locTxt = $('#radarLocTxt');
+    if (locTxt) locTxt.innerHTML = `<b>未获取定位</b> · ${esc(e.message)}`;
+    const listBox = $('#radarList');
+    if (listBox) listBox.innerHTML = `<div class="empty-compact">${esc(e.message)}<div style="margin-top:12px"><button class="btn btn-sm btn-primary" onclick="radarRelocate()">再试一次</button></div></div>`;
+    const mapBox = $('#radarMap');
+    if (mapBox) mapBox.innerHTML = `<div class="empty-compact">拿到定位后这里会显示客户分布雷达图<br><span style="font-size:12px">也可以在「客户管理」里给客户点「定位」，之后无需现场定位也能看附近客户</span></div>`;
   }
 }
 
-async function loadRadar(geo) {
+async function loadRadar(geo, seq) {
   const radius = S.cache.radarRadius || 3000;
   const scope = S.cache.radarScope || 'all';
   const d = await api(`/api/sales/radar?lat=${geo.lat}&lng=${geo.lng}&radius=${radius}&scope=${scope}`);
+  if (seq !== undefined && seq !== renderSeq) return;
   S.cache.radar = d;
-  $('#radarLocTxt').innerHTML = `<b>已定位</b> · ${d.origin.lat.toFixed(5)}, ${d.origin.lng.toFixed(5)}${geo.accuracy ? ` · 精度 ±${geo.accuracy} 米` : ''} · 缓存 30 分钟`;
+  const locTxt = $('#radarLocTxt');
+  if (locTxt) locTxt.innerHTML = `<b>已定位</b> · ${d.origin.lat.toFixed(5)}, ${d.origin.lng.toFixed(5)}${geo.accuracy ? ` · 精度 ±${geo.accuracy} 米` : ''} · 缓存 30 分钟`;
   page_dot_on();
-  $('#radarStat').textContent = `半径 ${radius / 1000} km 内 ${d.stats.count} 家 · 我的 ${d.stats.mine} · 他人 ${d.stats.other} · 最近 ${kmText(d.stats.nearest)}`;
+  const stat = $('#radarStat');
+  if (stat) stat.textContent = `半径 ${radius / 1000} km 内 ${d.stats.count} 家 · 我的 ${d.stats.mine} · 他人 ${d.stats.other} · 最近 ${kmText(d.stats.nearest)}`;
   const map = $('#radarMap');
   if (map) map.innerHTML = radarSvg(d) + `<div class="radar-legend"><span><i style="background:#16325b"></i>我的客户</span><span><i style="background:#c9a35a"></i>他人客户</span><span><i style="background:#fff;border:1px dashed #9fb3ab"></i>坐标估算</span></div>`;
   const list = $('#radarList');

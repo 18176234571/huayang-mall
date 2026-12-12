@@ -134,8 +134,12 @@ function setTabs(page, tabs, active) {
 }
 window.switchTab = (page, k) => { S.tab[page] = k; renderPage(); };
 
+/* 渲染序号：连续快速切页时，只让最后一次渲染写进页面 */
+let renderSeq = 0;
+
 async function renderPage() {
   const page = $('#page');
+  const seq = ++renderSeq;
   page.innerHTML = '<div class="empty">加载中…</div>';
   try {
     if (S.page === 'dashboard') { if ((S.tab.dashboard || 'home') === 'profit') await renderProfit(page); else await renderDashboard(page); }
@@ -149,10 +153,10 @@ async function renderPage() {
     else if (S.page === 'settings') await renderSettings(page);
     else if (S.page === 'system') await renderSystem(page);
   } catch (e) {
-    page.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    if (seq === renderSeq) page.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
     if (String(e.message) === '无管理权限' || e.message === '请先登录') { S.token = ''; localStorage.removeItem('hy_admin_token'); setTimeout(() => location.reload(), 800); }
   }
-  decorateTables();
+  if (seq === renderSeq) decorateTables();
 }
 
 /* 移动端把页面表格转成卡片：给每个 td 补 data-label，CSS 负责堆叠 */
@@ -707,7 +711,7 @@ async function renderOrders(page) {
   S.cache.oSel = S.cache.oSel || [];
   const sel = S.cache.oSel;
   const sum = rows.reduce((s, o) => s + o.pay, 0);
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']], tab) + `
+  page.innerHTML = setTabs('orders', ORDER_TABS, tab) + `
     <div class="toolbar">
       <input id="oKeyword" placeholder="搜索订单号 / 收货人" value="${esc(S.cache.oKeyword || '')}">
       <input type="date" id="oFrom" value="${esc(S.cache.oFrom || '')}"><span class="muted sep">至</span>
@@ -1002,7 +1006,7 @@ async function renderSla(page) {
   const pct = v => `${v}%`;
   const tone = v => v >= 95 ? 'good' : (v >= 85 ? '' : 'warn');
   const comp = cfg.compensate || {};
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']], 'sla') + `
+  page.innerHTML = setTabs('orders', ORDER_TABS, 'sla') + `
     <div class="stat-strip">
       <span>待发货 <b>${k.waitingShip}</b></span>
       <span>发货超时 <b class="${k.lateShip ? 'warn' : ''}">${k.lateShip}</b></span>
@@ -1148,7 +1152,7 @@ async function renderStatements(page) {
   const month = S.cache.stMonth || currentMonth();
   const d = await api('/api/admin/statements?month=' + month);
   const s = d.summary;
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['shipped', '已发货'], ['completed', '已完成']], 'statement') + `
+  page.innerHTML = setTabs('orders', ORDER_TABS, 'statement') + `
     <div class="toolbar">
       <span class="muted" style="font-size:12.5px">账期月份</span>
       <input id="stMonth" type="month" value="${month}" style="width:170px" onchange="statementMonthChange(this.value)">
@@ -1439,6 +1443,12 @@ async function renderLosses(body) {
 }
 
 /* ---------------- 营销中心 ---------------- */
+/* 页内 tab 统一在顶部定义：任何子页面都用同一套，避免进到深层页面后回不到别的 tab */
+const ORDER_TABS = [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'],
+  ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'],
+  ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']];
+const MEMBER_TABS = [['list', '客户列表'], ['replenish', '补货提醒'], ['credit', '账期风控'], ['quals', '首营审核']];
+const DISPATCH_TABS = [['board', '今日调度'], ['plan', '排班'], ['drivers', '司机管理']];
 const MK_TABS = [['coupons', '优惠券'], ['rebate', '返货款金'], ['gifts', '满额赠品'], ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['tiers', '客户等级价'], ['cash', '现结与复购'], ['compete', '竞品价库'], ['freight', '包邮与运费']];
 const mkPct = x => (Number(x || 0) * 100).toFixed(1).replace(/\.0$/, '') + '%';
 
@@ -1793,7 +1803,7 @@ async function renderMembers(page) {
   const withOrders = users.filter(u => u.orderCount > 0).length;
   const repeat = users.filter(u => u.orderCount >= 2).length;
   const totalAmount = users.reduce((s, u) => s + u.amount, 0);
-  page.innerHTML = setTabs('members', [['list', '客户列表'], ['replenish', '补货提醒'], ['credit', '账期风控'], ['quals', '首营审核']], mtab) + `
+  page.innerHTML = setTabs('members', MEMBER_TABS, mtab) + `
     <div class="stat-strip">
       <span>客户账号 <b>${users.length}</b></span>
       <span>有成交 <b>${withOrders}</b></span>
@@ -2473,7 +2483,7 @@ async function renderDispatch(page) {
   const d = await api('/api/admin/dispatch?' + qs.toString());
   const st = d.stats;
   const sel = S.cache.dSel || [];
-  page.innerHTML = setTabs('dispatch', [['board', '今日调度'], ['plan', '排班'], ['drivers', '司机管理']], 'board') + `
+  page.innerHTML = setTabs('dispatch', DISPATCH_TABS, 'board') + `
     <div class="toolbar">
       <input id="dDay" type="date" value="${day}" style="width:158px" onchange="dispatchDayChange(this.value)">
       <select id="dDriver" onchange="dispatchDriverChange(this.value)">
@@ -2738,7 +2748,7 @@ async function renderPlan(page) {
   const from = S.cache.pFrom || todayStr();
   const d = await api('/api/admin/schedules?from=' + from + '&days=7');
   const today = d.today;
-  page.innerHTML = setTabs('dispatch', [['board', '今日调度'], ['plan', '排班'], ['drivers', '司机管理']], 'plan') + `
+  page.innerHTML = setTabs('dispatch', DISPATCH_TABS, 'plan') + `
     <div class="toolbar">
       <button class="btn btn-sm btn-ghost" onclick="planWeek(-7)">← 上一周</button>
       <input type="date" value="${from}" style="width:158px" onchange="planFromChange(this.value)">
@@ -2879,7 +2889,7 @@ ${photos.length ? `<h2>签收留证</h2><div class="ph">${photos.map(p => `<img 
 /* ---- 司机管理 ---- */
 async function renderDrivers(page) {
   const d = await api('/api/admin/drivers');
-  page.innerHTML = setTabs('dispatch', [['board', '今日调度'], ['drivers', '司机管理']], 'drivers') + `
+  page.innerHTML = setTabs('dispatch', DISPATCH_TABS, 'drivers') + `
     <div class="toolbar">
       <span class="muted" style="font-size:12.5px">共 ${d.list.length} 位司机</span>
       <span class="grow"></span>
@@ -3078,7 +3088,7 @@ const SCOPE_NAME = { drug: '药品', device: '医疗器械', food: '食品保健
 async function renderReturns(page) {
   const tab = S.cache.rStatus || 'pending';
   const d = await api('/api/admin/returns?status=' + tab);
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']], 'returns') + `
+  page.innerHTML = setTabs('orders', ORDER_TABS, 'returns') + `
     <div class="stat-strip">
       <span>待审核 <b class="warn">${d.stat.pending}</b> 笔</span>
       <span>已通过待收货 <b>${d.stat.approved}</b> 笔</span>
@@ -3130,7 +3140,7 @@ window.retReceive = async id => {
 async function renderInvoices(page) {
   const tab = S.cache.iStatus || 'pending';
   const d = await api('/api/admin/invoices?status=' + tab);
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']], 'invoices') + `
+  page.innerHTML = setTabs('orders', ORDER_TABS, 'invoices') + `
     <div class="stat-strip">
       <span>待开票 <b class="warn">${d.stat.pending}</b> 张</span>
       <span>已开票 <b>${d.stat.issued}</b> 张</span>
@@ -3174,7 +3184,7 @@ window.exportInvoices = () => {
 
 async function renderReconcile(page) {
   const d = await api('/api/admin/reconcile');
-  page.innerHTML = setTabs('orders', [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['monthly', '月结未结'], ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'], ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']], 'reconcile') + `
+  page.innerHTML = setTabs('orders', ORDER_TABS, 'reconcile') + `
     <div class="panel">
       <div class="panel-head" style="margin-bottom:10px"><h3>导入支付账单</h3><span class="sub">把微信/支付宝后台导出的对账单直接粘贴进来，自动按商城单号匹配</span></div>
       <div class="toolbar">
@@ -3227,7 +3237,7 @@ async function renderReplenish(page) {
   const list = d.list || [];
   const totalItems = list.reduce((s, x) => s + x.count, 0);
   const totalAmount = list.reduce((s, x) => s + x.amount, 0);
-  page.innerHTML = setTabs('members', [['list', '客户列表'], ['replenish', '补货提醒'], ['quals', '首营审核']], 'replenish') + `
+  page.innerHTML = setTabs('members', MEMBER_TABS, 'replenish') + `
     <div class="stat-strip">
       <span>未来 ${horizon} 天该补货客户 <b class="warn">${d.count}</b></span>
       <span>涉及品种 <b>${totalItems}</b></span>
@@ -3294,7 +3304,7 @@ async function renderQuals(page) {
       </div>`).join('')}
       <div style="margin-top:10px"><button class="btn btn-sm btn-ghost" onclick="remindQuals()">立即生成到期提醒</button></div>
     </div>` : '';
-  page.innerHTML = setTabs('members', [['list', '客户列表'], ['quals', '首营审核']], 'quals') + `
+  page.innerHTML = setTabs('members', MEMBER_TABS, 'quals') + `
     <div class="stat-strip">
       <span>待审核 <b class="warn">${d.pending}</b> 家</span>
       <span>当前筛选 <b>${d.list.length}</b> 家</span>
@@ -3789,3 +3799,4 @@ window.cpDel = async id => {
   if (!confirm('删除这条竞品价记录？')) return;
   try { await api('/api/admin/competitor-prices/' + id, { method: 'DELETE' }); toast('已删除'); renderPage(); } catch (e) { toast(e.message); }
 };
+

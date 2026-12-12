@@ -1,0 +1,2468 @@
+{
+  "settings": {
+    "shopName": "华阳自营商城",
+    "slogan": "正品直供 · 健康到家",
+    "companyName": "广东华阳药业有限公司",
+    "companyLicense": "",
+    "notice": "自营仓直发，16:00 前下单当日出库；单笔满 99 元包邮，偏远地区除外。",
+    "freeFreight": 99,
+    "freight": 8,
+    "servicePhone": "0759-8888888",
+    "services": [
+      "正品保障",
+      "极速发货",
+      "七天无理由",
+      "满99包邮"
+    ],
+    "tiers": [
+      {
+        "level": "A",
+        "name": "战略客户",
+        "minAmount": 20000,
+        "discount": 0.96
+      },
+      {
+        "level": "B",
+        "name": "重点客户",
+        "minAmount": 8000,
+        "discount": 0.98
+      },
+      {
+        "level": "C",
+        "name": "普通客户",
+        "minAmount": 0,
+        "discount": 1
+      }
+    ],
+    "bundlesSeeded": true,
+    "compliance": {
+      "requireQual": false,
+      "enforceScope": false,
+      "returnDays": 7,
+      "qualWarnDays": 60,
+      "blockExpired": true
+    },
+    "sms": {
+      "enabled": false,
+      "provider": "mock",
+      "webhook": "",
+      "sign": "华阳药业"
+    },
+    "wechatTpl": {
+      "enabled": false,
+      "webhook": ""
+    },
+    "radar": {
+      "showOthers": true,
+      "hideOthersAmount": true,
+      "defaultRadius": 3000
+    },
+    "depot": {
+      "name": "华阳药业仓库",
+      "address": "湛江市赤坎区",
+      "lat": 21.2707,
+      "lng": 110.359
+    },
+    "offlinePay": {
+      "enabled": true,
+      "transfer": true,
+      "cod": true,
+      "accountName": "广东华阳药业有限公司",
+      "bank": "中国农业银行湛江赤坎支行",
+      "account": "4400 1234 5678 9012",
+      "qrImg": "",
+      "note": "转账后请点「我已转账」，财务确认到账后当日出库；货到付款由司机现场收款并开收据。"
+    },
+    "sla": {
+      "compensate": {
+        "enabled": true,
+        "rate": 0.03,
+        "min": 5,
+        "max": 50,
+        "autoDeliver": true,
+        "mode": "approval",
+        "since": "2026-12-11T07:46:44.102Z"
+      }
+    },
+    "stock": {
+      "ample": 50,
+      "low": 10
+    }
+  },
+  "banners": [
+    {
+      "id": "b1",
+      "title": "华阳自营 · 正品直供",
+      "sub": "全品类健康好物，仓直发当日出库",
+      "img": "/images/banner1.jpg",
+      "link": "#/list",
+      "cta": "立即选购"
+    },
+    {
+      "id": "b2",
+      "title": "年终焕新季",
+      "sub": "满 299 返 30 货款金 · 等级客户再享折上折",
+      "img": "/images/banner2.jpg",
+      "link": "#/list",
+      "cta": "去逛逛"
+    }
+  ],
+  "categories": [
+    {
+      "id": "c1",
+      "name": "常备用药",
+      "icon": "💊",
+      "desc": "家庭常备 · OTC 非处方药",
+      "sort": 1
+    },
+    {
+      "id": "c2",
+      "name": "滋补保健",
+      "icon": "🌿",
+      "desc": "营养补充 · 日常调理",
+      "sort": 2
+    },
+    {
+      "id": "c3",
+      "name": "医疗器械",
+      "icon": "🩺",
+      "desc": "家用检测 · 防护用品",
+      "sort": 3
+    },
+    {
+      "id": "c4",
+      "name": "母婴护理",
+      "icon": "🍼",
+      "desc": "宝宝专用 · 温和安全",
+      "sort": 4
+    },
+    {
+      "id": "c5",
+      "name": "个护清洁",
+      "icon": "🧼",
+      "desc": "口腔护理 · 手部清洁",
+      "sort": 5
+    },
+    {
+      "id": "c6",
+      "name": "健康食品",
+      "icon": "🍯",
+      "desc": "天然食材 · 轻养生",
+      "sort": 6
+    }
+  ],
+  "products": [
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "0.3g×20粒/盒",
+          "price": 19.9,
+          "stock": 194,
+          "batches": [
+            {
+              "id": "b1",
+              "batchNo": "HY2602",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 194,
+              "createdAt": "2026-11-07T03:15:52.138Z"
+            }
+          ]
+        },
+        {
+          "name": "0.3g×20粒×3盒",
+          "price": 52,
+          "stock": 120,
+          "batches": [
+            {
+              "id": "b2",
+              "batchNo": "HY2603",
+              "prodDate": "2025-03-02",
+              "expireDate": "2027-02-20",
+              "qty": 72,
+              "createdAt": "2026-11-07T03:15:52.138Z"
+            },
+            {
+              "id": "b3",
+              "batchNo": "HY2604",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 48,
+              "createdAt": "2026-11-07T03:15:52.138Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "用于缓解轻至中度疼痛，如头痛、关节痛、牙痛、肌肉痛及痛经。",
+        "缓释剂型，每粒持续释放12小时，每日2次，用温水送服。",
+        "饭后服用可减少胃部不适；连续使用不超过5天，症状未缓解请咨询医师。"
+      ],
+      "params": [
+        [
+          "批准文号",
+          "国药准字H20260001"
+        ],
+        [
+          "生产企业",
+          "华阳制药有限公司"
+        ],
+        [
+          "有效期",
+          "24个月"
+        ],
+        [
+          "储存",
+          "密封，阴凉干燥处"
+        ]
+      ],
+      "tags": [
+        "OTC",
+        "24小时发货",
+        "正品保障"
+      ],
+      "createdAt": "2026-11-17T03:15:52.137Z",
+      "id": "p1",
+      "name": "布洛芬缓释胶囊",
+      "sub": "0.3g×20粒 · 缓解轻中度疼痛",
+      "catId": "c1",
+      "price": 19.9,
+      "marketPrice": 26.8,
+      "stock": 314,
+      "sales": 1866,
+      "img": "/images/p1.jpg",
+      "cost": 14.33,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "drug",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "10g×9袋/盒",
+          "price": 16.5,
+          "stock": 180,
+          "batches": [
+            {
+              "id": "b4",
+              "batchNo": "HY2605",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 180,
+              "createdAt": "2026-11-07T03:15:52.138Z"
+            }
+          ]
+        },
+        {
+          "name": "10g×9袋×2盒",
+          "price": 30,
+          "stock": 80,
+          "batches": [
+            {
+              "id": "b5",
+              "batchNo": "HY2606",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 80,
+              "createdAt": "2026-11-07T03:15:52.138Z"
+            },
+            {
+              "id": "b6",
+              "batchNo": "HY2607",
+              "prodDate": "2024-11-22",
+              "expireDate": "2026-11-12",
+              "qty": 20,
+              "createdAt": "2026-11-07T03:15:52.138Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "用于感冒引起的头痛、发热、鼻塞、流涕、咽痛。",
+        "开水冲服，一次1袋，一日3次。",
+        "服药期间不宜饮酒，避免驾驶及高空作业。"
+      ],
+      "params": [
+        [
+          "批准文号",
+          "国药准字Z20260012"
+        ],
+        [
+          "规格",
+          "10g×9袋"
+        ],
+        [
+          "用法",
+          "开水冲服，一次1袋"
+        ]
+      ],
+      "tags": [
+        "OTC",
+        "家庭常备"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p2",
+      "name": "感冒灵颗粒",
+      "sub": "10g×9袋 · 解热镇痛",
+      "catId": "c1",
+      "price": 16.5,
+      "marketPrice": 22,
+      "stock": 260,
+      "sales": 1420,
+      "img": "/images/p2.jpg",
+      "cost": 11.88,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "drug",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "1000mg×20片/管",
+          "price": 39,
+          "stock": 120,
+          "batches": [
+            {
+              "id": "b7",
+              "batchNo": "HY2608",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 120,
+              "createdAt": "2026-11-07T03:15:52.138Z"
+            }
+          ]
+        },
+        {
+          "name": "1000mg×20片×3管",
+          "price": 108,
+          "stock": 60,
+          "batches": [
+            {
+              "id": "b8",
+              "batchNo": "HY2609",
+              "prodDate": "2025-05-16",
+              "expireDate": "2027-05-06",
+              "qty": 36,
+              "createdAt": "2026-11-07T03:15:52.138Z"
+            },
+            {
+              "id": "b9",
+              "batchNo": "HY2610",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 24,
+              "createdAt": "2026-11-07T03:15:52.138Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "每片含维生素C 1000mg，投入200ml温水或冷水即可快速崩解。",
+        "每日1片，不建议空腹饮用，冲泡后请尽快饮用。",
+        "日常补充维C，帮助维持机体正常免疫功能。"
+      ],
+      "params": [
+        [
+          "规格",
+          "1000mg×20片"
+        ],
+        [
+          "口味",
+          "甜橙味"
+        ],
+        [
+          "适宜人群",
+          "成人"
+        ]
+      ],
+      "tags": [
+        "每日一片",
+        "进口原料"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p3",
+      "name": "维生素C泡腾片",
+      "sub": "1000mg×20片 · 补充维C",
+      "catId": "c2",
+      "price": 39,
+      "marketPrice": 49,
+      "stock": 180,
+      "sales": 980,
+      "img": "/images/p3.jpg",
+      "cost": 28.08,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "food",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "750g/罐（香草味）",
+          "price": 268,
+          "stock": 60,
+          "batches": [
+            {
+              "id": "b10",
+              "batchNo": "HY2611",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 60,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        },
+        {
+          "name": "750g×2罐",
+          "price": 508,
+          "stock": 36,
+          "batches": [
+            {
+              "id": "b11",
+              "batchNo": "HY2612",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 36,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "每份（30g）提供约24g优质乳清蛋白，易冲泡不结块。",
+        "运动后30分钟内冲调一杯，也可作为日常蛋白质补充。",
+        "开罐后请密封保存于阴凉干燥处，建议30天内食用完。"
+      ],
+      "params": [
+        [
+          "净含量",
+          "750g"
+        ],
+        [
+          "蛋白质含量",
+          "≥80%"
+        ],
+        [
+          "保质期",
+          "18个月"
+        ]
+      ],
+      "tags": [
+        "高蛋白",
+        "无添加蔗糖"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p4",
+      "name": "乳清蛋白粉",
+      "sub": "750g/罐 · 高蛋白低脂",
+      "catId": "c2",
+      "price": 268,
+      "marketPrice": 328,
+      "stock": 96,
+      "sales": 420,
+      "img": "/images/p4.jpg",
+      "cost": 192.96,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "food",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "标准版（含袖带）",
+          "price": 299,
+          "stock": 45,
+          "batches": [
+            {
+              "id": "b12",
+              "batchNo": "HY2613",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 45,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        },
+        {
+          "name": "语音版（含电源适配器）",
+          "price": 359,
+          "stock": 20,
+          "batches": [
+            {
+              "id": "b13",
+              "batchNo": "HY2614",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 20,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            },
+            {
+              "id": "b14",
+              "batchNo": "HY2615",
+              "prodDate": "2024-11-22",
+              "expireDate": "2026-11-12",
+              "qty": 20,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "上臂式设计，测量更稳定，适合家庭日常血压监测。",
+        "一键启动自动加压，大字体显示收缩压、舒张压与脉搏。",
+        "建议每日固定时间测量，静坐5分钟后开始，连续测2次取平均值。"
+      ],
+      "params": [
+        [
+          "测量方式",
+          "示波法"
+        ],
+        [
+          "袖带范围",
+          "22–42cm"
+        ],
+        [
+          "供电",
+          "4节5号电池 / USB"
+        ],
+        [
+          "记忆组数",
+          "2×99组"
+        ]
+      ],
+      "tags": [
+        "两年质保",
+        "大屏显示"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p5",
+      "name": "家用电子血压计",
+      "sub": "上臂式 · 智能加压 · 双人记忆",
+      "catId": "c3",
+      "price": 299,
+      "marketPrice": 399,
+      "stock": 65,
+      "sales": 310,
+      "img": "/images/p5.jpg",
+      "cost": 215.28,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "device",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "50只/盒（蓝色）",
+          "price": 29.9,
+          "stock": 294,
+          "batches": [
+            {
+              "id": "b15",
+              "batchNo": "HY2616",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 294,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        },
+        {
+          "name": "50只×3盒",
+          "price": 82,
+          "stock": 200,
+          "batches": [
+            {
+              "id": "b16",
+              "batchNo": "HY2617",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 200,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "三层无纺布结构，细菌过滤效率≥95%。",
+        "独立包装，外出携带方便，开封后请尽快使用。",
+        "一次性使用，佩戴时压紧鼻夹，潮湿或污染后及时更换。"
+      ],
+      "params": [
+        [
+          "执行标准",
+          "YY 0469-2011"
+        ],
+        [
+          "材质",
+          "无纺布三层"
+        ],
+        [
+          "佩戴方式",
+          "耳挂式"
+        ]
+      ],
+      "tags": [
+        "爆款",
+        "医疗器械注册"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p6",
+      "name": "医用外科口罩",
+      "sub": "50只/盒 · 三层过滤 · 独立包装",
+      "catId": "c3",
+      "price": 29.9,
+      "marketPrice": 45,
+      "stock": 494,
+      "sales": 3206,
+      "img": "/images/p6.jpg",
+      "cost": 21.53,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "device",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "L码 54片/包",
+          "price": 129,
+          "stock": 80,
+          "batches": [
+            {
+              "id": "b17",
+              "batchNo": "HY2618",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 80,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        },
+        {
+          "name": "XL码 48片/包",
+          "price": 129,
+          "stock": 40,
+          "batches": [
+            {
+              "id": "b18",
+              "batchNo": "HY2619",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 40,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "3D立体剪裁贴合腿型，活动时不侧漏。",
+        "高分子芯体快速锁水，整夜干爽不闷红。",
+        "尿湿指示条变蓝即需更换，建议2–3小时更换一次。"
+      ],
+      "params": [
+        [
+          "适用体重",
+          "L码 9–14kg"
+        ],
+        [
+          "芯体",
+          "高分子吸水树脂"
+        ],
+        [
+          "表层",
+          "弱酸性无纺布"
+        ]
+      ],
+      "tags": [
+        "母婴专用",
+        "弱酸性表层"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p7",
+      "name": "婴儿纸尿裤",
+      "sub": "L码 54片 · 超薄透气 · 干爽一整晚",
+      "catId": "c4",
+      "price": 129,
+      "marketPrice": 168,
+      "stock": 120,
+      "sales": 760,
+      "img": "/images/p7.jpg",
+      "cost": 92.88,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "food",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "50g/支",
+          "price": 59,
+          "stock": 100,
+          "batches": [
+            {
+              "id": "b19",
+              "batchNo": "HY2620",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 100,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        },
+        {
+          "name": "50g×2支",
+          "price": 108,
+          "stock": 50,
+          "batches": [
+            {
+              "id": "b20",
+              "batchNo": "HY2621",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 50,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            },
+            {
+              "id": "b21",
+              "batchNo": "HY2622",
+              "prodDate": "2024-11-22",
+              "expireDate": "2026-11-12",
+              "qty": 20,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "添加角鲨烷与神经酰胺，秋冬干燥季节锁水保湿。",
+        "质地轻盈不油腻，面部与身体均可使用。",
+        "首次使用建议在耳后小面积试用，无不适后再大面积涂抹。"
+      ],
+      "params": [
+        [
+          "净含量",
+          "50g"
+        ],
+        [
+          "适用人群",
+          "婴幼儿"
+        ],
+        [
+          "保质期",
+          "36个月"
+        ]
+      ],
+      "tags": [
+        "无香精",
+        "敏感肌适用"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p8",
+      "name": "婴儿润肤霜",
+      "sub": "50g · 温和保湿 · 面部全身可用",
+      "catId": "c4",
+      "price": 59,
+      "marketPrice": 79,
+      "stock": 150,
+      "sales": 540,
+      "img": "/images/p8.jpg",
+      "cost": 42.48,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "food",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "100g/支（薄荷味）",
+          "price": 32.9,
+          "stock": 150,
+          "batches": [
+            {
+              "id": "b22",
+              "batchNo": "HY2623",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 150,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        },
+        {
+          "name": "100g×3支",
+          "price": 89,
+          "stock": 50,
+          "batches": [
+            {
+              "id": "b23",
+              "batchNo": "HY2624",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 50,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "益生菌发酵配方，帮助平衡口腔菌群，减少异味。",
+        "低泡温和，早晚各一次，每次刷牙不少于2分钟。",
+        "6岁以下儿童请在成人指导下使用豌豆大小用量。"
+      ],
+      "params": [
+        [
+          "净含量",
+          "100g"
+        ],
+        [
+          "含氟量",
+          "0.1%"
+        ],
+        [
+          "适用人群",
+          "成人及6岁以上儿童"
+        ]
+      ],
+      "tags": [
+        "清新口气",
+        "低泡配方"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p9",
+      "name": "益生菌牙膏",
+      "sub": "100g · 清新口气 · 温和不刺激",
+      "catId": "c5",
+      "price": 32.9,
+      "marketPrice": 45,
+      "stock": 200,
+      "sales": 890,
+      "img": "/images/p9.jpg",
+      "cost": 23.69,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "cosmetic",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "500ml/瓶（清香型）",
+          "price": 25.9,
+          "stock": 160,
+          "batches": [
+            {
+              "id": "b24",
+              "batchNo": "HY2625",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 160,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        },
+        {
+          "name": "500ml×2瓶",
+          "price": 46,
+          "stock": 80,
+          "batches": [
+            {
+              "id": "b25",
+              "batchNo": "HY2626",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 80,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "按压即出绵密泡沫，免揉搓起泡，洗手更省水。",
+        "含保湿成分，频繁洗手也不易干裂。",
+        "取适量泡沫搓洗双手20秒以上，清水冲净即可。"
+      ],
+      "params": [
+        [
+          "净含量",
+          "500ml"
+        ],
+        [
+          "抑菌成分",
+          "植物提取物"
+        ],
+        [
+          "保质期",
+          "24个月"
+        ]
+      ],
+      "tags": [
+        "抑菌率99.9%",
+        "泵头设计"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p10",
+      "name": "泡沫洗手液",
+      "sub": "500ml · 抑菌洁净 · 温和不紧绷",
+      "catId": "c5",
+      "price": 25.9,
+      "marketPrice": 36,
+      "stock": 240,
+      "sales": 1100,
+      "img": "/images/p10.jpg",
+      "cost": 18.65,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "cosmetic",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "500g/罐",
+          "price": 69,
+          "stock": 60,
+          "batches": [
+            {
+              "id": "b26",
+              "batchNo": "HY2627",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 60,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        },
+        {
+          "name": "500g×2罐礼盒",
+          "price": 128,
+          "stock": 28,
+          "batches": [
+            {
+              "id": "b27",
+              "batchNo": "HY2628",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 28,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            },
+            {
+              "id": "b28",
+              "batchNo": "HY2629",
+              "prodDate": "2024-11-22",
+              "expireDate": "2026-11-12",
+              "qty": 20,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "色泽清亮、口感清甜，适合冲泡蜂蜜水或搭配早餐。",
+        "建议用40℃以下温水冲调，避免高温破坏活性成分。",
+        "自然成熟蜜低温下可能结晶，属正常现象。"
+      ],
+      "params": [
+        [
+          "净含量",
+          "500g"
+        ],
+        [
+          "蜜源",
+          "洋槐花"
+        ],
+        [
+          "产地",
+          "陕西"
+        ]
+      ],
+      "tags": [
+        "原蜜灌装",
+        "自然成熟"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p11",
+      "name": "洋槐蜂蜜",
+      "sub": "500g · 天然成熟蜜 · 无添加",
+      "catId": "c6",
+      "price": 69,
+      "marketPrice": 89,
+      "stock": 88,
+      "sales": 630,
+      "img": "/images/p11.jpg",
+      "cost": 49.68,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "food",
+      "coldChain": false,
+      "traceRequired": false
+    },
+    {
+      "status": "on",
+      "brand": "华阳严选",
+      "specs": [
+        {
+          "name": "250g/袋",
+          "price": 45,
+          "stock": 70,
+          "batches": [
+            {
+              "id": "b29",
+              "batchNo": "HY2630",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 70,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        },
+        {
+          "name": "250g×2袋",
+          "price": 82,
+          "stock": 40,
+          "batches": [
+            {
+              "id": "b30",
+              "batchNo": "HY2631",
+              "prodDate": "2026-08-09",
+              "expireDate": "2028-07-29",
+              "qty": 40,
+              "createdAt": "2026-11-07T03:15:52.139Z"
+            }
+          ]
+        }
+      ],
+      "detail": [
+        "颗粒饱满、色泽自然，干嚼、泡水、煲汤皆宜。",
+        "每日10–15粒为宜，泡水后可将果肉一并食用。",
+        "开袋后建议密封冷藏，避免受潮。"
+      ],
+      "params": [
+        [
+          "净含量",
+          "250g"
+        ],
+        [
+          "产地",
+          "宁夏中宁"
+        ],
+        [
+          "等级",
+          "特级"
+        ]
+      ],
+      "tags": [
+        "头茬果",
+        "自然晾晒"
+      ],
+      "createdAt": "2026-11-17T03:15:52.138Z",
+      "id": "p12",
+      "name": "宁夏枸杞",
+      "sub": "250g · 头茬大果 · 颗粒饱满",
+      "catId": "c6",
+      "price": 45,
+      "marketPrice": 62,
+      "stock": 110,
+      "sales": 720,
+      "img": "/images/p12.jpg",
+      "cost": 32.4,
+      "costUpdatedAt": null,
+      "erpCode": "",
+      "scope": "food",
+      "coldChain": false,
+      "traceRequired": false
+    }
+  ],
+  "users": [
+    {
+      "id": "u1",
+      "phone": "13800000000",
+      "name": "平台管理员",
+      "pwd": "1a956d00e0fe68460af89805e88f59c134e3e52587de69134d34475c1b34871b",
+      "role": "admin",
+      "points": 0,
+      "createdAt": "2026-08-09T03:15:52.14Z",
+      "fund": 0,
+      "bindings": {},
+      "perms": null,
+      "erpCode": ""
+    },
+    {
+      "id": "u2",
+      "phone": "13900000001",
+      "name": "陈先生",
+      "pwd": "ad4cab0563078e1ec47eb123cfe71d8761296c8360d58bd980448283b0dc968c",
+      "role": "user",
+      "points": 2035,
+      "createdAt": "2026-10-08T03:15:52.14Z",
+      "salesId": "u4",
+      "company": "湛江华阳诊所",
+      "licenseNo": "粤PDY00001",
+      "licenseExpiry": "2027-06-05",
+      "region": "广东省 湛江市 赤坎区",
+      "detail": "海田路 88 号华阳大厦 6 楼",
+      "monthlyEnabled": true,
+      "creditLimit": 5000,
+      "creditDays": 30,
+      "fund": 0,
+      "bindings": {},
+      "erpCode": "",
+      "qualStatus": "approved",
+      "qualLegacy": true,
+      "scopes": [
+        "drug",
+        "device",
+        "food",
+        "cosmetic"
+      ],
+      "lat": 21.2707,
+      "lng": 110.3656,
+      "geoSrc": "region",
+      "geoAt": "2026-12-07T03:15:52.28Z",
+      "geoLabel": "赤坎中心（区级估算）"
+    },
+    {
+      "id": "u3",
+      "phone": "13700000002",
+      "name": "李女士",
+      "pwd": "ad4cab0563078e1ec47eb123cfe71d8761296c8360d58bd980448283b0dc968c",
+      "role": "user",
+      "points": 680,
+      "createdAt": "2026-11-22T03:15:52.14Z",
+      "salesId": "u4",
+      "company": "霞山惠民药房",
+      "licenseNo": "粤DA00002",
+      "licenseExpiry": "2027-03-07",
+      "region": "广东省 湛江市 霞山区",
+      "detail": "人民大道南 12 号 3 栋 502",
+      "monthlyEnabled": true,
+      "creditLimit": 8000,
+      "creditDays": 30,
+      "fund": 0,
+      "bindings": {},
+      "erpCode": "",
+      "qualStatus": "approved",
+      "qualLegacy": true,
+      "scopes": [
+        "drug",
+        "device",
+        "food",
+        "cosmetic"
+      ],
+      "lat": 21.1917,
+      "lng": 110.4025,
+      "geoSrc": "region",
+      "geoAt": "2026-12-07T03:15:52.28Z",
+      "geoLabel": "霞山中心（区级估算）"
+    },
+    {
+      "id": "u4",
+      "phone": "13600000004",
+      "name": "业务员小李",
+      "pwd": "ad4cab0563078e1ec47eb123cfe71d8761296c8360d58bd980448283b0dc968c",
+      "role": "sales",
+      "points": 0,
+      "salesCode": "S001",
+      "commissionRate": 3,
+      "region": "湛江市区",
+      "active": true,
+      "createdAt": "2026-10-23T03:15:52.14Z",
+      "fund": 0,
+      "bindings": {},
+      "erpCode": ""
+    },
+    {
+      "id": "u5",
+      "phone": "13900000005",
+      "name": "司机老王",
+      "pwd": "ad4cab0563078e1ec47eb123cfe71d8761296c8360d58bd980448283b0dc968c",
+      "role": "driver",
+      "points": 0,
+      "driverCode": "D001",
+      "vehicle": "粤G·D8972",
+      "active": true,
+      "createdAt": "2026-11-07T03:15:52.14Z",
+      "fund": 0,
+      "bindings": {},
+      "erpCode": ""
+    }
+  ],
+  "addresses": {
+    "u2": [
+      {
+        "id": "a1",
+        "name": "陈石生",
+        "phone": "13900000001",
+        "region": "广东省 湛江市 赤坎区",
+        "detail": "海田路 88 号华阳大厦 6 楼",
+        "isDefault": true
+      }
+    ],
+    "u3": [
+      {
+        "id": "a2",
+        "name": "李女士",
+        "phone": "13700000002",
+        "region": "广东省 湛江市 霞山区",
+        "detail": "人民大道南 12 号 3 栋 502",
+        "isDefault": true
+      }
+    ]
+  },
+  "coupons": [
+    {
+      "id": "cp1",
+      "name": "新人无门槛券",
+      "amount": 5,
+      "min": 0,
+      "total": 1000,
+      "used": 132,
+      "start": "2026-11-07T03:15:52.14Z",
+      "end": "2027-01-06T03:15:52.14Z"
+    },
+    {
+      "id": "cp2",
+      "name": "满99减10",
+      "amount": 10,
+      "min": 99,
+      "total": 800,
+      "used": 260,
+      "start": "2026-11-27T03:15:52.14Z",
+      "end": "2026-12-27T03:15:52.14Z"
+    },
+    {
+      "id": "cp3",
+      "name": "满199减25",
+      "amount": 25,
+      "min": 199,
+      "total": 500,
+      "used": 148,
+      "start": "2026-11-27T03:15:52.14Z",
+      "end": "2026-12-27T03:15:52.14Z"
+    },
+    {
+      "id": "cp4",
+      "name": "满299减45",
+      "amount": 45,
+      "min": 299,
+      "total": 300,
+      "used": 76,
+      "start": "2026-12-04T03:15:52.14Z",
+      "end": "2027-01-03T03:15:52.14Z"
+    }
+  ],
+  "carts": {
+    "u2": [
+      {
+        "productId": "p1",
+        "spec": "0.3g×20粒/盒",
+        "qty": 13,
+        "checked": true
+      },
+      {
+        "productId": "p6",
+        "spec": "50只/盒（蓝色）",
+        "qty": 3,
+        "checked": true
+      }
+    ]
+  },
+  "orders": [
+    {
+      "id": 19,
+      "orderNo": "HY2026120700019",
+      "userId": "u2",
+      "status": "pending",
+      "items": [
+        {
+          "productId": "p6",
+          "name": "医用外科口罩",
+          "spec": "50只/盒（蓝色）",
+          "price": 29.9,
+          "qty": 2,
+          "img": "/images/p6.jpg",
+          "basePrice": 29.9,
+          "cost": 21.53,
+          "tierLevel": "C",
+          "expiringBatchId": null,
+          "expiringDays": null,
+          "allocs": [
+            {
+              "batchId": "b15",
+              "batchNo": "HY2616",
+              "expireDate": "2028-07-29",
+              "qty": 2
+            }
+          ]
+        }
+      ],
+      "total": 59.8,
+      "freight": 8,
+      "discount": 0,
+      "pay": 67.8,
+      "fundUse": 0,
+      "cashDiscount": 0,
+      "pointsUsed": 0,
+      "pointsValue": 0,
+      "address": {
+        "id": "a1",
+        "name": "陈石生",
+        "phone": "13900000001",
+        "region": "广东省 湛江市 赤坎区",
+        "detail": "海田路 88 号华阳大厦 6 楼",
+        "isDefault": true
+      },
+      "remark": "",
+      "createdAt": "2026-12-07T03:33:46.975Z",
+      "paidAt": null,
+      "paymentMethod": "offline",
+      "offlineType": "transfer",
+      "payChannel": "offline",
+      "payChannelText": "线下转账",
+      "paymentStatus": "unpaid",
+      "settlementDueAt": null,
+      "salesId": "u4",
+      "salesName": "业务员小李",
+      "createdBy": "customer",
+      "express": null,
+      "timeline": [
+        {
+          "time": "2026-12-07T03:33:46.975Z",
+          "text": "提交线下转账订单，请在到账后点「我已转账」"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "orderNo": "HY2026120700018",
+      "userId": "u2",
+      "status": "paid",
+      "items": [
+        {
+          "productId": "p6",
+          "name": "医用外科口罩",
+          "spec": "50只/盒（蓝色）",
+          "price": 29.9,
+          "qty": 2,
+          "img": "/images/p6.jpg",
+          "basePrice": 29.9,
+          "cost": 21.53,
+          "tierLevel": "C",
+          "expiringBatchId": null,
+          "expiringDays": null,
+          "allocs": [
+            {
+              "batchId": "b15",
+              "batchNo": "HY2616",
+              "expireDate": "2028-07-29",
+              "qty": 2
+            }
+          ]
+        }
+      ],
+      "total": 59.8,
+      "freight": 8,
+      "discount": 0,
+      "pay": 67.8,
+      "fundUse": 0,
+      "cashDiscount": 0,
+      "pointsUsed": 0,
+      "pointsValue": 0,
+      "address": {
+        "id": "a1",
+        "name": "陈石生",
+        "phone": "13900000001",
+        "region": "广东省 湛江市 赤坎区",
+        "detail": "海田路 88 号华阳大厦 6 楼",
+        "isDefault": true
+      },
+      "remark": "",
+      "createdAt": "2026-12-07T03:29:30.209Z",
+      "paidAt": "2026-12-07T03:30:54.766Z",
+      "paymentMethod": "offline",
+      "offlineType": "transfer",
+      "payChannel": "offline",
+      "payChannelText": "线下转账",
+      "paymentStatus": "paid",
+      "settlementDueAt": null,
+      "salesId": "u4",
+      "salesName": "业务员小李",
+      "createdBy": "customer",
+      "express": null,
+      "timeline": [
+        {
+          "time": "2026-12-07T03:29:30.209Z",
+          "text": "提交线下转账订单，请在到账后点「我已转账」"
+        },
+        {
+          "time": "2026-12-07T03:30:44.141Z",
+          "text": "客户标记已转账，等待财务确认到账"
+        },
+        {
+          "time": "2026-12-07T03:30:54.766Z",
+          "text": "线下收款已确认：转账 67.80 元 · 经办 平台管理员"
+        }
+      ],
+      "claimAt": "2026-12-07T03:30:44.141Z",
+      "offlinePaidAt": "2026-12-07T03:30:54.766Z",
+      "offlinePaidAmount": 67.8,
+      "offlinePayMethod": "转账",
+      "pointsAwarded": true,
+      "rebateGranted": true,
+      "repurchaseGranted": true
+    },
+    {
+      "id": 17,
+      "orderNo": "HY2026120700017",
+      "userId": "u2",
+      "status": "paid",
+      "items": [
+        {
+          "productId": "p6",
+          "name": "医用外科口罩",
+          "spec": "50只/盒（蓝色）",
+          "price": 29.9,
+          "qty": 2,
+          "img": "/images/p6.jpg",
+          "basePrice": 29.9,
+          "cost": 21.53,
+          "tierLevel": "C",
+          "expiringBatchId": null,
+          "expiringDays": null,
+          "allocs": [
+            {
+              "batchId": "b15",
+              "batchNo": "HY2616",
+              "expireDate": "2028-07-29",
+              "qty": 2
+            }
+          ]
+        }
+      ],
+      "total": 59.8,
+      "freight": 8,
+      "discount": 0,
+      "pay": 67.8,
+      "fundUse": 0,
+      "cashDiscount": 0,
+      "pointsUsed": 0,
+      "pointsValue": 0,
+      "address": {
+        "id": "a1",
+        "name": "陈石生",
+        "phone": "13900000001",
+        "region": "广东省 湛江市 赤坎区",
+        "detail": "海田路 88 号华阳大厦 6 楼",
+        "isDefault": true
+      },
+      "remark": "",
+      "createdAt": "2026-12-07T03:26:35.529Z",
+      "paidAt": "2026-12-07T03:26:52.938Z",
+      "paymentMethod": "offline",
+      "offlineType": "transfer",
+      "payChannel": "offline",
+      "payChannelText": "线下转账",
+      "paymentStatus": "paid",
+      "settlementDueAt": null,
+      "salesId": "u4",
+      "salesName": "业务员小李",
+      "createdBy": "customer",
+      "express": null,
+      "timeline": [
+        {
+          "time": "2026-12-07T03:26:35.529Z",
+          "text": "提交线下转账订单，请在到账后点「我已转账」"
+        },
+        {
+          "time": "2026-12-07T03:26:41.960Z",
+          "text": "客户标记已转账，等待财务确认到账"
+        },
+        {
+          "time": "2026-12-07T03:26:52.938Z",
+          "text": "线下收款已确认：转账 67.80 元 · 经办 平台管理员"
+        }
+      ],
+      "claimAt": "2026-12-07T03:26:41.960Z",
+      "offlinePaidAt": "2026-12-07T03:26:52.938Z",
+      "offlinePaidAmount": 67.8,
+      "offlinePayMethod": "转账",
+      "pointsAwarded": true,
+      "rebateGranted": true,
+      "repurchaseGranted": true
+    },
+    {
+      "id": 15,
+      "orderNo": "HY2026120700015",
+      "userId": "u2",
+      "status": "shipped",
+      "items": [
+        {
+          "productId": "p1",
+          "name": "布洛芬缓释胶囊",
+          "spec": "0.3g×20粒/盒",
+          "price": 19.9,
+          "qty": 1,
+          "img": "/images/p1.jpg",
+          "basePrice": 19.9,
+          "cost": 14.33,
+          "tierLevel": "C",
+          "expiringBatchId": null,
+          "expiringDays": null,
+          "allocs": [
+            {
+              "batchId": "b1",
+              "batchNo": "HY2602",
+              "expireDate": "2028-07-29",
+              "qty": 1
+            }
+          ]
+        }
+      ],
+      "total": 19.9,
+      "freight": 8,
+      "discount": 0,
+      "pay": 27.9,
+      "fundUse": 0,
+      "cashDiscount": 0,
+      "pointsUsed": 0,
+      "pointsValue": 0,
+      "address": {
+        "id": "a1",
+        "name": "陈石生",
+        "phone": "13900000001",
+        "region": "广东省 湛江市 赤坎区",
+        "detail": "海田路 88 号华阳大厦 6 楼",
+        "isDefault": true
+      },
+      "remark": "",
+      "createdAt": "2026-10-08T03:26:01.012Z",
+      "paidAt": "2026-12-07T03:16:06.146Z",
+      "paymentMethod": "offline",
+      "offlineType": "cod",
+      "payChannel": "offline",
+      "payChannelText": "货到付款",
+      "paymentStatus": "paid",
+      "settlementDueAt": null,
+      "salesId": "u4",
+      "salesName": "业务员小李",
+      "createdBy": "customer",
+      "express": {
+        "company": "自营配送",
+        "no": "HY002"
+      },
+      "timeline": [
+        {
+          "time": "2026-12-07T03:16:06.045Z",
+          "text": "提交货到付款订单，签收时由司机收款"
+        },
+        {
+          "time": "2026-12-07T03:16:06.085Z",
+          "text": "已发货：自营配送 HY002"
+        },
+        {
+          "time": "2026-12-07T03:16:06.146Z",
+          "text": "线下收款已确认：现金 27.90 元 · 经办 平台管理员"
+        }
+      ],
+      "offlinePaidAt": "2026-12-07T03:16:06.146Z",
+      "offlinePaidAmount": 27.9,
+      "offlinePayMethod": "现金",
+      "pointsAwarded": true,
+      "rebateGranted": true,
+      "repurchaseGranted": true
+    },
+    {
+      "id": 14,
+      "orderNo": "HY2026120700014",
+      "userId": "u2",
+      "status": "shipped",
+      "items": [
+        {
+          "productId": "p1",
+          "name": "布洛芬缓释胶囊",
+          "spec": "0.3g×20粒/盒",
+          "price": 19.9,
+          "qty": 2,
+          "img": "/images/p1.jpg",
+          "basePrice": 19.9,
+          "cost": 14.33,
+          "tierLevel": "C",
+          "expiringBatchId": null,
+          "expiringDays": null,
+          "allocs": [
+            {
+              "batchId": "b1",
+              "batchNo": "HY2602",
+              "expireDate": "2028-07-29",
+              "qty": 2
+            }
+          ]
+        }
+      ],
+      "total": 39.8,
+      "freight": 8,
+      "discount": 0,
+      "pay": 47.8,
+      "fundUse": 0,
+      "cashDiscount": 0,
+      "pointsUsed": 0,
+      "pointsValue": 0,
+      "address": {
+        "id": "a1",
+        "name": "陈石生",
+        "phone": "13900000001",
+        "region": "广东省 湛江市 赤坎区",
+        "detail": "海田路 88 号华阳大厦 6 楼",
+        "isDefault": true
+      },
+      "remark": "",
+      "createdAt": "2026-09-08T03:26:01.026Z",
+      "paidAt": "2026-12-07T03:16:05.908Z",
+      "paymentMethod": "offline",
+      "offlineType": "transfer",
+      "payChannel": "offline",
+      "payChannelText": "线下转账",
+      "paymentStatus": "paid",
+      "settlementDueAt": null,
+      "salesId": "u4",
+      "salesName": "业务员小李",
+      "createdBy": "customer",
+      "express": {
+        "company": "自营配送",
+        "no": "HY001"
+      },
+      "timeline": [
+        {
+          "time": "2026-12-07T03:16:05.774Z",
+          "text": "提交线下转账订单，请在到账后点「我已转账」"
+        },
+        {
+          "time": "2026-12-07T03:16:05.862Z",
+          "text": "客户标记已转账，等待财务确认到账"
+        },
+        {
+          "time": "2026-12-07T03:16:05.908Z",
+          "text": "线下收款已确认：转账 47.80 元（农行流水 123） · 经办 平台管理员"
+        },
+        {
+          "time": "2026-12-07T03:16:05.982Z",
+          "text": "已发货：自营配送 HY001"
+        }
+      ],
+      "claimAt": "2026-12-07T03:16:05.862Z",
+      "offlinePaidAt": "2026-12-07T03:16:05.908Z",
+      "offlinePaidAmount": 47.8,
+      "offlinePayMethod": "转账",
+      "pointsAwarded": true,
+      "rebateGranted": true,
+      "repurchaseGranted": true
+    },
+    {
+      "id": 13,
+      "orderNo": "HY202612071013",
+      "userId": "u2",
+      "status": "paid",
+      "items": [
+        {
+          "productId": "p1",
+          "name": "布洛芬缓释胶囊",
+          "spec": "0.3g×20粒/盒",
+          "price": 19.9,
+          "qty": 2,
+          "img": "/images/p1.jpg"
+        },
+        {
+          "productId": "p11",
+          "name": "洋槐蜂蜜",
+          "spec": "500g/罐",
+          "price": 69,
+          "qty": 1,
+          "img": "/images/p11.jpg"
+        }
+      ],
+      "total": 108.8,
+      "freight": 0,
+      "discount": 0,
+      "pay": 108.8,
+      "address": {
+        "id": "a1",
+        "name": "陈石生",
+        "phone": "13900000001",
+        "region": "广东省 湛江市 赤坎区",
+        "detail": "海田路 88 号华阳大厦 6 楼",
+        "isDefault": true
+      },
+      "remark": "客户急要，请优先发货",
+      "createdAt": "2026-08-09T03:26:01.027Z",
+      "paidAt": "2026-12-07T03:15:52.141Z",
+      "paymentMethod": "online",
+      "paymentStatus": "paid",
+      "express": null,
+      "timeline": [
+        {
+          "time": "2026-12-07T03:15:52.141Z",
+          "text": "订单提交成功"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "orderNo": "HY202612071009",
+      "userId": "u2",
+      "status": "completed",
+      "items": [
+        {
+          "productId": "p6",
+          "name": "医用外科口罩",
+          "spec": "50只/盒（蓝色）",
+          "price": 29.9,
+          "qty": 3,
+          "img": "/images/p6.jpg"
+        },
+        {
+          "productId": "p10",
+          "name": "泡沫洗手液",
+          "spec": "500ml/瓶（清香型）",
+          "price": 25.9,
+          "qty": 1,
+          "img": "/images/p10.jpg"
+        }
+      ],
+      "total": 115.6,
+      "freight": 0,
+      "discount": 10,
+      "pay": 105.6,
+      "address": {
+        "id": "a1",
+        "name": "陈石生",
+        "phone": "13900000001",
+        "region": "广东省 湛江市 赤坎区",
+        "detail": "海田路 88 号华阳大厦 6 楼",
+        "isDefault": true
+      },
+      "remark": "",
+      "createdAt": "2026-12-01T03:15:52.141Z",
+      "paidAt": "2026-12-01T03:15:52.141Z",
+      "paymentMethod": "online",
+      "paymentStatus": "paid",
+      "express": null,
+      "timeline": [
+        {
+          "time": "2026-12-01T03:15:52.141Z",
+          "text": "订单提交成功"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "orderNo": "HY202612071010",
+      "userId": "u3",
+      "status": "shipped",
+      "items": [
+        {
+          "productId": "p4",
+          "name": "乳清蛋白粉",
+          "spec": "750g/罐（香草味）",
+          "price": 268,
+          "qty": 1,
+          "img": "/images/p4.jpg"
+        },
+        {
+          "productId": "p12",
+          "name": "宁夏枸杞",
+          "spec": "250g/袋",
+          "price": 45,
+          "qty": 1,
+          "img": "/images/p12.jpg"
+        }
+      ],
+      "total": 313,
+      "freight": 0,
+      "discount": 0,
+      "pay": 313,
+      "address": {
+        "id": "a2",
+        "name": "李女士",
+        "phone": "13700000002",
+        "region": "广东省 湛江市 霞山区",
+        "detail": "人民大道南 12 号 3 栋 502",
+        "isDefault": true
+      },
+      "remark": "",
+      "createdAt": "2026-12-05T03:15:52.141Z",
+      "paidAt": "2026-12-05T03:15:52.141Z",
+      "paymentMethod": "online",
+      "paymentStatus": "paid",
+      "express": {
+        "company": "顺丰速运",
+        "no": "SF1234567890123"
+      },
+      "timeline": [
+        {
+          "time": "2026-12-05T03:15:52.141Z",
+          "text": "订单提交成功"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "orderNo": "HY202612071011",
+      "userId": "u2",
+      "status": "paid",
+      "items": [
+        {
+          "productId": "p3",
+          "name": "维生素C泡腾片",
+          "spec": "1000mg×20片/管",
+          "price": 39,
+          "qty": 2,
+          "img": "/images/p3.jpg"
+        }
+      ],
+      "total": 78,
+      "freight": 8,
+      "discount": 0,
+      "pay": 86,
+      "address": {
+        "id": "a1",
+        "name": "陈石生",
+        "phone": "13900000001",
+        "region": "广东省 湛江市 赤坎区",
+        "detail": "海田路 88 号华阳大厦 6 楼",
+        "isDefault": true
+      },
+      "remark": "请在工作日下午送达",
+      "createdAt": "2026-12-06T03:15:52.141Z",
+      "paidAt": "2026-12-06T03:15:52.141Z",
+      "paymentMethod": "online",
+      "paymentStatus": "paid",
+      "express": null,
+      "timeline": [
+        {
+          "time": "2026-12-06T03:15:52.141Z",
+          "text": "订单提交成功"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "orderNo": "HY202612071012",
+      "userId": "u3",
+      "status": "pending",
+      "items": [
+        {
+          "productId": "p7",
+          "name": "婴儿纸尿裤",
+          "spec": "L码 54片/包",
+          "price": 129,
+          "qty": 1,
+          "img": "/images/p7.jpg"
+        },
+        {
+          "productId": "p8",
+          "name": "婴儿润肤霜",
+          "spec": "50g/支",
+          "price": 59,
+          "qty": 1,
+          "img": "/images/p8.jpg"
+        }
+      ],
+      "total": 188,
+      "freight": 0,
+      "discount": 0,
+      "pay": 188,
+      "address": {
+        "id": "a2",
+        "name": "李女士",
+        "phone": "13700000002",
+        "region": "广东省 湛江市 霞山区",
+        "detail": "人民大道南 12 号 3 栋 502",
+        "isDefault": true
+      },
+      "remark": "",
+      "createdAt": "2026-12-07T03:15:52.142Z",
+      "paidAt": null,
+      "paymentMethod": "online",
+      "paymentStatus": "unpaid",
+      "express": null,
+      "timeline": [
+        {
+          "time": "2026-12-07T03:15:52.142Z",
+          "text": "订单提交成功"
+        }
+      ]
+    }
+  ],
+  "visits": [
+    {
+      "id": "v1",
+      "salesId": "u4",
+      "customerId": "u2",
+      "content": "回访诊所本月用量，确认下月补货计划",
+      "nextAt": "2026-12-09",
+      "createdAt": "2026-12-05T03:15:52.142Z"
+    },
+    {
+      "id": "v2",
+      "salesId": "u4",
+      "customerId": "u3",
+      "content": "收集药房首营资料，已提醒许可证到期换证",
+      "nextAt": "2026-12-12",
+      "createdAt": "2026-12-06T03:15:52.142Z"
+    }
+  ],
+  "userCoupons": {
+    "u2": [
+      {
+        "couponId": "cp1",
+        "status": "unused"
+      },
+      {
+        "couponId": "cp2",
+        "status": "unused"
+      }
+    ],
+    "u3": [
+      {
+        "couponId": "cp3",
+        "status": "unused"
+      }
+    ]
+  },
+  "seq": {
+    "order": 20,
+    "sales": 1,
+    "visit": 2
+  },
+  "losses": [],
+  "photos": {},
+  "schedules": [],
+  "promotions": {
+    "rebate": {
+      "enabled": true,
+      "maxRatio": 0.3,
+      "rules": [
+        {
+          "min": 299,
+          "back": 30
+        },
+        {
+          "min": 699,
+          "back": 80
+        },
+        {
+          "min": 1499,
+          "back": 180
+        }
+      ]
+    },
+    "gifts": {
+      "enabled": true,
+      "rules": [
+        {
+          "min": 199,
+          "productId": "p6",
+          "spec": "50只/盒（蓝色）",
+          "qty": 1
+        }
+      ]
+    },
+    "expiring": {
+      "enabled": true,
+      "days": 90,
+      "discount": 0.65
+    },
+    "cashDiscount": {
+      "enabled": true,
+      "rate": 0.008
+    },
+    "repurchase": {
+      "enabled": true,
+      "days": 7,
+      "amount": 5,
+      "min": 99
+    },
+    "points": {
+      "earn": 3,
+      "redeem": 1
+    }
+  },
+  "bundles": [
+    {
+      "id": "bd1",
+      "name": "诊所感冒常备包",
+      "desc": "布洛芬×2 + 感冒灵×3 + 口罩×1",
+      "items": [
+        {
+          "productId": "p1",
+          "name": "布洛芬缓释胶囊",
+          "spec": "0.3g×20粒/盒",
+          "qty": 2
+        },
+        {
+          "productId": "p2",
+          "name": "感冒灵颗粒",
+          "spec": "10g×9袋/盒",
+          "qty": 3
+        },
+        {
+          "productId": "p6",
+          "name": "医用外科口罩",
+          "spec": "50只/盒（蓝色）",
+          "qty": 1
+        }
+      ],
+      "price": 109,
+      "status": "on",
+      "createdAt": "2026-12-07T03:15:52.146Z"
+    },
+    {
+      "id": "bd2",
+      "name": "家庭健康三件套",
+      "desc": "维C泡腾片 + 医用口罩 + 婴儿润肤霜",
+      "items": [
+        {
+          "productId": "p3",
+          "name": "维生素C泡腾片",
+          "spec": "1000mg×20片/管",
+          "qty": 1
+        },
+        {
+          "productId": "p6",
+          "name": "医用外科口罩",
+          "spec": "50只/盒（蓝色）",
+          "qty": 1
+        },
+        {
+          "productId": "p8",
+          "name": "婴儿润肤霜",
+          "spec": "50g/支",
+          "qty": 1
+        }
+      ],
+      "price": 118,
+      "status": "on",
+      "createdAt": "2026-12-07T03:15:52.146Z"
+    }
+  ],
+  "fundLogs": [],
+  "payConfig": {
+    "wechat": {
+      "appId": "",
+      "appSecret": "",
+      "mchId": ""
+    },
+    "alipay": {
+      "appId": "",
+      "appSecret": ""
+    },
+    "mode": "mock",
+    "rechargeEnabled": true,
+    "rechargeMax": 50000,
+    "showMock": true
+  },
+  "pointsLogs": [
+    {
+      "id": "pmxcpqn5adto",
+      "userId": "u2",
+      "amount": 203,
+      "type": "earn",
+      "balance": 2035,
+      "note": "订单积分（HY2026120700018）",
+      "orderId": 18,
+      "time": "2026-12-07T03:30:54.766Z"
+    },
+    {
+      "id": "pmxcplgjuowq",
+      "userId": "u2",
+      "amount": 203,
+      "type": "earn",
+      "balance": 1832,
+      "note": "订单积分（HY2026120700017）",
+      "orderId": 17,
+      "time": "2026-12-07T03:26:52.938Z"
+    },
+    {
+      "id": "pmxcpen3458x",
+      "userId": "u2",
+      "amount": 203,
+      "type": "earn",
+      "balance": 1629,
+      "note": "订单积分（HY2026120700016）",
+      "orderId": 16,
+      "time": "2026-12-07T03:21:34.816Z"
+    },
+    {
+      "id": "pmxcp7lhe9k5",
+      "userId": "u2",
+      "amount": 83,
+      "type": "earn",
+      "balance": 1426,
+      "note": "订单积分（HY2026120700015）",
+      "orderId": 15,
+      "time": "2026-12-07T03:16:06.146Z"
+    },
+    {
+      "id": "pmxcp7las54z",
+      "userId": "u2",
+      "amount": 143,
+      "type": "earn",
+      "balance": 1343,
+      "note": "订单积分（HY2026120700014）",
+      "orderId": 14,
+      "time": "2026-12-07T03:16:05.908Z"
+    }
+  ],
+  "recharges": [],
+  "auditLogs": [
+    {
+      "id": "logmxjs3rk9y9t7",
+      "time": "2026-12-12T02:11:29.481Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "settings.update",
+      "detail": "更新店铺设置"
+    },
+    {
+      "id": "logmxjs3rh3r3gh",
+      "time": "2026-12-12T02:11:29.367Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxjry9z2zqpe",
+      "time": "2026-12-12T02:07:13.406Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "settings.update",
+      "detail": "更新店铺设置"
+    },
+    {
+      "id": "logmxjry9s1zxaa",
+      "time": "2026-12-12T02:07:13.153Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxiprznhq8l1",
+      "time": "2026-12-11T08:18:34.685Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxioterne9k1",
+      "time": "2026-12-11T07:51:41.315Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxioqpfca51k",
+      "time": "2026-12-11T07:49:35.160Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxiop67fv8ug",
+      "time": "2026-12-11T07:48:23.595Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxiomqincepb",
+      "time": "2026-12-11T07:46:29.951Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxfrh3b34yoh",
+      "time": "2026-12-09T06:42:46.911Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxfrg0od5br2",
+      "time": "2026-12-09T06:41:56.845Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxehxto32jf4",
+      "time": "2026-12-08T09:28:05.235Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxehuuyadky8",
+      "time": "2026-12-08T09:25:46.930Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxehsgfc052m",
+      "time": "2026-12-08T09:23:54.792Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxehq8n9r976",
+      "time": "2026-12-08T09:22:11.397Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxehog6gurtr",
+      "time": "2026-12-08T09:20:47.848Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxcpu6tkvfox",
+      "time": "2026-12-07T03:33:40.232Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxcpsijlfg35",
+      "time": "2026-12-07T03:32:22.113Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxcpqn5a2gcm",
+      "time": "2026-12-07T03:30:54.766Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "order.receive",
+      "detail": "订单 HY2026120700018 确认线下收款 67.80 元"
+    },
+    {
+      "id": "logmxcpooq5t23y",
+      "time": "2026-12-07T03:29:23.501Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxcplgjuoj8r",
+      "time": "2026-12-07T03:26:52.938Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "order.receive",
+      "detail": "订单 HY2026120700017 确认线下收款 67.80 元"
+    },
+    {
+      "id": "logmxcpkybkynav",
+      "time": "2026-12-07T03:26:29.312Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxcpkqbiezgo",
+      "time": "2026-12-07T03:26:18.942Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxcpen358k3k",
+      "time": "2026-12-07T03:21:34.817Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "order.receive",
+      "detail": "订单 HY2026120700016 确认线下收款 67.70 元"
+    },
+    {
+      "id": "logmxcpdmscl9bn",
+      "time": "2026-12-07T03:20:47.772Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxcpc8nqd0pn",
+      "time": "2026-12-07T03:19:42.806Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxcpbto93szh",
+      "time": "2026-12-07T03:19:23.385Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxcp8s39fn76",
+      "time": "2026-12-07T03:17:01.365Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    },
+    {
+      "id": "logmxcp7lhe0uiy",
+      "time": "2026-12-07T03:16:06.146Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "order.receive",
+      "detail": "订单 HY2026120700015 确认线下收款 27.90 元"
+    },
+    {
+      "id": "logmxcp7lfps5x7",
+      "time": "2026-12-07T03:16:06.085Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "order.ship",
+      "detail": "订单 HY2026120700015 发货（自营配送 HY002）"
+    },
+    {
+      "id": "logmxcp7lcuy5ep",
+      "time": "2026-12-07T03:16:05.982Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "order.ship",
+      "detail": "订单 HY2026120700014 发货（自营配送 HY001）"
+    },
+    {
+      "id": "logmxcp7latt7mg",
+      "time": "2026-12-07T03:16:05.909Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "order.receive",
+      "detail": "订单 HY2026120700014 确认线下收款 47.80 元"
+    },
+    {
+      "id": "logmxcp7l5n4g76",
+      "time": "2026-12-07T03:16:05.723Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "settings.update",
+      "detail": "更新店铺设置"
+    },
+    {
+      "id": "logmxcp7l466mx7",
+      "time": "2026-12-07T03:16:05.67Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "settings.update",
+      "detail": "更新店铺设置"
+    },
+    {
+      "id": "logmxcp7l1p5wbv",
+      "time": "2026-12-07T03:16:05.581Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "settings.update",
+      "detail": "更新店铺设置"
+    },
+    {
+      "id": "logmxcp7kyo1v2l",
+      "time": "2026-12-07T03:16:05.472Z",
+      "userId": "u1",
+      "userName": "平台管理员",
+      "action": "auth.login",
+      "detail": "平台管理员 登录后台"
+    }
+  ],
+  "integration": {
+    "key": "ede883b7fc71a7fe2413ea9e1ddb447a",
+    "createdAt": "2026-12-07T03:15:52.221Z",
+    "lastSync": {},
+    "log": []
+  },
+  "messages": [],
+  "smsOutbox": [],
+  "returns": [],
+  "invoices": [],
+  "reconBills": [],
+  "refunds": [],
+  "stocktakes": [],
+  "transfers": [],
+  "subscriptions": [],
+  "commSettlements": [],
+  "salesTargets": [],
+  "qualDocs": [],
+  "dunningLogs": [],
+  "purchaseOrders": [],
+  "competitorPrices": [],
+  "creditReminders": [],
+  "slaClaims": [],
+  "notifyLogs": []
+}
