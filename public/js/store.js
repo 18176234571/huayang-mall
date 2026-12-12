@@ -345,21 +345,24 @@ function renderProduct(p, related) {
       </div>
       <div class="meta-row"><span>累计销量 ${p.sales} 件</span>${stockChip(p.stock)}<span class="chip">发货地 广东湛江</span>${p.coldChain ? '<span class="chip line">冷链配送</span>' : ''}${p.traceRequired ? '<span class="chip line">批号可追溯</span>' : ''}</div>
       ${saleScopeText(p) ? `<div class="scope-note">📍 销售限制：${esc(saleScopeText(p))}，下单时按收货地址与客户类型校验</div>` : ''}
+      ${p.status !== 'on' ? '<div class="scope-note" style="background:#fff4e5;border-color:#f0d3a8;color:#a35a12">⚠️ 该商品已下架，暂不可购买，可先看规格或联系业务员补货</div>' : ''}
       <div class="sla-line">🚚 湛江市区每日 17:00 前下单，当日 20:00 前送达；辖县次日达，省内 2 天，省外 3 天</div>
       <div class="spec-block"><div class="label">选择规格</div><div class="spec-opts" id="specOpts">${specs}</div></div>
       <div class="spec-block"><div class="label">购买数量</div>
         <div class="qty"><button id="qMinus">−</button><span id="qNum">1</span><button id="qPlus">+</button></div>
       </div>
       <div class="buy-row">
-        ${p.stock > 0
-          ? '<button class="btn btn-ghost btn-lg" id="addCart">加入购物车</button><button class="btn btn-primary btn-lg" id="buyNow">立即购买</button>'
-          : '<button class="btn btn-primary btn-lg" id="notifyMe">暂时缺货，到货通知我</button>'}
+        ${p.status !== 'on'
+          ? '<button class="btn btn-primary btn-lg" id="offlineTip" disabled>该商品已下架</button>'
+          : (p.stock > 0
+            ? '<button class="btn btn-ghost btn-lg" id="addCart">加入购物车</button><button class="btn btn-primary btn-lg" id="buyNow">立即购买</button>'
+            : '<button class="btn btn-primary btn-lg" id="notifyMe">暂时缺货，到货通知我</button>')}
         <button class="btn btn-ghost btn-lg" id="sharePoster">分享海报</button>
       </div>
       <div class="assure"><span>正品保障</span><span>满 99 包邮</span><span>七天无理由</span><span>自营仓直发</span></div>
     </div>
   </div>
-  <div class="buy-bar" id="buyBar">
+  <div class="buy-bar" id="buyBar"${p.status !== 'on' ? ' style="display:none"' : ''}>
     <div class="bb-price"><small>¥</small><b id="bbPrice">${Number(p.price).toFixed(2)}</b></div>
     <button class="bb-cart" id="bbCart">加入购物车</button>
     <button class="btn btn-primary bb-buy" id="bbBuy">${p.stock > 0 ? '立即购买' : '到货通知'}</button>
