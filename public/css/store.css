@@ -637,3 +637,8 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
 .tags{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .tags .chip,.meta-row .chip{font-size:10.5px;line-height:16px;padding:0 6px;border-radius:4px;font-weight:500}
 .meta-row .chip{font-size:11px;line-height:18px;padding:0 7px;border-radius:5px}
+/* 套餐 / 领券：宽卡片自适应，手机上单列，避免横向溢出 */
+.grid-products.grid-wide{grid-template-columns:repeat(auto-fill,minmax(280px,1fr)) !important}
+@media (max-width:560px){
+  .grid-products.grid-wide{grid-template-columns:1fr !important}
+}

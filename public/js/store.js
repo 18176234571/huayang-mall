@@ -1261,7 +1261,7 @@ async function renderCoupons() {
   const { list } = await api('/api/coupons');
   return `
   <div class="section-head" style="margin-top:18px"><h2>领券中心<span class="sub">自营补贴，领取后下单立减</span></h2></div>
-  <div class="grid-products" style="grid-template-columns:repeat(2,1fr)">
+  <div class="grid-products grid-wide">
     ${list.map(c => `<div class="coupon">
       <div class="left"><small>立减</small><b>¥${c.amount}</b><small>满 ${c.min} 可用</small></div>
       <div class="right"><div><h4>${esc(c.name)}</h4><p>有效期至 ${new Date(c.end).toLocaleDateString('zh-CN')} · 剩余 ${Math.max(0, c.total - c.used)} 张</p></div>
@@ -1284,7 +1284,7 @@ async function renderBundles() {
   if (!list.length) return `<div class="empty card" style="margin-top:18px"><span class="ico">🎁</span>暂无在售套餐</div>`;
   return `
   <div class="section-head" style="margin-top:18px"><h2>组合套餐<span class="sub">常用搭配一次配齐，比单买更划算</span></h2></div>
-  <div class="grid-products" style="grid-template-columns:repeat(2,1fr)">
+  <div class="grid-products grid-wide">
     ${list.map(b => `<div class="card" style="padding:18px">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
         <div><h3 style="margin:0 0 6px">${esc(b.name)}</h3><p class="muted" style="font-size:12.5px;margin:0">${esc(b.desc || '')}</p></div>
