@@ -200,11 +200,16 @@ module.exports = function install(ctx) {
 
   function decorate(order) {
     if (!order || typeof order !== 'object') return order;
+    /* 到店自提没有配送环节，不参与当日达时效承诺与赔付 */
+    if (order.fulfillment === 'pickup') { order.sla = null; return order; }
     try { order.sla = promiseOf(order); } catch (e) { /* 兜底，不影响主流程 */ }
     return order;
   }
   ctx.HOOKS.decorateOrder = decorate;
-  ctx.HOOKS.orderSla = order => { try { return promiseOf(order); } catch (e) { return null; } };
+  ctx.HOOKS.orderSla = order => {
+    if (order && order.fulfillment === 'pickup') return null;
+    try { return promiseOf(order); } catch (e) { return null; }
+  };
 
   /* ---------------- 后台：时效看板 ---------------- */
   route('GET', '/api/admin/sla/board', (req, res, p, query) => {
@@ -471,6 +476,7 @@ module.exports = function install(ctx) {
       let changed = false;
       for (const o of (db.orders || [])) {
         if (o.status === 'cancelled' || o.slaCompensated) continue;
+        if (o.fulfillment === 'pickup') continue;
         if (new Date(o.paidAt || o.createdAt || 0).getTime() < since) continue;
         const sla = promiseOf(o, now);
         if (!sla.lateDeliver) continue;

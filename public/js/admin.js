@@ -59,6 +59,13 @@ const TITLES = {
 const STATUS_TEXT = { pending: '待付款', paid: '待发货', shipped: '已发货', completed: '已完成', cancelled: '已取消' };
 function orderStatusText(o) {
   const base = STATUS_TEXT[o.status] || o.status;
+  if (o.fulfillment === 'pickup' && o.pickup) {
+    if (o.pickup.status === 'picked') return '已提货';
+    if (o.pickup.status === 'ready') return '待自提';
+    if (o.status === 'pending') return '待付款 · 到店自提';
+    return '门店备货中';
+  }
+  if (o.presale) return '预订待配货';
   if (o.paymentMethod === 'monthly') {
     if (o.paymentStatus === 'settled') return base + ' · 已结';
     if (o.status === 'paid') return '月结待发货';
@@ -776,7 +783,7 @@ async function renderOrders(page) {
         <td style="text-align:right">
           <button class="btn btn-sm btn-ghost" onclick="viewOrder(${o.id})">详情</button>
           ${o.paymentMethod === 'offline' && o.paymentStatus !== 'paid' && o.status !== 'cancelled' ? `<button class="btn btn-sm btn-primary" onclick="receiveOrder(${o.id})">确认收款</button>` : ''}
-          ${o.status === 'paid' || (o.paymentMethod === 'offline' && o.offlineType === 'cod' && o.status === 'pending') ? `<button class="btn btn-sm btn-primary" onclick="shipOrder(${o.id})">发货</button>` : ''}
+          ${o.fulfillment === 'pickup' ? (o.status === 'paid' && !(o.pickup && (o.pickup.status === 'ready' || o.pickup.status === 'picked')) ? `<button class="btn btn-sm btn-primary" onclick="pickupReady(${o.id})">备货完成</button>` : '') : (o.status === 'paid' || (o.paymentMethod === 'offline' && o.offlineType === 'cod' && o.status === 'pending') ? `<button class="btn btn-sm btn-primary" onclick="shipOrder(${o.id})">发货</button>` : '')}
           ${o.paymentMethod === 'monthly' && o.paymentStatus !== 'settled' && o.status !== 'cancelled' ? `<button class="btn btn-sm btn-primary" onclick="settleOrder(${o.id})">登记回款</button>` : ''}
         </td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">暂无订单</div></td></tr>'}</tbody></table>
       <div class="pager"><span class="muted">第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
@@ -3980,12 +3987,12 @@ async function renderExpiryTasks(body) {
   const [d, sd] = await Promise.all([api('/api/admin/expiry-tasks?scan=1'), api('/api/admin/sales').catch(() => ({ list: [] }))]);
   S.cache.expirySales = sd.list || [];
   const st = d.stat || {};
-  const lv = { urgent: ['b-red', '紧急'], warn: ['b-gold', '预警'], watch: ['b-gray', '关注'] };
+  const lv = { expired: ['b-red', '已过期'], urgent: ['b-red', '紧急'], warn: ['b-gold', '预警'], watch: ['b-gray', '关注'] };
   body.innerHTML = `
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
       <div class="kpi"><div class="label"><i>📋</i>待处理任务</div><b>${st.open || 0}</b><small>近效期批次催销</small></div>
-      <div class="kpi"><div class="label"><i>🔥</i>紧急（≤30天）</div><b>${st.urgent || 0}</b><small>优先促销或退货</small></div>
-      <div class="kpi"><div class="label"><i>💰</i>涉及金额</div><b>${money(st.value || 0)}</b><small>按成本价估算</small></div>
+      <div class="kpi"><div class="label"><i>🔥</i>紧急（≤30天）</div><b>${st.urgent || 0}</b><small>${st.expired ? `另有 ${st.expired} 条已过期` : '优先促销或退货'}</small></div>
+      <div class="kpi"><div class="label"><i>💰</i>涉及金额</div><b>${money(st.value || 0)}</b><small>按售价估算</small></div>
       <div class="kpi"><div class="label"><i>✅</i>已处理</div><b>${st.done || 0}</b><small>累计完成</small></div>
     </div>
     <div class="panel mt16" style="padding:0;overflow:hidden">
@@ -3994,7 +4001,7 @@ async function renderExpiryTasks(body) {
       <table><thead><tr><th>商品 / 批次</th><th>剩余</th><th>数量</th><th>金额</th><th>负责人</th><th>状态</th><th style="text-align:right">处理</th></tr></thead>
       <tbody>${(d.list || []).map(t => `<tr>
         <td><b>${esc(t.productName)}</b><br><small class="muted">${esc(t.spec || '')} · 批次 ${esc(t.batchNo || '-')} · 效期 ${t.expireDate ? String(t.expireDate).slice(0, 10) : '-'}</small></td>
-        <td><span class="badge ${(lv[t.level] || lv.watch)[0]}">${t.days} 天</span></td>
+        <td><span class="badge ${(lv[t.level] || lv.watch)[0]}">${t.level === 'expired' ? '已过期 ' : ''}${t.days} 天</span></td>
         <td>${t.qty}</td>
         <td>${money(t.value || 0)}</td>
         <td><select onchange="assignExpiry('${t.id}', this.value)" style="height:30px;border:1px solid #e6eae7;border-radius:7px;padding:0 6px">

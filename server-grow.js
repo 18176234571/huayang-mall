@@ -126,8 +126,8 @@ module.exports = function install(ctx) {
           const days = daysOf(b.expireDate);
           if (days > cfg.days) return;
           const dup = db.expiryTasks.find(t => t.batchId === b.id && t.productId === pr.id && t.status !== 'done');
-          if (dup) { dup.qty = Number(b.qty); dup.days = days; return; }
-          const level = days <= cfg.urgent ? 'urgent' : (days <= cfg.warn ? 'warn' : 'watch');
+          if (dup) { dup.qty = Number(b.qty); dup.days = days; dup.level = days < 0 ? 'expired' : (days <= cfg.urgent ? 'urgent' : (days <= cfg.warn ? 'warn' : 'watch')); return; }
+          const level = days < 0 ? 'expired' : (days <= cfg.urgent ? 'urgent' : (days <= cfg.warn ? 'warn' : 'watch'));
           db.expiryTasks.unshift({
             id: uid('et'), productId: pr.id, productName: pr.name, spec: sp.name,
             batchId: b.id, batchNo: b.batchNo || '', expireDate: b.expireDate, days,
@@ -163,6 +163,7 @@ module.exports = function install(ctx) {
       list, total: list.length,
       stat: {
         open: open.length,
+        expired: open.filter(t => t.level === 'expired').length,
         urgent: open.filter(t => t.level === 'urgent').length,
         value: round(open.reduce((s, t) => s + Number(t.value || 0), 0)),
         done: db.expiryTasks.filter(t => t.status === 'done').length

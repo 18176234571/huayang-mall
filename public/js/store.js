@@ -376,7 +376,7 @@ function renderProduct(p, related) {
   <div class="buy-bar" id="buyBar"${p.status !== 'on' ? ' style="display:none"' : ''}>
     <div class="bb-price"><small>¥</small><b id="bbPrice">${Number(p.price).toFixed(2)}</b></div>
     <button class="bb-cart" id="bbCart">加入购物车</button>
-    <button class="btn btn-primary bb-buy" id="bbBuy">${p.stock > 0 ? '立即购买' : '到货通知'}</button>
+    <button class="btn btn-primary bb-buy" id="bbBuy">${p.stock > 0 ? '立即购买' : (p.allowPresell ? '缺货预订' : '到货通知')}</button>
   </div>
   <div class="detail-tabs">
     <div class="tabs">
@@ -430,7 +430,10 @@ function bindProduct(p) {
       box.innerHTML = `🏷️ 您的协议价：¥${Number(cur.price).toFixed(2)}${cur.spec ? '（' + esc(cur.spec) + '）' : ''}${cur.end ? '，有效期至 ' + esc(cur.end) : ''}，结算时自动按协议价成交`;
   }).catch(() => {});
   // 移动端吸底购买栏：代理原有按钮
-  if ($('#bbCart')) $('#bbCart').onclick = () => { const b = $('#addCart'); if (b) b.click(); else if ($('#notifyMe')) $('#notifyMe').click(); };
+  if ($('#bbCart')) {
+    $('#bbCart').style.display = $('#addCart') ? '' : 'none';
+    $('#bbCart').onclick = () => { const b = $('#addCart'); if (b) b.click(); else if ($('#buyNow')) $('#buyNow').click(); else if ($('#notifyMe')) $('#notifyMe').click(); };
+  }
   if ($('#bbBuy')) $('#bbBuy').onclick = () => { const b = $('#buyNow'); if (b) b.click(); else if ($('#notifyMe')) $('#notifyMe').click(); };
   if ($('#buyNow')) $('#buyNow').onclick = () => {
     if (needLogin()) return;
@@ -1086,9 +1089,13 @@ async function renderOrderDetail(id) {
     </div>`).join('')}
   </div>
   <div class="panel" style="margin-top:18px">
-    <h3>收货信息</h3>
-    <p><b>${esc(a.name || '')}</b> ${esc(a.phone || '')}</p>
-    <p class="muted">${esc(a.region || '')} ${esc(a.detail || '')}</p>
+    <h3>${o.fulfillment === 'pickup' && o.pickup ? '自提信息' : '收货信息'}</h3>
+    ${o.fulfillment === 'pickup' && o.pickup
+      ? `<p><b>${esc(o.pickup.name)}</b> ${esc(o.pickup.phone || '')}</p>
+    <p class="muted">${esc(o.pickup.address || '')}</p>
+    <p class="muted">营业时间：${esc(o.pickup.hours || '08:30–18:00')} · 取货码 ${esc(o.pickup.code)}</p>`
+      : `<p><b>${esc(a.name || '')}</b> ${esc(a.phone || '')}</p>
+    <p class="muted">${esc(a.region || '')} ${esc(a.detail || '')}</p>`}
     ${o.remark ? `<p class="muted">备注：${esc(o.remark)}</p>` : ''}
     ${o.express ? `<p class="muted">物流：${esc(o.express.company)} ${esc(o.express.no)}</p>` : ''}
   </div>

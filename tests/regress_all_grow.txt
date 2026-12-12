@@ -13,6 +13,6 @@ test_dedupe.py       PASS   通过 5 项，失败 0 项
 test_health.py       PASS   
 test_scenario.py     PASS   通过 78 项，失败 0 项，跳过 0 项
 test_biz.py          PASS   合计 48 项通过，0 项失败
-test_grow.py         PASS   合计 53 项通过，0 项失败
+test_grow.py         PASS   合计 57 项通过，0 项失败
 ==============================================================
 全绿

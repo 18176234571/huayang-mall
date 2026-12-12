@@ -1484,8 +1484,8 @@ route('POST', '/api/orders', async (req, res) => {
     pointsValue,
     settleNow: paymentMethod === 'online'
   });
-  /* 自提不收运费：把原来算进去的运费退回应付金额 */
-  if (pickupStore) { calc.pay = round(Math.max(0, calc.pay + Number(calc.freight || 0))); calc.freight = 0; }
+  /* 自提不收运费：把 orderTotal 里已经并入应付的运费扣掉 */
+  if (pickupStore) { calc.pay = round(Math.max(0, Number(calc.pay || 0) - Number(calc.freight || 0))); calc.freight = 0; }
   let settlementDueAt = null;
   if (paymentMethod === 'monthly') {
     if (user.monthlyEnabled !== true) return fail(res, '该客户未开通月结，请选择在线支付', 400);
@@ -1500,10 +1500,10 @@ route('POST', '/api/orders', async (req, res) => {
     id, orderNo: genOrderNo(id), userId: user.id, status: paymentMethod === 'monthly' ? 'paid' : 'pending', items,
     total: calc.total, freight: calc.freight, discount: calc.discount, pay: calc.pay,
     fundUse: calc.fundUse, cashDiscount: calc.cashDiscount, pointsUsed, pointsValue: calc.pointsValue,
-    address: pickupStore ? { name: '到店自提', phone: user.phone, region: '广东省 湛江市', detail: pickupStore.address } : addr,
+    address: pickupStore ? { name: '到店自提', phone: user.phone, region: '', detail: pickupStore.address } : addr,
     remark: b.remark || '', createdAt: new Date().toISOString(), paidAt: null,
     fulfillment: pickupStore ? 'pickup' : 'express',
-    pickup: pickupStore ? { storeId: pickupStore.id, name: pickupStore.name, address: pickupStore.address, phone: pickupStore.phone || '', code: String(Math.floor(100000 + Math.random() * 900000)), status: 'waiting' } : null,
+    pickup: pickupStore ? { storeId: pickupStore.id, name: pickupStore.name, address: pickupStore.address, phone: pickupStore.phone || '', hours: pickupStore.hours || '08:30–18:00', code: String(Math.floor(100000 + Math.random() * 900000)), status: 'waiting' } : null,
     presale: hasPresale || undefined,
     paymentMethod, offlineType, payChannel: paymentMethod === 'monthly' ? 'monthly' : (paymentMethod === 'offline' ? 'offline' : payChannel),
     payChannelText: paymentMethod === 'monthly' ? '月结' : (paymentMethod === 'offline' ? (offlineType === 'cod' ? '货到付款' : '线下转账') : CHANNEL_TEXT[payChannel]),

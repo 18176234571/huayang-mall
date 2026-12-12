@@ -139,6 +139,8 @@ po = r.get('order') or {}
 pid = po.get('id')
 ok('自提单免填地址即可下单', st == 200 and pid, {'st': st, 'msg': r.get('message')})
 ok('自提单运费为 0', po.get('freight') == 0 and po.get('fulfillment') == 'pickup', {'freight': po.get('freight'), 'fv': po.get('fulfillment')})
+ok('自提单应付金额不重复计运费', abs(float(po.get('pay') or 0) - float(po.get('total') or 0)) < 0.01, {'pay': po.get('pay'), 'total': po.get('total')})
+ok('自提单不带配送时效承诺', po.get('sla') in (None, {}), po.get('sla'))
 ok('自提单生成 6 位取货码', len(str((po.get('pickup') or {}).get('code') or '')) == 6, po.get('pickup'))
 ok('自提单状态为待备货', (po.get('pickup') or {}).get('status') == 'waiting', po.get('pickup'))
 
@@ -202,6 +204,10 @@ ok('登记 18 天后到期的批次', st == 200, r.get('message'))
 st, r = req('/api/admin/batches', 'POST', {'productId': 'p2', 'specIndex': 0, 'batchNo': 'EXP-B1',
                                            'expireDate': later, 'qty': 8}, A)
 ok('登记 45 天后到期的批次', st == 200, r.get('message'))
+past = time.strftime('%Y-%m-%d', time.localtime(time.time() - 10 * 86400))
+st, r = req('/api/admin/batches', 'POST', {'productId': 'p2', 'specIndex': 0, 'batchNo': 'EXP-C0',
+                                           'expireDate': past, 'qty': 3}, A)
+ok('登记已过期批次', st == 200, r.get('message'))
 
 st, r = req('/api/admin/expiry-tasks/scan', 'POST', {}, A)
 ok('扫描生成催销任务', st == 200 and (r.get('created') or 0) >= 2, r)
@@ -209,8 +215,10 @@ _, r = req('/api/admin/expiry-tasks', token=A)
 tasks = r.get('list') or []
 t_urgent = next((x for x in tasks if x.get('batchNo') == 'EXP-A1'), None)
 t_warn = next((x for x in tasks if x.get('batchNo') == 'EXP-B1'), None)
+t_exp = next((x for x in tasks if x.get('batchNo') == 'EXP-C0'), None)
 ok('18 天批次判为紧急', t_urgent and t_urgent.get('level') == 'urgent' and t_urgent.get('days') <= 30, t_urgent)
 ok('45 天批次判为预警', t_warn and t_warn.get('level') == 'warn', t_warn)
+ok('已过期批次单列 expired', t_exp and t_exp.get('level') == 'expired' and t_exp.get('days') < 0, t_exp)
 ok('任务带数量与金额', t_urgent and t_urgent.get('qty') == 6 and t_urgent.get('value', 0) > 0, t_urgent)
 stat = r.get('stat') or {}
 ok('统计口径正确', stat.get('open', 0) >= 2 and stat.get('urgent', 0) >= 1 and stat.get('value', 0) > 0, stat)
