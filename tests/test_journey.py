@@ -233,7 +233,7 @@ if sid:
 _, r = req('/api/admin/batches', token=A)
 bt2 = next((b for b in r.get('list', []) if b.get('qty', 0) > 2), None)
 if bt2:
-    _, r = req('/api/admin/transfers', 'POST', {'batchId': bt2['id'], 'qty': 1, 'toWarehouse': '霞山仓'}, A)
+    _, r = req('/api/admin/transfers', 'POST', {'batchId': bt2['id'], 'qty': 1, 'toWarehouse': '主仓' if bt2.get('warehouse') == '霞山仓' else '霞山仓'}, A)
     ok('仓库调拨', r.get('ok'), r)
 
 _, r = req('/api/admin/purchase/suggest', token=A)

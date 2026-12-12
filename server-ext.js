@@ -465,12 +465,13 @@ module.exports = function install(ctx) {
     const rec = {
       id: uid('r'), no: 'TH' + Date.now().toString().slice(-10), orderId: order.id, orderNo: order.orderNo,
       userId: u.id, userName: u.name, company: u.company || '', items, amount, reason,
+      kind: b.kind === 'exchange' ? 'exchange' : 'refund',
       photos: Array.isArray(b.photos) ? b.photos.slice(0, 6) : [],
       status: 'pending', note: '', refundStatus: '', createdAt: nowStr()
     };
     db.returns.unshift(rec);
     order.timeline = order.timeline || [];
-    order.timeline.push({ time: rec.createdAt, text: `提交退货申请 ${rec.no}（${amount.toFixed(2)} 元），等待审核` });
+    order.timeline.push({ time: rec.createdAt, text: rec.kind === 'exchange' ? `提交换货申请 ${rec.no}，等待审核` : `提交退货申请 ${rec.no}（${amount.toFixed(2)} 元），等待审核` });
     notify(u.id, 'return', '退货申请已提交', `${rec.no} 金额 ${amount.toFixed(2)} 元，商家审核后会通知你`, '#/me');
     save(); ok(res, { ret: rec });
   });
@@ -550,6 +551,15 @@ module.exports = function install(ctx) {
       prod.sales = Math.max(0, num(prod.sales) - it.qty);
     }
     let refund = null;
+    if (rec.kind === 'exchange' && HOOKS.exchangeAfterReceive) {
+      const ex = HOOKS.exchangeAfterReceive(rec, order, admin.name);
+      if (ex && ex.error) return fail(res, ex.error, 400);
+      if (order) order.timeline.push({ time: nowStr(), text: `换货 ${rec.no} 已收货入库，补发单 ${rec.exchangeOrderNo}` });
+      rec.status = 'done'; rec.doneAt = nowStr(); rec.operator = admin.name;
+      notify(rec.userId, 'return', '换货已受理', `退回商品已入库，补发单 ${rec.exchangeOrderNo} 已生成`, '#/orders');
+      audit(req, 'return.exchange_receive', rec.no);
+      return save(), ok(res, { ret: rec, exchange: ex && ex.order });
+    }
     if (order) {
       refund = await refundOrder(order, rec.amount, `退货 ${rec.no} 入库`, admin.name);
       order.timeline.push({ time: nowStr(), text: `退货 ${rec.no} 已收货入库，退款 ${rec.amount.toFixed(2)} 元` });

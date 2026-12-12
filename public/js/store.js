@@ -344,6 +344,7 @@ function renderProduct(p, related) {
         <span class="off">${off ? off + ' 折' : '自营价'}</span>
       </div>
       <div class="meta-row"><span>累计销量 ${p.sales} 件</span>${stockChip(p.stock)}<span class="chip">发货地 广东湛江</span>${p.coldChain ? '<span class="chip line">冷链配送</span>' : ''}${p.traceRequired ? '<span class="chip line">批号可追溯</span>' : ''}</div>
+      <div id="agPriceNote" class="scope-note" style="display:none"></div>
       ${saleScopeText(p) ? `<div class="scope-note">📍 销售限制：${esc(saleScopeText(p))}，下单时按收货地址与客户类型校验</div>` : ''}
       ${p.status !== 'on' ? '<div class="scope-note" style="background:#fff4e5;border-color:#f0d3a8;color:#a35a12">⚠️ 该商品已下架，暂不可购买，可先看规格或联系业务员补货</div>' : ''}
       <div class="sla-line">🚚 湛江市区每日 17:00 前下单，当日 20:00 前送达；辖县次日达，省内 2 天，省外 3 天</div>
@@ -369,7 +370,7 @@ function renderProduct(p, related) {
   </div>
   <div class="detail-tabs">
     <div class="tabs">
-      <div class="tab on" data-t="0">商品详情</div><div class="tab" data-t="1">规格参数</div><div class="tab" data-t="2">售后保障</div>
+      <div class="tab on" data-t="0">商品详情</div><div class="tab" data-t="1">规格参数</div><div class="tab" data-t="2">售后保障</div><div class="tab" data-t="3">资质文件</div>
     </div>
     <div class="dtab-body" id="dtabBody">
       ${p.detail.map(t => `<p>${esc(t)}</p>`).join('')}
@@ -408,6 +409,16 @@ function bindProduct(p) {
     catch (e) { toast(e.message); }
   };
   if ($('#sharePoster')) $('#sharePoster').onclick = () => openPoster(p, specIdx);
+  /* 协议价提示：登录客户有该品种协议价时显示，实际成交价由服务端按「等级价与协议价取低」计算
+     这里不依赖 state.user（首屏可能还没拉到登录态），直接查接口，未登录静默失败 */
+  api('/api/me/prices').then(r => {
+      const hit = (r.list || []).filter(a => a.productId === p.id);
+      const box = $('#agPriceNote');
+      if (!box || !hit.length) return;
+      const cur = hit.find(a => !a.spec || a.spec === p.specs[specIdx].name) || hit[0];
+      box.style.display = '';
+      box.innerHTML = `🏷️ 您的协议价：¥${Number(cur.price).toFixed(2)}${cur.spec ? '（' + esc(cur.spec) + '）' : ''}${cur.end ? '，有效期至 ' + esc(cur.end) : ''}，结算时自动按协议价成交`;
+  }).catch(() => {});
   // 移动端吸底购买栏：代理原有按钮
   if ($('#bbCart')) $('#bbCart').onclick = () => { const b = $('#addCart'); if (b) b.click(); else if ($('#notifyMe')) $('#notifyMe').click(); };
   if ($('#bbBuy')) $('#bbBuy').onclick = () => { const b = $('#buyNow'); if (b) b.click(); else if ($('#notifyMe')) $('#notifyMe').click(); };
@@ -417,15 +428,26 @@ function bindProduct(p) {
     sessionStorage.setItem('hy_buynow', JSON.stringify([{ productId: p.id, name: p.name, spec: s.name, price: s.price, qty, img: p.img }]));
     location.hash = '#/checkout?mode=buynow';
   };
-  document.querySelectorAll('.detail-tabs .tab').forEach(tab => tab.onclick = () => {
+  document.querySelectorAll('.detail-tabs .tab').forEach(tab => tab.onclick = async () => {
     document.querySelectorAll('.detail-tabs .tab').forEach(t => t.classList.remove('on'));
     tab.classList.add('on');
     const t = Number(tab.dataset.t);
+    if (t === 3) {
+      $('#dtabBody').innerHTML = '<p class="muted">资质文件加载中…</p>';
+      try {
+        const r = await api('/api/products/' + p.id + '/docs');
+        const list = r.list || [];
+        $('#dtabBody').innerHTML = list.length
+          ? `<div class="doc-list">${list.map(d => `<div class="order-line"><span><b>${esc(d.name)}</b> <span class="tag">${esc(d.type)}</span>${d.expireDate ? `<br><small class="muted">有效期至 ${esc(d.expireDate)}</small>` : ''}</span><a class="btn btn-ghost btn-sm" href="${esc(d.url)}" target="_blank" rel="noopener">查看 / 下载</a></div>`).join('')}</div><p class="muted" style="font-size:12px">资质文件由华阳药业提供，随货可一并索取纸质件。</p>`
+          : '<p class="muted">该品种暂未上传资质文件，可联系业务员索取检验报告。</p>';
+      } catch (e) { $('#dtabBody').innerHTML = '<p class="muted">资质文件加载失败</p>'; }
+      return;
+    }
     $('#dtabBody').innerHTML = t === 0
       ? p.detail.map(x => `<p>${esc(x)}</p>`).join('')
       : t === 1
         ? `<table class="param-table">${p.params.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>`
-        : `<p><b>正品保障：</b>平台自营采购，全链路可追溯，假一赔十。</p><p><b>七天无理由：</b>签收后 7 天内，商品不影响二次销售可申请退货。</p><p><b>发货时效：</b>每日 17:00 前付款的订单当日出库，节假日顺延。</p><p><b>售后客服：</b>${esc(svcPhone())}（08:30–21:00）。</p>`;
+        : `<p><b>正品保障：</b>平台自营采购，全链路可追溯，假一赔十。</p><p><b>七天无理由：</b>签收后 7 天内，商品不影响二次销售可申请退货或换货。</p><p><b>发货时效：</b>每日 17:00 前付款的订单当日出库，节假日顺延。</p><p><b>售后客服：</b>${esc(svcPhone())}（08:30–21:00）。</p>`;
   });
 }
 
@@ -1015,7 +1037,7 @@ async function renderOrderDetail(id) {
 }
 
 /* ---------------- 个人中心 ---------------- */
-const MINE_TABS = [['overview', '概览'], ['wallet', '我的钱包'], ['bind', '账号与支付'], ['address', '收货地址'], ['coupon', '我的优惠券'], ['message', '消息通知'], ['frequent', '常购复购'], ['service', '售后与发票'], ['qual', '首营资质']];
+const MINE_TABS = [['overview', '概览'], ['statement', '对账单'], ['wallet', '我的钱包'], ['bind', '账号与支付'], ['address', '收货地址'], ['coupon', '我的优惠券'], ['message', '消息通知'], ['frequent', '常购复购'], ['service', '售后与发票'], ['qual', '首营资质']];
 const FUND_TYPE_TEXT = { rebate: '满额返利', use: '下单抵扣', refund: '退款退回', adjust: '后台调整', recharge: '充值' };
 const POINTS_TYPE_TEXT = { earn: '消费获得', use: '抵现使用', refund: '退回' };
 
@@ -1133,6 +1155,7 @@ async function renderMine(query = {}) {
     extra.inv = await api('/api/me/invoices').catch(() => null);
   }
   if (tab === 'qual') extra.qual = await api('/api/me/qualifications').catch(() => null);
+  if (tab === 'statement') extra.st = await api('/api/me/statements' + (query.month ? '?month=' + encodeURIComponent(query.month) : '')).catch(e => ({ error: e.message }));
   if (tab === 'overview') extra.credit = await api('/api/me/credit').catch(() => null);
   if (tab === 'wallet') body = walletRes ? walletTabBody(walletRes) : '<div class="empty card">钱包信息加载失败</div>';
   else if (tab === 'bind') body = bindRes ? bindTabBody({ ...bindRes, payPref: (walletRes && walletRes.wallet.payPref) || state.user.payPref }) : '<div class="empty card">加载失败</div>';
@@ -1157,6 +1180,7 @@ async function renderMine(query = {}) {
   else if (tab === 'message') body = messageTabBody(extra.msg);
   else if (tab === 'frequent') body = frequentTabBody(extra.freq, orders, extra.replenish);
   else if (tab === 'service') body = serviceTabBody(extra.ret, extra.inv, orders);
+  else if (tab === 'statement') body = statementTabBody(extra.st, stats);
   else if (tab === 'qual') body = qualTabBody(extra.qual);
   else body = `
     <div class="mine-grid">
@@ -1392,7 +1416,7 @@ async function render() {
   else if (seg[0] === 'list') bindList(r.query);
   else if (seg[0] === 'product') bindProduct(detail.product);
   else if (seg[0] === 'checkout' && state.checkout) bindCheckout();
-  else if (seg[0] === 'mine') syncHeader();
+  else if (seg[0] === 'mine') { syncHeader(); bindStatement(); }
   // 导航高亮
   document.querySelectorAll('.mainnav a[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === (seg[0] || 'home')));
   if (seg[0] === 'list') document.querySelector('.mainnav a[data-nav="list"]').classList.add('active');
@@ -1610,6 +1634,114 @@ window.addAllReplenish = async () => {
   toast(`已加入 ${okCount} 个品种${skip.length ? '，跳过：' + skip.join('、') : ''}`);
 };
 
+/* ---------------- 对账单 ---------------- */
+const RECEIPT_STATUS = { pending: '待核销', confirmed: '已核销', rejected: '已驳回' };
+
+function statementTabBody(st, stats) {
+  if (!st || st.error) return `<div class="empty card">对账单加载失败${st && st.error ? '：' + esc(st.error) : ''}</div>`;
+  const items = st.items || [];
+  const receipts = st.receipts || [];
+  const rows = items.map(o => `<tr>
+      <td>${esc(o.orderNo)}</td>
+      <td>${new Date(o.createdAt).toLocaleDateString('zh-CN')}</td>
+      <td class="muted">${esc(o.summary || '')}</td>
+      <td style="text-align:right">${money(o.pay)}</td>
+      <td style="text-align:right">${o.paymentStatus === 'settled' ? '<span class="tag tag-green">已回款</span>' : (o.paymentMethod === 'monthly' ? '<span class="tag">未结</span>' : '<span class="tag tag-green">已付</span>')}</td>
+    </tr>`).join('');
+  return `
+  <div class="section-head" style="margin-top:6px"><h2>对账单</h2>
+    <span class="muted" style="font-size:12.5px">月结订单按「期初未结 + 本期发生 − 本期回款 = 期末未结」结算</span></div>
+  <div class="panel" style="margin-bottom:16px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <label class="muted" style="font-size:13px">账期</label>
+      <input type="month" id="stMonth" value="${esc(st.month)}" style="width:150px;padding:6px 10px">
+      <span class="grow" style="flex:1"></span>
+      <button class="btn btn-ghost btn-sm" onclick="printStatement()">打印 / 存 PDF</button>
+    </div>
+    <div class="stat-strip" style="margin-top:14px">
+      <span>期初未结 <b>${money(st.opening)}</b></span>
+      <span>本期发生 <b>${money(st.monthlyAmount)}</b></span>
+      <span>本期回款 <b class="good">${money(st.paidAmount)}</b></span>
+      <span>期末未结 <b>${money(st.closing)}</b></span>
+      <span>可用额度 <b>${money(st.creditAvailable)}</b> / ${money(st.creditLimit)}</span>
+    </div>
+  </div>
+  <div class="panel" style="padding:0;overflow:hidden;margin-bottom:16px">
+    <div style="overflow-x:auto"><table><thead><tr><th>订单号</th><th>日期</th><th>摘要</th><th style="text-align:right">金额</th><th style="text-align:right">状态</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5"><div class="empty">本期没有发生额</div></td></tr>'}</tbody></table></div>
+  </div>
+  <div class="panel" style="margin-bottom:16px">
+    <div class="panel-head"><h3>上传转账回单</h3><span class="muted">财务核销后自动登记本期月结回款</span></div>
+    <div class="row2">
+      <div class="field"><label>转账金额（元）</label><input id="srAmount" type="number" step="0.01" value="${st.closing > 0 ? st.closing.toFixed(2) : ''}"></div>
+      <div class="field"><label>回单文件（图片或 PDF）</label><input type="file" id="srFile" accept="image/*,application/pdf"></div>
+    </div>
+    <div class="field"><label>备注</label><input id="srNote" placeholder="如：对公转账，尾号 8899"></div>
+    <button class="btn btn-primary" id="srSubmit">提交回单</button>
+    <div style="margin-top:12px">
+      ${receipts.length ? receipts.map(r => `<div class="order-line"><span><b>${money(r.amount)}</b> <span class="tag ${r.status === 'confirmed' ? 'tag-green' : ''}">${RECEIPT_STATUS[r.status] || r.status}</span>${r.note ? ' <small class="muted">' + esc(r.note) + '</small>' : ''}</span><small class="muted">${new Date(r.createdAt).toLocaleString('zh-CN', { hour12: false })}</small></div>`).join('') : '<small class="muted">本期还没有上传回单</small>'}
+    </div>
+  </div>`;
+}
+
+window.printStatement = async () => {
+  const month = ($('#stMonth') || {}).value || '';
+  try {
+    const st = await api('/api/me/statements' + (month ? '?month=' + encodeURIComponent(month) : ''));
+    const w = window.open('', '_blank');
+    if (!w) return toast('浏览器拦截了弹窗，请允许后重试');
+    const rows = (st.items || []).map(o => `<tr><td>${o.orderNo}</td><td>${String(o.createdAt).slice(0, 10)}</td><td>${o.summary || ''}</td><td style="text-align:right">${Number(o.pay).toFixed(2)}</td><td>${o.paymentStatus === 'settled' ? '已回款' : (o.paymentMethod === 'monthly' ? '未结' : '已付')}</td></tr>`).join('');
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>对账单 ${st.month}</title>
+      <style>body{font-family:-apple-system,"Microsoft YaHei",sans-serif;padding:28px;color:#17212e}h1{font-size:20px;margin:0 0 6px}h2{font-size:13px;font-weight:400;color:#6b7a8d;margin:0 0 18px}
+      table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid #e6e9ef;padding:8px 6px;text-align:left}th{background:#f5f7fa}
+      .sum{margin:18px 0;font-size:13px;line-height:1.9}.sum b{font-size:15px}</style></head><body>
+      <h1>${esc((state.home && state.home.settings && state.home.settings.companyName) || '广东华阳药业有限公司')} · 客户对账单</h1>
+      <h2>账期 ${st.label} · 客户 ${esc(state.user.company || state.user.name)} · 打印时间 ${new Date().toLocaleString('zh-CN', { hour12: false })}</h2>
+      <div class="sum">期初未结 <b>${Number(st.opening).toFixed(2)}</b> 元 · 本期发生 <b>${Number(st.monthlyAmount).toFixed(2)}</b> 元 · 本期回款 <b>${Number(st.paidAmount).toFixed(2)}</b> 元 · <b>期末未结 ${Number(st.closing).toFixed(2)} 元</b>（可用额度 ${Number(st.creditAvailable).toFixed(2)} 元）</div>
+      <table><thead><tr><th>订单号</th><th>日期</th><th>摘要</th><th style="text-align:right">金额</th><th>状态</th></tr></thead><tbody>${rows || '<tr><td colspan="5">本期没有发生额</td></tr>'}</tbody></table>
+      <p style="margin-top:26px;font-size:12px;color:#6b7a8d">本对账单由系统生成，如有疑问请联系业务员核对。</p>
+      </body></html>`);
+    w.document.close();
+    setTimeout(() => w.print(), 350);
+  } catch (e) { toast(e.message); }
+};
+
+function bindStatement() {
+  const m = $('#stMonth');
+  if (m) m.onchange = () => { location.hash = '#/mine?tab=statement&month=' + encodeURIComponent(m.value); };
+  const btn = $('#srSubmit');
+  if (!btn) return;
+  btn.onclick = async () => {
+    const amount = Number(($('#srAmount') || {}).value || 0);
+    if (!(amount > 0)) return toast('请填写转账金额');
+    const month = ($('#stMonth') || {}).value || '';
+    btn.disabled = true;
+    btn.textContent = '提交中…';
+    try {
+      let url = '';
+      const file = ($('#srFile') || {}).files && $('#srFile').files[0];
+      if (file) {
+        if (file.size > 10 * 1024 * 1024) throw new Error('文件不能超过 10MB');
+        const dataUrl = await new Promise((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(fr.result);
+          fr.onerror = () => reject(new Error('读取文件失败'));
+          fr.readAsDataURL(file);
+        });
+        const up = await api('/api/me/upload', { method: 'POST', body: { data: dataUrl } });
+        url = up.url;
+      }
+      await api('/api/me/statements/receipt', { method: 'POST', body: { month, amount, url, note: ($('#srNote') || {}).value || '' } });
+      toast('回单已提交，财务核销后自动登记回款');
+      render();
+    } catch (e) {
+      toast(e.message);
+      btn.disabled = false;
+      btn.textContent = '提交回单';
+    }
+  };
+}
+
 function serviceTabBody(ret, inv, orders) {
   const returns = (ret && ret.list) || [];
   const invoices = (inv && inv.list) || [];
@@ -1617,22 +1749,22 @@ function serviceTabBody(ret, inv, orders) {
   const canInvoice = orders.filter(o => !['pending', 'cancelled'].includes(o.status) && !invoices.some(i => i.orderIds.includes(o.id) && i.status !== 'rejected'));
   return `
   <div class="section-head" style="margin-top:6px"><h2>售后与发票</h2>
-    <span class="muted" style="font-size:12.5px">签收后 7 天内可申请退货，退款原路返回</span></div>
+    <span class="muted" style="font-size:12.5px">签收后 7 天内可申请退货退款或换货</span></div>
   <div class="panel" style="margin-bottom:20px">
     <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <div style="flex:1"><b>申请退货</b><br><small class="muted">${canReturn.length ? `有 ${canReturn.length} 笔订单可申请` : '暂无可退货订单（发货后可申请）'}</small></div>
-      <button class="btn btn-ghost btn-sm" onclick="openReturnApply()" ${canReturn.length ? '' : 'disabled'}>发起退货</button>
+      <div style="flex:1"><b>申请售后</b><br><small class="muted">${canReturn.length ? `有 ${canReturn.length} 笔订单可申请退货或换货` : '暂无可售后订单（发货后可申请）'}</small></div>
+      <button class="btn btn-ghost btn-sm" onclick="openReturnApply()" ${canReturn.length ? '' : 'disabled'}>发起退货 / 换货</button>
       <button class="btn btn-primary btn-sm" onclick="openInvoiceApply()" ${canInvoice.length ? '' : 'disabled'}>申请开票</button>
     </div>
   </div>
-  <div class="section-head"><h2>退货记录</h2><span class="muted" style="font-size:12.5px">${returns.length} 笔</span></div>
+  <div class="section-head"><h2>售后记录</h2><span class="muted" style="font-size:12.5px">${returns.length} 笔</span></div>
   <div class="panel" style="margin-bottom:20px">
     ${returns.length ? returns.map(r => `<div class="order-line" style="align-items:flex-start">
-      <span style="flex:1"><b>${r.no}</b> <span class="tag ${r.status === 'rejected' ? '' : 'tag-green'}">${RET_STATUS_TEXT[r.status] || r.status}</span>
+      <span style="flex:1"><b>${r.no}</b> <span class="tag ${r.kind === 'exchange' ? 'tag-gold' : ''}">${r.kind === 'exchange' ? '换货' : '退货'}</span> <span class="tag ${r.status === 'rejected' ? '' : 'tag-green'}">${RET_STATUS_TEXT[r.status] || r.status}</span>
         <br><small class="muted">原订单 ${r.orderNo} · ${r.items.map(i => esc(i.name) + '×' + i.qty).join('、')}</small>
-        <br><small class="muted">原因：${esc(r.reason)}${r.note ? ' · 处理：' + esc(r.note) : ''}</small></span>
-      <span style="text-align:right"><b>${money(r.amount)}</b><br><small class="muted">${new Date(r.createdAt).toLocaleDateString('zh-CN')}</small></span>
-    </div>`).join('') : '<div class="empty" style="padding:22px 0">没有退货记录</div>'}
+        <br><small class="muted">原因：${esc(r.reason)}${r.note ? ' · 处理：' + esc(r.note) : ''}${r.exchangeOrderNo ? ' · 补发单 ' + esc(r.exchangeOrderNo) : ''}</small></span>
+      <span style="text-align:right"><b>${r.kind === 'exchange' ? '换货' : money(r.amount)}</b><br><small class="muted">${new Date(r.createdAt).toLocaleDateString('zh-CN')}</small></span>
+    </div>`).join('') : '<div class="empty" style="padding:22px 0">没有售后记录</div>'}
   </div>
   <div class="section-head"><h2>发票记录</h2><span class="muted" style="font-size:12.5px">${invoices.length} 张</span></div>
   <div class="panel">
@@ -1649,19 +1781,23 @@ window.openReturnApply = async () => {
   const { list } = await api('/api/orders');
   const orders = list.filter(o => ['shipped', 'completed'].includes(o.status));
   if (!orders.length) return toast('暂无可退货订单');
-  openModal(`<h3>申请退货</h3>
+  openModal(`<h3>申请售后</h3>
+    <div class="field"><label>售后类型</label>
+      <select id="rtKind"><option value="refund">退货退款</option><option value="exchange">换货补发（退回后重新发一件）</option></select>
+    </div>
     <div class="field"><label>选择订单</label>
       <select id="rtOrder">${orders.map(o => `<option value="${o.id}">${o.orderNo} · ${money(o.pay)} · ${o.items.map(i => i.name).join('/').slice(0, 30)}</option>`).join('')}</select>
     </div>
-    <div class="field"><label>退货原因</label><textarea id="rtReason" placeholder="如：临期、包装破损、发错货"></textarea></div>
-    <p class="muted" style="font-size:12px">默认整单退回；如需部分退货请联系客服处理。</p>
+    <div class="field"><label>售后原因</label><textarea id="rtReason" placeholder="如：临期、包装破损、发错货"></textarea></div>
+    <p class="muted" style="font-size:12px">默认整单退回；换货会在商品入库后自动生成 0 元补发单，差额不退不补。部分退货请联系客服。</p>
     <button class="btn btn-primary" id="rtSubmit">提交申请</button>`);
   $('#rtSubmit').onclick = async () => {
     const reason = $('#rtReason').value.trim();
-    if (!reason) return toast('请填写退货原因');
+    if (!reason) return toast('请填写售后原因');
+    const kind = ($('#rtKind') || {}).value || 'refund';
     try {
-      await api('/api/returns', { method: 'POST', body: { orderId: Number($('#rtOrder').value), reason } });
-      closeModal(); toast('退货申请已提交，等待审核'); render();
+      await api('/api/returns', { method: 'POST', body: { orderId: Number($('#rtOrder').value), reason, kind } });
+      closeModal(); toast(kind === 'exchange' ? '换货申请已提交，等待审核' : '退货申请已提交，等待审核'); render();
     } catch (e) { toast(e.message); }
   };
 };

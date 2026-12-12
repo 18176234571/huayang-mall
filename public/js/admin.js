@@ -339,7 +339,7 @@ async function renderProducts(page) {
   S.cache.pSel = S.cache.pSel || [];
   const sel = S.cache.pSel;
   if (tab === 'cats') {
-    page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理']], 'cats') + `
+    page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'cats') + `
       <div class="panel">
         <div class="panel-head"><h3>商品分类</h3><button class="btn btn-sm btn-primary" onclick="editCategory()">＋ 新增分类</button></div>
         <table><thead><tr><th>图标</th><th>分类名称</th><th>描述</th><th>商品数</th><th style="text-align:right">操作</th></tr></thead>
@@ -350,7 +350,32 @@ async function renderProducts(page) {
       </div>`;
     return;
   }
-  page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理']], 'list') + `
+  if (tab === 'agreement') {
+    const ag = await api('/api/admin/agreements');
+    page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'agreement') + `
+      <div class="toolbar">
+        <span class="muted" style="font-size:12.5px">协议价按「客户 + 品种 + 规格」设置，下单自动与客户等级价取更低者，到期自动失效</span>
+        <span class="grow"></span>
+        <button class="btn btn-sm btn-ghost" onclick="aggImport()">批量导入</button>
+        <button class="btn btn-sm btn-primary" onclick="aggCreate()">＋ 新增协议价</button>
+      </div>
+      <div class="panel" style="padding:0;overflow:hidden">
+        <table><thead><tr><th>客户</th><th>商品</th><th>规格</th><th>原价</th><th>协议价</th><th>有效期</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+        <tbody>${(ag.list || []).map(a => `<tr>
+          <td><b>${esc(a.customer)}</b><br><small class="muted">${esc(a.phone)}</small></td>
+          <td>${esc(a.product)}</td>
+          <td class="muted">${esc(a.spec || '全部规格')}</td>
+          <td class="muted" style="text-decoration:line-through">${money(a.listPrice)}</td>
+          <td class="price">${money(a.price)}</td>
+          <td class="muted"><small>${a.start || '即日'} ~ ${a.end || '长期'}</small></td>
+          <td><span class="badge ${a.status === 'on' ? 'b-green' : 'b-gray'}">${a.status === 'on' ? '生效中' : '已失效'}</span></td>
+          <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="aggEdit('${a.id}', ${a.price})">改价</button>
+            <button class="btn btn-sm btn-danger" onclick="aggDel('${a.id}')">删除</button></td>
+        </tr>`).join('') || '<tr><td colspan="8"><div class="empty">还没有协议价，点右上角新增或批量导入</div></td></tr>'}</tbody></table>
+      </div>`;
+    return;
+  }
+  page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'list') + `
     <div class="toolbar">
       <input id="pKeyword" placeholder="搜索商品名称" value="${esc(S.cache.pKeyword || '')}">
       <select id="pCat"><option value="">全部分类</option>${d.categories.map(c => `<option value="${c.id}" ${S.cache.pCat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
@@ -400,6 +425,7 @@ async function renderProducts(page) {
         <td>${p.sales}</td>
         <td><span class="badge ${p.status === 'on' ? 'b-green' : 'b-gray'}">${p.status === 'on' ? '在售' : '已下架'}</span></td>
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="editProduct('${p.id}')">编辑</button>
+          <button class="btn btn-sm btn-ghost" onclick="openDocs('${p.id}','${esc(p.name).replace(/'/g, '')}')">资质</button>
           <button class="btn btn-sm btn-ghost" onclick="toggleProduct('${p.id}','${p.status}')">${p.status === 'on' ? '下架' : '上架'}</button>
           <button class="btn btn-sm btn-danger" onclick="delProduct('${p.id}')">删除</button></td>
       </tr>`;
@@ -1148,9 +1174,104 @@ window.slaCompensate = async id => {
   catch (e) { toast(e.message); }
 };
 
+window.openDocs = async (pid, pname) => {
+  const d = await api('/api/admin/products/' + pid + '/docs');
+  openModal(`<h3>${esc(pname)} · 资质档案</h3>
+    <div style="max-height:220px;overflow:auto;margin-bottom:12px">
+      ${(d.list || []).map(x => `<div class="order-line"><span style="flex:1"><b>${esc(x.name)}</b> <span class="tag">${esc(x.type)}</span>${x.expireDate ? `<br><small class="muted">有效期至 ${esc(x.expireDate)}</small>` : ''}</span>
+        <a class="btn btn-sm btn-ghost" href="${esc(x.url)}" target="_blank" rel="noopener">查看</a>
+        <button class="btn btn-sm btn-danger" onclick="delDoc('${pid}','${x.id}','${esc(pname).replace(/'/g, '')}')">删除</button></div>`).join('') || '<p class="muted">暂未上传资质文件</p>'}
+    </div>
+    <div class="field"><label>文件名称</label><input id="docName" placeholder="如 布洛芬缓释胶囊 检验报告（2026 批）"></div>
+    <div class="field"><label>类型</label><select id="docType">${['检验报告', '注册证', '说明书', '授权书', '其他'].map(t => `<option>${t}</option>`).join('')}</select></div>
+    <div class="field"><label>有效期至（可空）</label><input id="docExpire" type="date"></div>
+    <div class="field"><label>文件（图片或 PDF，≤10MB）</label><input id="docFile" type="file" accept="image/*,application/pdf"></div>
+    <button class="btn btn-primary" id="docSubmit">上传资质</button>`);
+  $('#docSubmit').onclick = async () => {
+    const f = ($('#docFile').files || [])[0];
+    if (!f) return toast('请选择文件');
+    const name = $('#docName').value.trim() || pname;
+    $('#docSubmit').disabled = true;
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(fr.result);
+        fr.onerror = () => reject(new Error('读取文件失败'));
+        fr.readAsDataURL(f);
+      });
+      const up = await api('/api/me/upload', { method: 'POST', body: { data: dataUrl } });
+      await api('/api/admin/products/' + pid + '/docs', { method: 'POST', body: { name, type: $('#docType').value, url: up.url, expireDate: $('#docExpire').value || '' } });
+      toast('资质已上传'); closeModal();
+    } catch (e) { toast(e.message); $('#docSubmit').disabled = false; }
+  };
+};
+window.delDoc = async (pid, id, pname) => {
+  if (!confirm('删除该资质文件？')) return;
+  try { await api('/api/admin/product-docs/' + id, { method: 'DELETE' }); toast('已删除'); closeModal(); openDocs(pid, pname); } catch (e) { toast(e.message); }
+};
+async function aggPickers() {
+  const [u, p] = await Promise.all([api('/api/admin/users'), api('/api/admin/products')]);
+  const customers = (u.list || []).filter(x => x.role === 'user');
+  return { customers, products: p.list || [] };
+}
+window.aggCreate = async () => {
+  const { customers, products } = await aggPickers();
+  openModal(`<h3>新增客户协议价</h3>
+    <div class="field"><label>客户</label><select id="agUser">${customers.map(c => `<option value="${c.id}">${esc(c.company || c.name)} · ${esc(c.phone)}</option>`).join('')}</select></div>
+    <div class="field"><label>商品</label><select id="agProd" onchange="aggSpecOptions()">${products.map(p => `<option value="${p.id}">${esc(p.name)}（${money(p.price)}）</option>`).join('')}</select></div>
+    <div class="field"><label>规格</label><select id="agSpec"></select></div>
+    <div class="field"><label>协议价（元）</label><input id="agPrice" type="number" step="0.01"></div>
+    <div class="field"><label>有效期（可空，空为长期）</label><div style="display:flex;gap:8px"><input id="agStart" type="date"><input id="agEnd" type="date"></div></div>
+    <div class="field"><label>备注</label><input id="agNote" placeholder="如 2027 年度协议，月结 30 天"></div>
+    <button class="btn btn-primary" id="agSubmit">保存</button>`);
+  window.__aggProducts = products;
+  aggSpecOptions();
+  $('#agSubmit').onclick = async () => {
+    const price = Number($('#agPrice').value);
+    if (!(price > 0)) return toast('请填写协议价');
+    try {
+      await api('/api/admin/agreements', { method: 'POST', body: { userId: Number($('#agUser').value), productId: $('#agProd').value, spec: $('#agSpec').value, price, start: $('#agStart').value, end: $('#agEnd').value, note: $('#agNote').value } });
+      closeModal(); toast('协议价已生效'); renderPage();
+    } catch (e) { toast(e.message); }
+  };
+};
+window.aggSpecOptions = () => {
+  const p = (window.__aggProducts || []).find(x => x.id === $('#agProd').value);
+  $('#agSpec').innerHTML = '<option value="">全部规格</option>' + ((p && p.specs) || []).map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('');
+};
+window.aggEdit = async (id, price) => {
+  const v = prompt('新的协议价（元）', price);
+  if (v === null) return;
+  const n = Number(v);
+  if (!(n > 0)) return toast('价格不合法');
+  try { await api('/api/admin/agreements/' + id, { method: 'PUT', body: { price: n } }); toast('已改价'); renderPage(); } catch (e) { toast(e.message); }
+};
+window.aggDel = async id => {
+  if (!confirm('删除该协议价？删除后按客户等级价成交')) return;
+  try { await api('/api/admin/agreements/' + id, { method: 'DELETE' }); toast('已删除'); renderPage(); } catch (e) { toast(e.message); }
+};
+window.aggImport = async () => {
+  openModal(`<h3>批量导入协议价</h3>
+    <p class="muted" style="font-size:12.5px">每行一条，用竖线分隔：手机号 | 商品名称或 ID | 规格（可空） | 协议价 | 开始日期（可空） | 结束日期（可空）</p>
+    <div class="field"><textarea id="agCsv" style="min-height:150px" placeholder="13900000001|布洛芬缓释胶囊|0.3g*20粒|18.5|2026-12-01|2027-12-31"></textarea></div>
+    <button class="btn btn-primary" id="agImpSubmit">导入</button>`);
+  $('#agImpSubmit').onclick = async () => {
+    const items = $('#agCsv').value.split(/\n/).map(l => l.trim()).filter(Boolean).map(l => {
+      const [phone, productName, spec, price, start, end] = l.split('|').map(s => (s || '').trim());
+      return { phone, productName, spec, price: Number(price), start, end };
+    });
+    if (!items.length) return toast('没有可导入的行');
+    try {
+      const r = await api('/api/admin/agreements/import', { method: 'POST', body: { items } });
+      toast(`成功 ${r.imported} 条${r.errors && r.errors.length ? '，失败 ' + r.errors.length + ' 条：' + r.errors[0] : ''}`); closeModal(); renderPage();
+    } catch (e) { toast(e.message); }
+  };
+};
+
 async function renderStatements(page) {
   const month = S.cache.stMonth || currentMonth();
   const d = await api('/api/admin/statements?month=' + month);
+  const rc = await api('/api/admin/statement-receipts?status=pending').catch(() => ({ list: [] }));
   const s = d.summary;
   page.innerHTML = setTabs('orders', ORDER_TABS, 'statement') + `
     <div class="toolbar">
@@ -1178,6 +1299,19 @@ async function renderStatements(page) {
         <td class="muted" title="授信总额 ${money(x.creditLimit)}">${money(x.creditAvailable)}<small> / ${Math.round(x.creditLimit)}</small></td>
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="showStatement('${x.userId}','${month}')">对账单</button><button class="btn btn-sm btn-ghost" onclick="exportStatement('${x.userId}','${month}')">导出</button></td>
       </tr>`).join('') || '<tr><td colspan="10"><div class="empty">本月没有月结客户</div></td></tr>'}</tbody></table></div>
+    </div>
+    <div class="panel mt16" style="padding:0;overflow:hidden">
+      <div style="padding:18px 22px" class="panel-head"><h3>客户上传的转账回单</h3><span class="sub">核销后自动把该客户当月未结月结订单登记为已回款</span></div>
+      <table><thead><tr><th>客户</th><th>账期</th><th>金额</th><th>备注</th><th>提交时间</th><th style="text-align:right">操作</th></tr></thead>
+      <tbody>${(rc.list || []).map(r => `<tr>
+        <td><b>${esc(r.customer)}</b><br><small class="muted">${esc(r.phone)}</small></td>
+        <td>${esc(r.month)}</td>
+        <td class="price">${money(r.amount)}</td>
+        <td class="muted">${esc(r.note || '-')}${r.url ? ` <a href="${esc(r.url)}" target="_blank" rel="noopener">看回单</a>` : ''}</td>
+        <td class="muted">${new Date(r.createdAt).toLocaleString('zh-CN', { hour12: false })}</td>
+        <td style="text-align:right"><button class="btn btn-sm btn-primary" onclick="confirmReceipt('${r.id}')">核销</button>
+          <button class="btn btn-sm btn-ghost" onclick="rejectReceipt('${r.id}')">驳回</button></td>
+      </tr>`).join('') || '<tr><td colspan="6"><div class="empty">没有待核销回单</div></td></tr>'}</tbody></table>
     </div>`;
 }
 
@@ -3102,20 +3236,21 @@ async function renderReturns(page) {
       <span class="muted" style="font-size:12.5px">退货规则：签收后 ${(S.settings && S.settings.compliance ? S.settings.compliance.returnDays : 7)} 天内可申请</span>
     </div>
     <div class="panel" style="padding:0;overflow:hidden">
-      <table><thead><tr><th>退货单</th><th>原订单</th><th>客户</th><th>商品</th><th>金额</th><th>原因</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+      <table><thead><tr><th>售后单</th><th>类型</th><th>原订单</th><th>客户</th><th>商品</th><th>金额</th><th>原因</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${d.list.map(r => `<tr>
         <td><b>${r.no}</b><br><small class="muted">${new Date(r.createdAt).toLocaleString('zh-CN', { hour12: false })}</small></td>
+        <td><span class="badge ${r.kind === 'exchange' ? 'b-gold' : 'b-blue'}">${r.kind === 'exchange' ? '换货' : '退货'}</span></td>
         <td>${r.orderNo}</td>
         <td>${esc(r.company || r.userName)}</td>
         <td><small class="muted">${r.items.map(i => esc(i.name) + ' ×' + i.qty).join('<br>')}</small></td>
-        <td class="price">${money(r.amount)}</td>
+        <td class="price">${r.kind === 'exchange' ? '<small class="muted">补发</small>' : money(r.amount)}</td>
         <td><small>${esc(r.reason)}</small></td>
-        <td><span class="badge ${RET_BADGE[r.status]}">${RET_TEXT[r.status]}</span>${r.refundStatus === 'offline' ? '<br><small class="muted">线下退款</small>' : ''}</td>
+        <td><span class="badge ${RET_BADGE[r.status]}">${RET_TEXT[r.status]}</span>${r.refundStatus === 'offline' ? '<br><small class="muted">线下退款</small>' : ''}${r.exchangeOrderNo ? `<br><small class="muted">补发单 ${esc(r.exchangeOrderNo)}</small>` : ''}</td>
         <td style="text-align:right">
           ${r.status === 'pending' ? `<button class="btn btn-sm btn-primary" onclick="retApprove('${r.id}')">通过</button><button class="btn btn-sm btn-ghost" onclick="retReject('${r.id}')">驳回</button>` : ''}
-          ${r.status === 'approved' ? `<button class="btn btn-sm btn-primary" onclick="retReceive('${r.id}')">收货入库并退款</button>` : ''}
+          ${r.status === 'approved' ? `<button class="btn btn-sm btn-primary" onclick="retReceive('${r.id}', '${r.kind || 'refund'}')">${r.kind === 'exchange' ? '收货入库并补发' : '收货入库并退款'}</button>` : ''}
           ${r.status === 'done' ? `<small class="muted">${esc(r.note || '')}</small>` : ''}
-        </td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">暂无退货单</div></td></tr>'}</tbody></table>
+        </td></tr>`).join('') || '<tr><td colspan="9"><div class="empty">暂无售后单</div></td></tr>'}</tbody></table>
     </div>`;
 }
 window.retTab = k => { S.cache.rStatus = k; renderPage(); };
@@ -3128,13 +3263,27 @@ window.retReject = async id => {
   if (note === null) return;
   try { await api('/api/admin/returns/' + id + '/reject', { method: 'POST', body: { note } }); toast('已驳回'); renderPage(); } catch (e) { toast(e.message); }
 };
-window.retReceive = async id => {
-  if (!confirm('确认已收到退货？将恢复批次库存并退款')) return;
+window.retReceive = async (id, kind) => {
+  if (!confirm(kind === 'exchange' ? '确认已收到退回商品？将入库并自动生成补发单' : '确认已收到退货？将恢复批次库存并退款')) return;
   try {
     const d = await api('/api/admin/returns/' + id + '/receive', { method: 'POST', body: {} });
-    toast(d.refund && d.refund.status === 'offline' ? '已入库，线下退款待财务处理' : '已入库并原路退款');
+    if (d.exchange) toast('已入库，补发单 ' + d.exchange.orderNo + ' 已生成');
+    else toast(d.refund && d.refund.status === 'offline' ? '已入库，线下退款待财务处理' : '已入库并原路退款');
     renderPage();
   } catch (e) { toast(e.message); }
+};
+window.confirmReceipt = async id => {
+  if (!confirm('核销后会把该客户当月未结月结订单全部登记为已回款，确认？')) return;
+  try {
+    const r = await api('/api/admin/statement-receipts/' + id + '/confirm', { method: 'POST', body: {} });
+    toast(`已核销 ${r.settledCount} 笔，登记回款 ${money(r.settledAmount)}`);
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.rejectReceipt = async id => {
+  const note = prompt('驳回原因', '金额与账户流水不符');
+  if (note === null) return;
+  try { await api('/api/admin/statement-receipts/' + id + '/reject', { method: 'POST', body: { note } }); toast('已驳回'); renderPage(); } catch (e) { toast(e.message); }
 };
 
 async function renderInvoices(page) {

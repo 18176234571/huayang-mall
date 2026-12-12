@@ -873,6 +873,7 @@ function batchRow(product, spec, specIndex, b) {
     batchId: b.id, id: b.id, productId: product.id, productName: product.name, img: product.img,
     spec: spec.name, specIndex, currentPrice: spec.price,
     batchNo: b.batchNo, prodDate: b.prodDate || '', expireDate: b.expireDate || '', qty: b.qty,
+    warehouse: b.warehouse || '主仓',
     days, status: batchStatus(b), expireText: days == null ? '-' : (days < 0 ? `已过期 ${-days} 天` : `剩 ${days} 天`)
   };
 }
@@ -1327,7 +1328,7 @@ route('POST', '/api/orders', async (req, res) => {
   /* 单行定价：先套客户等级价；若指定临期批次则按临期折扣价（不与等级价叠加） */
   const tierLevel = tierOf(user).level;
   const pushLine = (p, spec, qty, src) => {
-    let price = tierPrice(user, spec.price);
+    let price = HOOKS.priceFor ? HOOKS.priceFor(user, p.id, spec.name, spec.price) : tierPrice(user, spec.price);
     let expiringBatchId = null, expiringDays = null;
     if (src && src.expiringBatchId) {
       const hit = findExpiringBatch(p, spec, src.expiringBatchId);
@@ -4389,7 +4390,7 @@ route('POST', '/api/sales/orders', async (req, res) => {
     const qty = parsePositiveQty(it.qty);
     if (qty === null) return fail(res, '商品数量必须为大于 0 的整数', 400);
     if (spec.stock < qty) return fail(res, `库存不足：${product.name}`, 400);
-    items.push({ productId: product.id, name: product.name, spec: spec.name, price: spec.price, qty, img: product.img });
+    items.push({ productId: product.id, name: product.name, spec: spec.name, price: HOOKS.priceFor ? HOOKS.priceFor(customer, product.id, spec.name, spec.price) : spec.price, qty, img: product.img });
   }
   const addr = b.address && Object.keys(b.address).length ? b.address : customerAddress(customer);
   if (!addr.name || !addr.phone || !addr.region || !addr.detail) return fail(res, '请填写完整的收货地址');
@@ -4629,23 +4630,30 @@ route('POST', '/api/admin/customers/:id/assign', async (req, res, p) => {
   ok(res, { customer: { id: customer.id, name: customer.name, salesId, salesName: sales ? sales.name : '' } });
 });
 
-/* ------------------------------------------------------------------ 图片上传 */
-const UPLOAD_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' };
+/* ------------------------------------------------------------------ 图片/资质文件上传 */
+const UPLOAD_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif', 'application/pdf': '.pdf' };
 
 route('POST', '/api/admin/upload', async (req, res) => {
   if (!adminGuard(req, res)) return;
   const b = await readBody(req, 9e6);
-  const m = /^data:(image\/(?:png|jpe?g|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(String(b.data || ''));
-  if (!m) return fail(res, '只支持 JPG / PNG / WebP / GIF 图片');
+  const m = /^data:((?:image\/(?:png|jpe?g|webp|gif))|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.data || ''));
+  if (!m) return fail(res, '只支持 JPG / PNG / WebP / GIF 图片或 PDF 文件');
   const buf = Buffer.from(m[2], 'base64');
-  if (!buf.length) return fail(res, '图片内容为空');
-  if (buf.length > 5 * 1024 * 1024) return fail(res, '图片不能超过 5MB');
+  if (!buf.length) return fail(res, '文件内容为空');
+  const isPdf = m[1] === 'application/pdf';
+  if (buf.length > (isPdf ? 10 : 5) * 1024 * 1024) return fail(res, isPdf ? 'PDF 不能超过 10MB' : '图片不能超过 5MB');
   const saved = saveImageBuffer(buf, UPLOAD_EXT[m[1]], 'u');
   if (STORAGE_MODE === 'base64') save();
   ok(res, { url: saved.url, size: saved.size, mode: saved.mode });
 });
 
 /* ------------------------------------------------------------------ 运营扩展模块 */
+/* 对账单与结算能力对外开放给商务模块（自助对账、回单核销） */
+HOOKS.buildStatement = buildStatement;
+HOOKS.settleMonthlyOrder = settleMonthlyOrder;
+HOOKS.isMonthlyUnsettled = isMonthlyUnsettled;
+HOOKS.orderPaymentMethod = orderPaymentMethod;
+
 require('./server-ext')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS,
   round, tierOf, promo, addPoints, addFund, afterOrderPaid,
@@ -4664,6 +4672,12 @@ require('./server-region')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS
 });
 
+/* 商务增强：协议价、自助对账单、品种资质、换货补发 */
+require('./server-biz')({
+  db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS,
+  round, tierOf, genOrderNo, deductBatches, saveImageBuffer
+});
+
 require('./server-sla')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, addFund, HOOKS
 });
@@ -4673,7 +4687,7 @@ require('./server-notify')({
 });
 
 /* ------------------------------------------------------------------ 静态资源 */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
 
 function serveStatic(req, res, pathname) {
   let filePath;
