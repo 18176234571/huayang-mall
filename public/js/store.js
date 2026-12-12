@@ -103,11 +103,18 @@ async function refreshCartCount() {
 }
 
 /* ---------------- 通用组件 ---------------- */
+function stockCfg() {
+  const s = (state.home && state.home.settings && state.home.settings.stock) || {};
+  const ample = Number(s.ample) > 0 ? Number(s.ample) : 50;
+  const low = Number(s.low) >= 0 ? Number(s.low) : 10;
+  return { ample, low: Math.min(low, ample - 1) };
+}
 function stockChip(n, small) {
   const v = Number(n) || 0;
+  const { ample, low } = stockCfg();
   if (v <= 0) return '<span class="chip danger">暂时缺货</span>';
-  if (v < 10) return `<span class="chip warn">仅剩 ${v} 件</span>`;
-  if (v < 50) return `<span class="chip">库存 ${v} 件</span>`;
+  if (v < low) return `<span class="chip warn">仅剩 ${v} 件</span>`;
+  if (v < ample) return `<span class="chip">库存 ${v} 件</span>`;
   return `<span class="chip ok">现货充足${small ? '' : ' · ' + v + ' 件'}</span>`;
 }
 function productChips(p) {

@@ -237,6 +237,7 @@ function seedDB() {
       companyName: COMPANY_NAME, companyLicense: COMPANY_LICENSE,
       notice: '自营仓直发，16:00 前下单当日出库；单笔满 99 元包邮，偏远地区除外。',
       freeFreight: 99, freight: 8, servicePhone: '0759-8888888',
+      stock: { ample: 50, low: 10 },
       services: ['正品保障', '极速发货', '七天无理由', '满99包邮']
     },
     banners: [
@@ -314,6 +315,8 @@ db.schedules = Array.isArray(db.schedules) ? db.schedules : [];
 /* 老库升级：补齐主体信息，单据抬头统一用公司全称 */
 db.settings = db.settings || {};
 if (!db.settings.companyName) { db.settings.companyName = COMPANY_NAME; save(); }
+/* 老库升级：补齐库存分档阈值（前台色块与后台偏低预警共用） */
+if (!db.settings.stock || typeof db.settings.stock !== 'object') { db.settings.stock = { ample: 50, low: 10 }; save(); }
 if (migrateBatches()) save();
 /* 老库升级：确保存在司机账号，否则配送模块无法演示 */
 if (!db.users.some(u => u.role === 'driver')) {
@@ -754,6 +757,16 @@ function dayText(d) {
   const x = new Date(d);
   if (Number.isNaN(x.getTime())) return '';
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+}
+function stockLowLine() {
+  const s = db.settings.stock || {};
+  const v = Number(s.low);
+  return Number.isFinite(v) ? v : 10;
+}
+function stockAmpleLine() {
+  const s = db.settings.stock || {};
+  const v = Number(s.ample);
+  return Number.isFinite(v) ? v : 50;
 }
 function daysToExpire(expireDate) {
   if (!expireDate) return null;
@@ -1781,7 +1794,7 @@ route('GET', '/api/admin/overview', (req, res) => {
       expiringBatches: db.products.reduce((s, p) => s + p.specs.reduce((t, sp) => t + (sp.batches || []).filter(b => b.qty > 0 && ['warn', 'danger'].includes(batchStatus(b))).length, 0), 0),
       expiredQty: db.products.reduce((s, p) => s + p.specs.reduce((t, sp) => t + specExpiredQty(sp), 0), 0),
       customers: db.users.filter(u => u.role === 'user').length,
-      lowStock: db.products.filter(p => p.stock < 100).length,
+      lowStock: db.products.filter(p => Number(p.stock || 0) < stockLowLine()).length,
       products: db.products.length
     },
     trend, catSales, top,
@@ -1917,7 +1930,7 @@ route('GET', '/api/admin/insight', (req, res, p, query) => {
     expiring: db.products.reduce((s, p) => s + p.specs.reduce((t, sp) => t + (sp.batches || []).filter(b => b.qty > 0 && ['warn', 'danger'].includes(batchStatus(b))).length, 0), 0),
     expiredQty: db.products.reduce((s, p) => s + p.specs.reduce((t, sp) => t + specExpiredQty(sp), 0), 0),
     dispatchException: db.orders.filter(o => o.delivery && o.delivery.exception && !o.delivery.exception.resolved).length,
-    lowStock: db.products.filter(p => Number(p.stock || 0) < 100).length
+    lowStock: db.products.filter(p => Number(p.stock || 0) < stockLowLine()).length
   };
 
   ok(res, { range: { from, to, days }, kpi, trend: buckets, topCustomers, cats, salesRank, productMargins, lowMargin, todos });
@@ -1936,7 +1949,7 @@ route('GET', '/api/admin/products', (req, res, p, query) => {
     stockCost: round(db.products.reduce((s, x) => s + Number(x.cost || 0) * Number(x.stock || 0), 0)),
     stockSale: round(db.products.reduce((s, x) => s + Number(x.price || 0) * Number(x.stock || 0), 0))
   };
-  ok(res, { list, categories: db.categories, summary });
+  ok(res, { list, categories: db.categories, summary, stockCfg: db.settings.stock || { ample: 50, low: 10 } });
 });
 
 function productFromBody(b) {
@@ -3839,6 +3852,15 @@ route('PUT', '/api/admin/settings', async (req, res) => {
       qrImg,
       note: String(o.note || '').trim().slice(0, 120)
     };
+  }
+  /* 库存分档阈值：前台“现货充足/库存/仅剩/缺货”色块与后台偏低预警共用一套口径 */
+  if ('stock' in patch) {
+    const s = Object.assign({}, db.settings.stock || {}, patch.stock || {});
+    const ample = Math.round(Number(s.ample)), low = Math.round(Number(s.low));
+    if (!(Number.isFinite(ample) && ample >= 1 && ample <= 100000)) return fail(res, '充足阈值需在 1–100000 之间');
+    if (!(Number.isFinite(low) && low >= 0 && low <= 100000)) return fail(res, '偏低阈值需在 0–100000 之间');
+    if (low >= ample) return fail(res, '偏低阈值需小于充足阈值');
+    patch.stock = { ample, low };
   }
   Object.assign(db.settings, patch);
   /* 首页轮播：每条都要有标题和可用图片，跳转地址只允许站内 hash 路由或外链，避免写入 javascript: 之类的脏链接 */

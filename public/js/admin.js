@@ -392,7 +392,7 @@ async function renderProducts(page) {
         <td><span class="price">${money(p.price)}</span><br><small class="muted" style="text-decoration:line-through">${money(p.marketPrice)}</small></td>
         <td>${money(p.cost)}</td>
         <td><b>${money(gross)}</b><br><span class="badge ${rate < 10 ? 'b-red' : rate < 20 ? 'b-gold' : 'b-green'}">${rate}%</span></td>
-        <td>${p.stock}${p.stock < 100 ? ' <span class="badge b-red">偏低</span>' : ''}</td>
+        <td>${p.stock}${p.stock < ((d.stockCfg || {}).low || 10) ? ' <span class="badge b-red">偏低</span>' : ''}</td>
         <td>${p.sales}</td>
         <td><span class="badge ${p.status === 'on' ? 'b-green' : 'b-gray'}">${p.status === 'on' ? '在售' : '已下架'}</span></td>
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="editProduct('${p.id}')">编辑</button>
@@ -1496,6 +1496,8 @@ async function renderMarketing(page) {
         <div class="panel-head"><h3>配送规则</h3></div>
         <div class="field"><label>包邮门槛（元）</label><input id="fFree" type="number" value="${s.settings.freeFreight}"></div>
         <div class="field"><label>基础运费（元）</label><input id="fFreight" type="number" value="${s.settings.freight}"></div>
+        <div class="field"><label>库存“现货充足”阈值（件）</label><input id="fStockAmple" type="number" min="1" value="${(s.settings.stock || {}).ample || 50}"><small class="muted">库存 ≥ 此值，前台显示“现货充足”</small></div>
+        <div class="field"><label>库存“偏低”阈值（件）</label><input id="fStockLow" type="number" min="0" value="${(s.settings.stock || {}).low || 10}"><small class="muted">库存低于此值，前台显示“仅剩 n 件”、后台标红“偏低”并在待办里计入库存偏低</small></div>
         <div class="field"><label>店铺公告</label><textarea id="fNotice">${esc(s.settings.notice)}</textarea></div>
         <button class="btn btn-primary" onclick="saveFreight()">保存配送规则</button>
       </div>`;
@@ -1759,7 +1761,7 @@ window.saveCoupon = async () => {
 };
 window.delCoupon = async id => { if (!confirm('确定删除该优惠券？')) return; await api('/api/admin/coupons/' + id, { method: 'DELETE' }); toast('已删除'); renderPage(); };
 window.saveFreight = async () => {
-  try { await api('/api/admin/settings', { method: 'PUT', body: { settings: { freeFreight: Number($('#fFree').value), freight: Number($('#fFreight').value), notice: $('#fNotice').value.trim() } } }); toast('配送规则已保存'); }
+  try { await api('/api/admin/settings', { method: 'PUT', body: { settings: { freeFreight: Number($('#fFree').value), freight: Number($('#fFreight').value), notice: $('#fNotice').value.trim(), stock: { ample: Number($('#fStockAmple').value), low: Number($('#fStockLow').value) } } } }); toast('配送规则已保存'); }
   catch (e) { toast(e.message); }
 };
 
