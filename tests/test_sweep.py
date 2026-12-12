@@ -8,6 +8,7 @@ import urllib.request
 import urllib.error
 import urllib.parse
 import sys
+import time
 
 B = os.environ.get('BASE') or ('http://127.0.0.1:' + os.environ.get('PORT', '18089'))
 ADMIN = os.environ.get('ADMIN_PHONE', '13800000000')
@@ -109,10 +110,19 @@ if tid:
     GETS.append(('/api/driver/tasks/%d' % tid, D))
 
 print('\n— 读接口扫测（%d 个）—' % len(GETS))
+RETRIED = []
 for path, tok in GETS:
     st, r, _ = req(path, token=tok)
+    # 线上偶发 502/超时（平台冷启动或限流），重试一次再判失败
+    if not (st == 200 and r.get('ok') is not False):
+        time.sleep(0.6)
+        st2, r2, _ = req(path, token=tok)
+        if st2 == 200 and r2.get('ok') is not False:
+            RETRIED.append(path)
+            st, r = st2, r2
     good = st == 200 and r.get('ok') is not False
     ok('GET ' + path, good, 'HTTP %s %s' % (st, json.dumps(r, ensure_ascii=False)[:150]))
+    time.sleep(0.08)
 
 print('\n— 导出类（直接返回文件流）—')
 for path in ['/api/admin/products/export', '/api/admin/orders/export',
