@@ -24,6 +24,7 @@ SUITES = [
     ('test_journey.py', 18089, DEMO),
     ('test_dedupe.py', 18090, DEMO),
     ('test_health.py', 18092, DEMO),
+    ('test_scenario.py', 18097, DEMO),
 ]
 
 
