@@ -3229,11 +3229,11 @@ const MENU_TEXT = {
   dashboard: '数据看板', products: '商品管理', orders: '订单管理', dispatch: '配送调度', inventory: '库存管理',
   marketing: '营销中心', members: '会员管理', sales: '业务员管理', settings: '店铺设置', system: '系统管理'
 };
+const SYSTEM_TABS = [['logs', '操作日志'], ['accounts', '子账号'], ['monitor', '运行监控']];
 async function renderSystem(page) {
   const tab = S.tab.system || 'logs';
   if (tab === 'accounts') return renderAccounts(page);
   if (tab === 'monitor') return renderMonitor(page);
-  const SYSTEM_TABS = [['logs', '操作日志'], ['accounts', '子账号'], ['monitor', '运行监控']];
   const qs = new URLSearchParams();
   if (S.cache.logAction) qs.set('action', S.cache.logAction);
   if (S.cache.logKeyword) qs.set('keyword', S.cache.logKeyword);
