@@ -9,7 +9,9 @@ import urllib.error
 import urllib.parse
 import sys
 
-B = 'http://127.0.0.1:' + os.environ.get('PORT', '18089')
+B = os.environ.get('BASE') or ('http://127.0.0.1:' + os.environ.get('PORT', '18089'))
+ADMIN = os.environ.get('ADMIN_PHONE', '13800000000')
+ADMIN_PWD = os.environ.get('ADMIN_PWD', 'admin123')
 PASS, FAIL = [], []
 
 
@@ -43,7 +45,7 @@ def login(phone, pwd):
     return req('/api/auth/login', 'POST', {'phone': phone, 'password': pwd})[1].get('token')
 
 
-A = login('13800000000', 'admin123')
+A = login(ADMIN, ADMIN_PWD)
 C1 = login('13900000001', '123456')
 C2 = login('13700000002', '123456')
 S = login('13600000004', '123456')
