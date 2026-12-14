@@ -2242,7 +2242,8 @@ route('POST', '/api/admin/products/import', async (req, res) => {
   /* 药品主数据：规格、经营范围、批准文号、厂家、条形码 —— 有列就落库，没列不影响老模板 */
   const iSpec = idxOf(['规格', '包装规格']), iScope = idxOf(['经营范围', '品类']);
   const iAppr = idxOf(['批准文号', '注册证号']), iMfr = idxOf(['生产企业', '厂家']);
-  const iBarcode = idxOf(['条形码', '条码', '内部编码']), iMarket = idxOf(['市场价', '原价']), iUnit = idxOf(['单位']);
+  const iBarcode = idxOf(['条形码', '条码']), iMarket = idxOf(['市场价', '原价']), iUnit = idxOf(['单位']);
+  const iInner = idxOf(['内部编码', '内部码', '货号']);
   const iBatch = idxOf(['批号', '生产批号']), iExpire = idxOf(['有效期至', '效期', '到期日']);
   const iFunc = idxOf(['功能主治', '适应症', '商品介绍']);
   const iSub = idxOf(['副标题', '卖点', '简介']);
@@ -2270,7 +2271,7 @@ route('POST', '/api/admin/products/import', async (req, res) => {
       scope: scopeOf(cell(iScope)),
       approvalNo: cell(iAppr).slice(0, 40),
       manufacturer: cell(iMfr).slice(0, 60),
-      barcode: cell(iBarcode).slice(0, 40),
+      barcode: (cell(iInner) || cell(iBarcode)).slice(0, 40),
       unit: cell(iUnit).slice(0, 10),
       marketPrice: Number(cell(iMarket)) > 0 ? Number(cell(iMarket)) : null,
       batchNo: cell(iBatch).slice(0, 30),
