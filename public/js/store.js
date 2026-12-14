@@ -32,7 +32,7 @@ async function api(path, opt = {}) {
 
 function svcPhone() {
   const s = (state.home && state.home.settings) || {};
-  return s.servicePhone || '0759-8888888';
+  return s.servicePhone || '0759-0000000（待开通）';
 }
 /* 页头页脚客服电话跟随后台「店铺设置 → 客服电话」，避免两处不一致 */
 function syncSvcPhone() {
@@ -350,8 +350,16 @@ function renderProduct(p, related) {
       ${p.status !== 'on' ? '<div class="scope-note" style="background:#fff4e5;border-color:#f0d3a8;color:#a35a12">⚠️ 该商品已下架，暂不可购买，可先看规格或联系业务员补货</div>' : ''}
       <div class="sla-line">🚚 湛江市区每日 17:00 前下单，当日 20:00 前送达；辖县次日达，省内 2 天，省外 3 天</div>
       <div class="spec-block"><div class="label">选择规格</div><div class="spec-opts" id="specOpts">${specs}</div></div>
+      <div class="spec-block" id="packBlock" style="display:none"><div class="label">计价单位</div>
+        <div class="spec-opts" id="packOpts">
+          <div class="spec-opt on" data-p="0">按${esc(p.unit || '件')}散买</div>
+          <div class="spec-opt" data-p="1">整件（<span id="packUnitTxt"></span>）</div>
+        </div>
+        <div class="scope-note" id="packNote" style="display:none"></div>
+      </div>
       <div class="spec-block"><div class="label">购买数量</div>
         <div class="qty"><button id="qMinus">−</button><span id="qNum">1</span><button id="qPlus">+</button></div>
+        <div class="scope-note" id="qtyNote" style="display:none"></div>
       </div>
       <div class="buy-row">
         ${p.status !== 'on'
@@ -384,20 +392,44 @@ function renderProduct(p, related) {
 }
 
 function bindProduct(p) {
-  let specIdx = 0, qty = 1;
+  let specIdx = 0, qtyRaw = 1, packMode = 0;
   const opts = [...$('#specOpts').querySelectorAll('.spec-opt')];
   const priceEl = $('.price.now');
+  const packOf = () => Number(p.specs[specIdx].packQty || 1);
+  const totalQty = () => (packMode === 1 ? qtyRaw * packOf() : qtyRaw);
   const update = () => {
     const s = p.specs[specIdx];
+    const pack = packOf();
     priceEl.innerHTML = `<small>¥</small>${Number(s.price).toFixed(2)}`;
-    $('#qNum').textContent = qty;
     if ($('#bbPrice')) $('#bbPrice').textContent = Number(s.price).toFixed(2);
+    /* 整件装量大于 1 才出现「计价单位」切换；散买是不限制的最小单位 */
+    if ($('#packBlock')) $('#packBlock').style.display = pack > 1 ? '' : 'none';
+    if ($('#packUnitTxt')) $('#packUnitTxt').textContent = `${pack}${p.unit || '件'}/件`;
+    if (pack > 1) { $('#packOpts').querySelectorAll('.spec-opt').forEach(x => x.classList.toggle('on', Number(x.dataset.p) === packMode)); }
+    else packMode = 0;
+    $('#qNum').textContent = qtyRaw;
+    const note = $('#qtyNote');
+    if (note) {
+      if (packMode === 1) {
+        note.style.display = '';
+        note.textContent = `按整件下单：${qtyRaw} 件 × 整件装量 ${pack}${p.unit || '件'} = ${totalQty()}${p.unit || '件'}，小计 ¥${(totalQty() * Number(s.price)).toFixed(2)}`;
+      } else {
+        note.style.display = 'none';
+      }
+    }
   };
   opts.forEach(o => o.onclick = () => {
-    specIdx = Number(o.dataset.i); opts.forEach(x => x.classList.remove('on')); o.classList.add('on'); update();
+    specIdx = Number(o.dataset.i); qtyRaw = 1; packMode = 0;
+    opts.forEach(x => x.classList.remove('on')); o.classList.add('on'); update();
   });
-  $('#qMinus').onclick = () => { qty = Math.max(1, qty - 1); $('#qNum').textContent = qty; };
-  $('#qPlus').onclick = () => { qty = Math.min(99, qty + 1); $('#qNum').textContent = qty; };
+  if ($('#packOpts')) $('#packOpts').querySelectorAll('.spec-opt').forEach(o => o.onclick = () => {
+    packMode = Number(o.dataset.p); qtyRaw = 1; update();
+  });
+  $('#qMinus').onclick = () => { qtyRaw = Math.max(1, qtyRaw - 1); update(); };
+  $('#qPlus').onclick = () => {
+    const cap = packMode === 1 ? Math.floor(p.specs[specIdx].stock / packOf()) : p.specs[specIdx].stock;
+    qtyRaw = Math.min(Math.max(1, cap), qtyRaw + 1); update();
+  };
   const specName = () => p.specs[specIdx].name;
   const notifyBtn = $('#notifyMe');
   if (notifyBtn) notifyBtn.onclick = async () => {
@@ -409,7 +441,7 @@ function bindProduct(p) {
   };
   if ($('#addCart')) $('#addCart').onclick = async () => {
     if (needLogin()) return;
-    try { await api('/api/cart', { method: 'POST', body: { productId: p.id, spec: specName(), qty } }); await refreshCartCount(); toast('已加入购物车'); }
+    try { await api('/api/cart', { method: 'POST', body: { productId: p.id, spec: specName(), qty: totalQty() } }); await refreshCartCount(); toast(packMode === 1 ? `已加入购物车：${qtyRaw} 件（${totalQty()}${p.unit || '件'}）` : '已加入购物车'); }
     catch (e) { toast(e.message); }
   };
   if ($('#sharePoster')) $('#sharePoster').onclick = () => openPoster(p, specIdx);
@@ -432,7 +464,7 @@ function bindProduct(p) {
   if ($('#buyNow')) $('#buyNow').onclick = () => {
     if (needLogin()) return;
     const s = p.specs[specIdx];
-    sessionStorage.setItem('hy_buynow', JSON.stringify([{ productId: p.id, name: p.name, spec: s.name, price: s.price, qty, img: p.img }]));
+    sessionStorage.setItem('hy_buynow', JSON.stringify([{ productId: p.id, name: p.name, spec: s.name, price: s.price, qty: totalQty(), qtyText: packMode === 1 ? `${qtyRaw} 件（${totalQty()}${p.unit || '件'}）` : '', img: p.img }]));
     location.hash = '#/checkout?mode=buynow';
   };
   document.querySelectorAll('.detail-tabs .tab').forEach(tab => tab.onclick = async () => {

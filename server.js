@@ -241,7 +241,7 @@ function seedDB() {
       shopName: '华阳自营商城', slogan: '正品直供 · 健康到家',
       companyName: COMPANY_NAME, companyLicense: COMPANY_LICENSE,
       notice: '自营仓直发，16:00 前下单当日出库；单笔满 99 元包邮，偏远地区除外。',
-      freeFreight: 99, freight: 8, servicePhone: '0759-8888888',
+      freeFreight: 99, freight: 8, servicePhone: '0759-0000000（待开通）',
       stock: { ample: 50, low: 10 },
       services: ['正品保障', '极速发货', '七天无理由', '满99包邮']
     },
@@ -1089,7 +1089,8 @@ route('GET', '/api/products', (req, res, params, query) => {
   if (query.cat) list = list.filter(p => p.catId === query.cat);
   if (query.keyword) {
     const k = query.keyword.trim();
-    list = list.filter(p => p.name.includes(k) || p.sub.includes(k) || p.tags.join(' ').includes(k));
+    list = list.filter(p => p.name.includes(k) || p.sub.includes(k) || p.tags.join(' ').includes(k)
+      || (p.barcode && p.barcode.includes(k)));   /* 支持扫码枪把内部编码打进搜索框 */
   }
   if (query.min) list = list.filter(p => p.price >= Number(query.min));
   if (query.max) list = list.filter(p => p.price <= Number(query.max));
@@ -2033,7 +2034,14 @@ route('GET', '/api/admin/products', (req, res, p, query) => {
 
 function productFromBody(b) {
   const specs = b.specs && b.specs.length
-    ? b.specs.map(s => ({ name: s.name, price: Number(s.price), stock: Number(s.stock), batches: Array.isArray(s.batches) ? s.batches : undefined }))
+    ? b.specs.map(s => {
+        const pq = Math.round(Number(s.packQty));
+        return {
+          name: s.name, price: Number(s.price), stock: Number(s.stock),
+          packQty: pq > 1 ? pq : undefined,
+          batches: Array.isArray(s.batches) ? s.batches : undefined
+        };
+      })
     : [{ name: '默认规格', price: Number(b.price || 0), stock: Number(b.stock || 0) }];
   const cost = b.cost === '' || b.cost == null ? null : Number(b.cost);
   return {
@@ -2088,7 +2096,12 @@ route('PUT', '/api/admin/products/:id', async (req, res, p) => {
   if (Array.isArray(b.specs)) {
     body.specs = b.specs.map(s => {
       const old = oldSpecs.find(o => o.name === s.name);
-      return { name: s.name, price: Number(s.price), stock: Number(s.stock), batches: Array.isArray(s.batches) ? s.batches : (old ? old.batches : undefined) };
+      const pq = s.packQty !== undefined && s.packQty !== '' ? Math.round(Number(s.packQty)) : (old ? old.packQty : undefined);
+      return {
+        name: s.name, price: Number(s.price), stock: Number(s.stock),
+        packQty: pq > 1 ? pq : undefined,
+        batches: Array.isArray(s.batches) ? s.batches : (old ? old.batches : undefined)
+      };
     });
   } else {
     body.specs = oldSpecs;
@@ -2233,6 +2246,8 @@ route('POST', '/api/admin/products/import', async (req, res) => {
   const iBatch = idxOf(['批号', '生产批号']), iExpire = idxOf(['有效期至', '效期', '到期日']);
   const iFunc = idxOf(['功能主治', '适应症', '商品介绍']);
   const iSub = idxOf(['副标题', '卖点', '简介']);
+  const iPack = idxOf(['件装量', '整件装量']), iDosage = idxOf(['剂型']);
+  const iStore = idxOf(['储存条件', '储存', '贮藏']), iBrand = idxOf(['品牌']);
   const dayOk = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '').trim()) ? String(v).trim() : '');
   const SCOPE_MAP = { '药品': 'drug', '器械': 'device', '医疗器械': 'device', '食品': 'food', '保健': 'food', '化妆品': 'cosmetic' };
   const scopeOf = v => SCOPE_MAP[String(v || '').trim()] || '';
@@ -2261,8 +2276,21 @@ route('POST', '/api/admin/products/import', async (req, res) => {
       batchNo: cell(iBatch).slice(0, 30),
       expireDate: dayOk(cell(iExpire)),
       func: cell(iFunc).replace(/[\r\n]+/g, ' ').slice(0, 600),
-      sub: cell(iSub).slice(0, 60)
+      sub: cell(iSub).slice(0, 60),
+      packQty: Math.max(1, Math.round(Number(cell(iPack)) || 1)),
+      dosage: cell(iDosage).slice(0, 20),
+      storage: cell(iStore).slice(0, 40),
+      brand: cell(iBrand).slice(0, 20)
     };
+    /* 规格参数表：客户点「规格参数」要有东西看，全部来自 ERP 主数据 */
+    const paramRows = [];
+    if (meta.approvalNo) paramRows.push(['批准文号', meta.approvalNo]);
+    if (meta.manufacturer) paramRows.push(['生产企业', meta.manufacturer]);
+    if (specName) paramRows.push(['包装规格', specName]);
+    if (meta.dosage) paramRows.push(['剂型', meta.dosage]);
+    if (meta.unit) paramRows.push(['销售单位', meta.unit]);
+    if (meta.packQty > 1) paramRows.push(['整件装量', `${meta.packQty}${meta.unit || '件'}/件`]);
+    if (meta.storage) paramRows.push(['储存条件', meta.storage]);
     let target = id ? db.products.find(x => x.id === id) : db.products.find(x => x.name === name);
     if (target) {
       target.price = price;
@@ -2272,6 +2300,7 @@ route('POST', '/api/admin/products/import', async (req, res) => {
       if (cat) target.catId = cat.id;
       if (target.specs.length === 1) target.specs[0].price = price;
       if (specName && target.specs.length === 1) target.specs[0].name = specName;
+      if (target.specs.length === 1) target.specs[0].packQty = meta.packQty > 1 ? meta.packQty : undefined;
       if (meta.scope) target.scope = meta.scope;
       if (meta.approvalNo) target.approvalNo = meta.approvalNo;
       if (meta.manufacturer) target.manufacturer = meta.manufacturer;
@@ -2281,6 +2310,8 @@ route('POST', '/api/admin/products/import', async (req, res) => {
       else if (iMarket >= 0) target.marketPrice = price;   /* 填了市场价列但为空：清掉旧划线价，避免虚构原价 */
       if (meta.func) target.detail = [`功能主治：${meta.func}`];
       if (meta.sub) target.sub = meta.sub;
+      if (paramRows.length) target.params = paramRows;
+      if (meta.brand) target.brand = meta.brand;
       updated++;
     } else {
       const product = Object.assign({
@@ -2289,9 +2320,11 @@ route('POST', '/api/admin/products/import', async (req, res) => {
       }, productFromBody({
         name, catId: cat ? cat.id : 'c1', price, cost: cost == null ? undefined : cost,
         stock: stock == null ? 0 : stock, status: statusText && /下架|off/i.test(statusText) ? 'off' : 'on',
-        specs: [{ name: specName || '默认规格', price, stock: stock == null ? 0 : stock }],
+        specs: [{ name: specName || '默认规格', price, stock: stock == null ? 0 : stock, packQty: meta.packQty > 1 ? meta.packQty : undefined }],
         marketPrice: meta.marketPrice || price,
         sub: meta.sub || '',
+        brand: meta.brand || undefined,
+        params: paramRows,
         detail: meta.func ? [`功能主治：${meta.func}`] : []
       }));
       if (meta.scope) product.scope = meta.scope;
