@@ -101,6 +101,11 @@ module.exports = function install(ctx) {
     dirty = true;
   });
 
+  /* 商品图缺省：没有上传主图的品种统一用占位图，避免前台出现裂图 */
+  db.products.forEach(p => {
+    if (!p.img) { p.img = '/images/noimg.svg'; dirty = true; }
+  });
+
   /* 分类排序：在售商品多的分类在前，空分类沉底。真实品种表导入后按销量结构自动排位 */
   {
     const onSale = db.products.filter(p => p.status === 'on');

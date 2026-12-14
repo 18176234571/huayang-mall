@@ -2206,6 +2206,7 @@ route('POST', '/api/admin/products/import', async (req, res) => {
   const iAppr = idxOf(['批准文号', '注册证号']), iMfr = idxOf(['生产企业', '厂家']);
   const iBarcode = idxOf(['条形码', '条码']), iMarket = idxOf(['市场价', '原价']), iUnit = idxOf(['单位']);
   const iBatch = idxOf(['批号', '生产批号']), iExpire = idxOf(['有效期至', '效期', '到期日']);
+  const iFunc = idxOf(['功能主治', '适应症', '商品介绍']);
   const dayOk = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '').trim()) ? String(v).trim() : '');
   const SCOPE_MAP = { '药品': 'drug', '器械': 'device', '医疗器械': 'device', '食品': 'food', '保健': 'food', '化妆品': 'cosmetic' };
   const scopeOf = v => SCOPE_MAP[String(v || '').trim()] || '';
@@ -2232,7 +2233,8 @@ route('POST', '/api/admin/products/import', async (req, res) => {
       unit: cell(iUnit).slice(0, 10),
       marketPrice: Number(cell(iMarket)) > 0 ? Number(cell(iMarket)) : null,
       batchNo: cell(iBatch).slice(0, 30),
-      expireDate: dayOk(cell(iExpire))
+      expireDate: dayOk(cell(iExpire)),
+      func: cell(iFunc).replace(/[\r\n]+/g, ' ').slice(0, 600)
     };
     let target = id ? db.products.find(x => x.id === id) : db.products.find(x => x.name === name);
     if (target) {
@@ -2249,6 +2251,7 @@ route('POST', '/api/admin/products/import', async (req, res) => {
       if (meta.barcode) target.barcode = meta.barcode;
       if (meta.unit) target.unit = meta.unit;
       if (meta.marketPrice) { target.marketPrice = meta.marketPrice; }
+      if (meta.func) target.detail = [`功能主治：${meta.func}`];
       updated++;
     } else {
       const product = Object.assign({
@@ -2258,7 +2261,8 @@ route('POST', '/api/admin/products/import', async (req, res) => {
         name, catId: cat ? cat.id : 'c1', price, cost: cost == null ? undefined : cost,
         stock: stock == null ? 0 : stock, status: statusText && /下架|off/i.test(statusText) ? 'off' : 'on',
         specs: [{ name: specName || '默认规格', price, stock: stock == null ? 0 : stock }],
-        marketPrice: meta.marketPrice || price
+        marketPrice: meta.marketPrice || price,
+        detail: meta.func ? [`功能主治：${meta.func}`] : []
       }));
       if (meta.scope) product.scope = meta.scope;
       if (meta.approvalNo) product.approvalNo = meta.approvalNo;
