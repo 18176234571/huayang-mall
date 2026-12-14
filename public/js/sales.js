@@ -640,8 +640,8 @@ async function renderPlace(page) {
         <td><div class="product-pick"><img src="${p.img}"><div class="nm"><b>${esc(p.name)}</b><small>${esc(p.sub || '')}</small></div></div></td>
         <td class="price">${money(p.price)}</td>
         <td>${p.stock < 100 ? `<span class="stock-low">${p.stock}</span>` : p.stock}</td>
-        <td><select class="pick-select" id="pickSpec-${p.id}">${p.specs.map(s => `<option value="${esc(s.name)}" data-price="${s.price}" data-stock="${s.stock}">${esc(s.name)} · ¥${s.price}</option>`).join('')}</select></td>
-        <td><input id="pickQty-${p.id}" type="number" min="1" value="1" style="width:58px;height:30px;border:1px solid #e6eae7;border-radius:7px;text-align:center"></td>
+        <td><select class="pick-select" id="pickSpec-${p.id}">${p.specs.map(s => `<option value="${esc(s.name)}" data-price="${s.price}" data-stock="${s.stock}" data-pack="${s.packQty || 1}">${esc(s.name)} · ¥${s.price}${(s.packQty || 1) > 1 ? `（${s.packQty}${esc(p.unit || '')}/件）` : ''}</option>`).join('')}</select></td>
+        <td><input id="pickQty-${p.id}" type="number" min="1" value="1" style="width:58px;height:30px;border:1px solid #e6eae7;border-radius:7px;text-align:center">${p.specs.some(s => (s.packQty || 1) > 1) ? `<select id="pickUnit-${p.id}" style="height:30px;border:1px solid #e6eae7;border-radius:7px;margin-left:4px"><option value="1">散</option><option value="pack">件</option></select>` : ''}</td>
         <td style="text-align:right"><button class="btn btn-sm btn-primary" onclick="addToCart('${p.id}')">加入</button></td>
       </tr>`).join('')}</tbody></table>
     </div>
@@ -702,8 +702,11 @@ window.addToCart = pid => {
   if (!p) return;
   const sel = $('#pickSpec-' + pid);
   const opt = sel.options[sel.selectedIndex];
-  const spec = sel.value, price = Number(opt.dataset.price), stock = Number(opt.dataset.stock);
-  const qty = Math.max(1, Math.min(stock, Math.round(Number($('#pickQty-' + pid).value || 1))));
+  const spec = sel.value, price = Number(opt.dataset.price), stock = Number(opt.dataset.stock), pack = Math.max(1, Number(opt.dataset.pack) || 1);
+  const unitSel = $('#pickUnit-' + pid);
+  const byPack = unitSel && unitSel.value === 'pack' && pack > 1;
+  let qty = Math.max(1, Math.round(Number($('#pickQty-' + pid).value || 1))) * (byPack ? pack : 1);
+  qty = Math.min(stock, qty);
   const exists = S.cart.find(i => i.productId === pid && i.spec === spec);
   if (exists) {
     if (exists.qty + qty > stock) return toast('超过该规格库存');
@@ -712,7 +715,7 @@ window.addToCart = pid => {
     if (qty > stock) return toast('超过该规格库存');
     S.cart.push({ productId: pid, name: p.name, spec, price, qty, img: p.img, stock });
   }
-  toast('已加入代客清单'); renderPage();
+  toast(byPack ? `已加入 ${Math.ceil(qty / pack)} 件（${qty}${p.unit || ''}）` : '已加入代客清单'); renderPage();
 };
 window.changeLine = (idx, delta) => {
   captureAddress();
