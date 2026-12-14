@@ -240,7 +240,7 @@ function seedDB() {
     settings: {
       shopName: '华阳自营商城', slogan: '正品直供 · 健康到家',
       companyName: COMPANY_NAME, companyLicense: COMPANY_LICENSE,
-      notice: '自营仓直发，16:00 前下单当日出库；单笔满 99 元包邮，偏远地区除外。',
+      notice: '自营仓直发，湛江市区每日 17:00 前下单当日 20:00 前送达；单笔满 99 元包邮，偏远地区除外。',
       freeFreight: 99, freight: 8, servicePhone: '0759-0000000（待开通）',
       packDiscount: 0.02, packMinOrder: 1,
       stock: { ample: 50, low: 10 },
@@ -1088,13 +1088,23 @@ route('GET', '/api/home', (req, res) => {
   }));
   /* 首页只展示有在售商品的分类，空分类不占位置；全部为空时退回完整列表 */
   const shown = catView.filter(c => c.count > 0);
+  /* 特惠位：有真实划线价的优先；没有就推整件让利，避免首页出现空区块 */
+  const dealList = (() => {
+    const withMarket = onSale.filter(p => p.marketPrice > p.price)
+      .sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price));
+    if (withMarket.length) return withMarket.slice(0, 4);
+    return onSale.filter(p => Number((p.specs[0] || {}).packQty || 1) > 1 && p.stock > 0)
+      .sort((a, b) => (Number(b.specs[0].price) * Number(b.specs[0].packQty))
+        - (Number(a.specs[0].price) * Number(a.specs[0].packQty)))
+      .slice(0, 4);
+  })();
   ok(res, {
     settings: db.settings,
     banners: db.banners,
     categories: shown.length ? shown : catView,
     hot: hotPick(onSale, 8),
     fresh: onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6),
-    deals: onSale.filter(p => p.marketPrice > p.price).sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price)).slice(0, 4)
+    deals: dealList
   });
 });
 

@@ -232,10 +232,10 @@ function renderHome() {
     <div class="cat-grid">${cats}</div>
   </section>
 
-  <section class="section">
-    <div class="section-head"><h2>限时特惠<span class="sub">自营补贴价，售完即止</span></h2><a class="more" href="#/list?sort=default">更多优惠 ›</a></div>
+  ${(h.deals && h.deals.length) ? `<section class="section">
+    <div class="section-head"><h2>整件特惠<span class="sub">买满一件再让利，售完即止</span></h2><a class="more" href="#/list?sort=default">更多优惠 ›</a></div>
     <div class="grid-products">${h.deals.map(productCard).join('')}</div>
-  </section>
+  </section>` : ''}
 
   <section class="section">
     <div class="section-head"><h2>热销榜单<span class="sub">近 30 天销量领先</span></h2><a class="more" href="#/list?sort=sales">完整榜单 ›</a></div>
