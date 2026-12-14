@@ -1088,15 +1088,14 @@ route('GET', '/api/home', (req, res) => {
   }));
   /* 首页只展示有在售商品的分类，空分类不占位置；全部为空时退回完整列表 */
   const shown = catView.filter(c => c.count > 0);
-  /* 特惠位：有真实划线价的优先；没有就推整件让利，避免首页出现空区块 */
+  /* 特惠位：以「整件让利」为主（真实可见的优惠额），不足 4 个再补真实划线价的品种 */
   const dealList = (() => {
-    const withMarket = onSale.filter(p => p.marketPrice > p.price)
-      .sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price));
-    if (withMarket.length) return withMarket.slice(0, 4);
-    return onSale.filter(p => Number((p.specs[0] || {}).packQty || 1) > 1 && p.stock > 0)
+    const packOnes = onSale.filter(p => Number((p.specs[0] || {}).packQty || 1) > 1 && p.stock > 0)
       .sort((a, b) => (Number(b.specs[0].price) * Number(b.specs[0].packQty))
-        - (Number(a.specs[0].price) * Number(a.specs[0].packQty)))
-      .slice(0, 4);
+        - (Number(a.specs[0].price) * Number(a.specs[0].packQty)));
+    const market = onSale.filter(p => p.marketPrice > p.price)
+      .sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price));
+    return packOnes.concat(market).slice(0, 4);
   })();
   ok(res, {
     settings: db.settings,
