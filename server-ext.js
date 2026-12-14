@@ -101,6 +101,19 @@ module.exports = function install(ctx) {
     dirty = true;
   });
 
+  /* 分类排序：在售商品多的分类在前，空分类沉底。真实品种表导入后按销量结构自动排位 */
+  {
+    const onSale = db.products.filter(p => p.status === 'on');
+    const cnt = c => onSale.filter(p => p.catId === c.id).length;
+    const filled = db.categories.filter(c => cnt(c) > 0).sort((a, b) => cnt(b) - cnt(a) || (a.sort || 0) - (b.sort || 0));
+    const empty = db.categories.filter(c => cnt(c) === 0);
+    const ordered = filled.concat(empty);
+    if (ordered.some((c, i) => (c.sort || 0) !== i + 1)) {
+      ordered.forEach((c, i) => { c.sort = i + 1; });
+      dirty = true;
+    }
+  }
+
   if (dirty) save();
 
   const customers = () => db.users.filter(u => u.role === 'user');

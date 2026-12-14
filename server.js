@@ -1040,13 +1040,16 @@ route('GET', '/api/health', (req, res) => ok(res, { service: 'huayang-mall', tim
 
 route('GET', '/api/home', (req, res) => {
   const onSale = db.products.filter(p => p.status === 'on');
+  const catView = db.categories.slice().sort((a, b) => a.sort - b.sort).map(c => ({
+    ...c, count: onSale.filter(p => p.catId === c.id).length,
+    cover: (onSale.find(p => p.catId === c.id) || {}).img || ''
+  }));
+  /* 首页只展示有在售商品的分类，空分类不占位置；全部为空时退回完整列表 */
+  const shown = catView.filter(c => c.count > 0);
   ok(res, {
     settings: db.settings,
     banners: db.banners,
-    categories: db.categories.slice().sort((a, b) => a.sort - b.sort).map(c => ({
-      ...c, count: onSale.filter(p => p.catId === c.id).length,
-      cover: (onSale.find(p => p.catId === c.id) || {}).img || ''
-    })),
+    categories: shown.length ? shown : catView,
     hot: onSale.slice().sort((a, b) => b.sales - a.sales).slice(0, 8),
     fresh: onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6),
     deals: onSale.filter(p => p.marketPrice > p.price).sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price)).slice(0, 4)
