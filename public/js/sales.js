@@ -587,6 +587,7 @@ async function renderPlace(page) {
   const [custRes, prodRes, home] = await Promise.all([api('/api/sales/customers'), api('/api/sales/products'), api('/api/home')]);
   S.cache.customers = custRes.list; S.cache.products = prodRes.list;
   S.cache.freeFreight = Number(home.settings.freeFreight || 99); S.cache.freightFee = Number(home.settings.freight || 8);
+  S.cache.packDisc = Number(home.settings.packDiscount == null ? 0.02 : home.settings.packDiscount);
   const customers = custRes.list;
   if (!customers.length) {
     page.innerHTML = `<div class="empty card"><span class="ico">👥</span>还没有客户，先新增客户再代客下单<div style="margin-top:16px"><button class="btn btn-primary" onclick="openCustomer()">新增客户</button></div></div>`;
@@ -705,17 +706,19 @@ window.addToCart = pid => {
   const spec = sel.value, price = Number(opt.dataset.price), stock = Number(opt.dataset.stock), pack = Math.max(1, Number(opt.dataset.pack) || 1);
   const unitSel = $('#pickUnit-' + pid);
   const byPack = unitSel && unitSel.value === 'pack' && pack > 1;
+  /* 整件价与服务端同一口径：满一件后单价再让 packDiscount */
+  const linePrice = byPack ? Math.round(price * (1 - Number(S.cache.packDisc || 0)) * 100) / 100 : price;
   let qty = Math.max(1, Math.round(Number($('#pickQty-' + pid).value || 1))) * (byPack ? pack : 1);
   qty = Math.min(stock, qty);
   const exists = S.cart.find(i => i.productId === pid && i.spec === spec);
   if (exists) {
     if (exists.qty + qty > stock) return toast('超过该规格库存');
-    exists.qty += qty;
+    exists.qty += qty; exists.price = linePrice;
   } else {
     if (qty > stock) return toast('超过该规格库存');
-    S.cart.push({ productId: pid, name: p.name, spec, price, qty, img: p.img, stock });
+    S.cart.push({ productId: pid, name: p.name, spec, price: linePrice, qty, img: p.img, stock });
   }
-  toast(byPack ? `已加入 ${Math.ceil(qty / pack)} 件（${qty}${p.unit || ''}）` : '已加入代客清单'); renderPage();
+  toast(byPack ? `已加入 ${Math.ceil(qty / pack)} 件（${qty}${p.unit || ''}），整件价 ¥${linePrice}/${p.unit || '件'}` : '已加入代客清单'); renderPage();
 };
 window.changeLine = (idx, delta) => {
   captureAddress();

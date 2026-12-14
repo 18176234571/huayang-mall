@@ -1677,6 +1677,8 @@ async function renderMarketing(page) {
         <div class="field"><label>基础运费（元）</label><input id="fFreight" type="number" value="${s.settings.freight}"></div>
         <div class="field"><label>库存“现货充足”阈值（件）</label><input id="fStockAmple" type="number" min="1" value="${(s.settings.stock || {}).ample || 50}"><small class="muted">库存 ≥ 此值，前台显示“现货充足”</small></div>
         <div class="field"><label>库存“偏低”阈值（件）</label><input id="fStockLow" type="number" min="0" value="${(s.settings.stock || {}).low || 10}"><small class="muted">库存低于此值，前台显示“仅剩 n 件”、后台标红“偏低”并在待办里计入库存偏低</small></div>
+        <div class="field"><label>整件让利（%）</label><input id="fPackDisc" type="number" min="0" max="10" step="0.5" value="${((s.settings.packDiscount == null ? 0.02 : s.settings.packDiscount) * 100).toFixed(1)}"><small class="muted">买满一件后单价再让这个比例，0 为不让利，最多 10%。购物车、结算、订单同一口径</small></div>
+        <div class="field"><label>整件最小起订（件）</label><input id="fPackMin" type="number" min="1" max="99" value="${s.settings.packMinOrder || 1}"><small class="muted">选“按件”下单时最少几件，1 表示不限制</small></div>
         <div class="field"><label>店铺公告</label><textarea id="fNotice">${esc(s.settings.notice)}</textarea></div>
         <button class="btn btn-primary" onclick="saveFreight()">保存配送规则</button>
       </div>`;
@@ -1940,7 +1942,7 @@ window.saveCoupon = async () => {
 };
 window.delCoupon = async id => { if (!confirm('确定删除该优惠券？')) return; await api('/api/admin/coupons/' + id, { method: 'DELETE' }); toast('已删除'); renderPage(); };
 window.saveFreight = async () => {
-  try { await api('/api/admin/settings', { method: 'PUT', body: { settings: { freeFreight: Number($('#fFree').value), freight: Number($('#fFreight').value), notice: $('#fNotice').value.trim(), stock: { ample: Number($('#fStockAmple').value), low: Number($('#fStockLow').value) } } } }); toast('配送规则已保存'); }
+  try { await api('/api/admin/settings', { method: 'PUT', body: { settings: { freeFreight: Number($('#fFree').value), freight: Number($('#fFreight').value), notice: $('#fNotice').value.trim(), packDiscount: Number($('#fPackDisc').value) / 100, packMinOrder: Number($('#fPackMin').value), stock: { ample: Number($('#fStockAmple').value), low: Number($('#fStockLow').value) } } } }); toast('配送规则已保存'); }
   catch (e) { toast(e.message); }
 };
 

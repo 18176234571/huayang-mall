@@ -35,6 +35,14 @@ module.exports = function install(ctx) {
     'transfers', 'subscriptions', 'commSettlements', 'salesTargets', 'qualDocs'].forEach(arr);
 
   db.settings = db.settings || {};
+  /* 整件让利与起订件数：老库没有这两个键，补上默认值（2% / 1 件） */
+  if (!Number.isFinite(Number(db.settings.packDiscount))) { db.settings.packDiscount = 0.02; dirty = true; }
+  if (!Number.isFinite(Number(db.settings.packMinOrder))) { db.settings.packMinOrder = 1; dirty = true; }
+  /* 药品没有「七天无理由」，老数据里的服务承诺改成质量包退换 */
+  if (Array.isArray(db.settings.services) && db.settings.services.includes('七天无理由')) {
+    db.settings.services = db.settings.services.map(s => (s === '七天无理由' ? '质量问题包退换' : s));
+    dirty = true;
+  }
   if (!db.settings.compliance || typeof db.settings.compliance !== 'object') {
     db.settings.compliance = {
       requireQual: false,      // 未通过首营审核是否禁止下单（默认关，避免存量客户被拦）
@@ -109,6 +117,19 @@ module.exports = function install(ctx) {
     if (!p.img || (DEMO_IMG.test(p.img) && !isDemo)) { p.img = '/images/noimg.svg'; dirty = true; }
   });
 
+  /* 分类归位：ERP 把抽纸、大米、风扇这类日用品也挂在「药品」范围，
+     入口处按关键词把它们挪到「其他」，避免药店目录里混进日用品 */
+  if (db.settings.dailyMoved !== true) {
+    const other = db.categories.find(c => /其他|其它/.test(c.name));
+    const DAILY = /(抽纸|卷纸|纸巾|卫生纸|纸尿裤|洗衣液|洗洁精|拖鞋|毛巾|牙膏|牙刷|蚊香|风扇|落地扇|大米|猫牙米|香米|食用油|医生服|护士服)/;
+    if (other) {
+      db.products.forEach(p => {
+        if (p.catId !== other.id && DAILY.test(p.name)) { p.catId = other.id; dirty = true; }
+      });
+    }
+    db.settings.dailyMoved = true; dirty = true;
+  }
+
   /* 分类排序：在售商品多的分类在前，空分类沉底。真实品种表导入后按销量结构自动排位 */
   {
     const onSale = db.products.filter(p => p.status === 'on');
@@ -120,6 +141,19 @@ module.exports = function install(ctx) {
       ordered.forEach((c, i) => { c.sort = i + 1; });
       dirty = true;
     }
+  }
+
+  /* 分类归位：ERP 把抽纸、大米、风扇这类日用品也挂在「药品」范围，
+     入口处按关键词把它们挪到「其他」，避免药店目录里混进日用品 */
+  if (db.settings.dailyMoved !== true) {
+    const other = db.categories.find(c => /其他|其它/.test(c.name));
+    const DAILY = /(抽纸|卷纸|纸巾|卫生纸|纸尿裤|洗衣液|洗洁精|拖鞋|毛巾|牙膏|牙刷|蚊香|风扇|落地扇|大米|猫牙米|香米|食用油|医生服|护士服)/;
+    if (other) {
+      db.products.forEach(p => {
+        if (p.catId !== other.id && DAILY.test(p.name)) { p.catId = other.id; dirty = true; }
+      });
+    }
+    db.settings.dailyMoved = true; dirty = true;
   }
 
   if (dirty) save();

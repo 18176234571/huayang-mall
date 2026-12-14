@@ -393,15 +393,28 @@ function renderProduct(p, related) {
 
 function bindProduct(p) {
   let specIdx = 0, qtyRaw = 1, packMode = 0;
+  const st = (state.home && state.home.settings) || {};
+  const packDisc = Number(st.packDiscount == null ? 0.02 : st.packDiscount);
+  const packMin = Math.max(1, Math.floor(Number(st.packMinOrder || 1)));
   const opts = [...$('#specOpts').querySelectorAll('.spec-opt')];
   const priceEl = $('.price.now');
   const packOf = () => Number(p.specs[specIdx].packQty || 1);
   const totalQty = () => (packMode === 1 ? qtyRaw * packOf() : qtyRaw);
+  const unitPrice = () => {
+    const s = p.specs[specIdx], pack = packOf();
+    return pack > 1 && packMode === 1 ? Math.round(Number(s.price) * (1 - packDisc) * 100) / 100 : Number(s.price);
+  };
   const update = () => {
     const s = p.specs[specIdx];
     const pack = packOf();
-    priceEl.innerHTML = `<small>¥</small>${Number(s.price).toFixed(2)}`;
-    if ($('#bbPrice')) $('#bbPrice').textContent = Number(s.price).toFixed(2);
+    if (packMode === 1 && pack > 1) {
+      const up = unitPrice();
+      priceEl.innerHTML = `<small>¥</small>${up.toFixed(2)}<span style="font-size:12px;font-weight:400;color:var(--gold,#b8934a);margin-left:6px">整件价 · 原价 ¥${Number(s.price).toFixed(2)}</span>`;
+      if ($('#bbPrice')) $('#bbPrice').textContent = up.toFixed(2);
+    } else {
+      priceEl.innerHTML = `<small>¥</small>${Number(s.price).toFixed(2)}`;
+      if ($('#bbPrice')) $('#bbPrice').textContent = Number(s.price).toFixed(2);
+    }
     /* 整件装量大于 1 才出现「计价单位」切换；散买是不限制的最小单位 */
     if ($('#packBlock')) $('#packBlock').style.display = pack > 1 ? '' : 'none';
     if ($('#packUnitTxt')) $('#packUnitTxt').textContent = `${pack}${p.unit || '件'}/件`;
@@ -412,7 +425,8 @@ function bindProduct(p) {
     if (note) {
       if (packMode === 1) {
         note.style.display = '';
-        note.textContent = `按整件下单：${qtyRaw} 件 × 整件装量 ${pack}${p.unit || '件'} = ${totalQty()}${p.unit || '件'}，小计 ¥${(totalQty() * Number(s.price)).toFixed(2)}`;
+        const up = unitPrice();
+        note.textContent = `按整件下单：${qtyRaw} 件 × 整件装量 ${pack}${p.unit || '件'} = ${totalQty()}${p.unit || '件'}，小计 ¥${(totalQty() * up).toFixed(2)}${packDisc > 0 ? `（整件让利 ${(packDisc * 100).toFixed(0)}%，每${p.unit || '件'}省 ¥${(Number(s.price) - up).toFixed(2)}）` : ''}${packMin > 1 ? `，${packMin} 件起订` : ''}`;
       } else {
         note.style.display = 'none';
       }
@@ -423,9 +437,9 @@ function bindProduct(p) {
     opts.forEach(x => x.classList.remove('on')); o.classList.add('on'); update();
   });
   if ($('#packOpts')) $('#packOpts').querySelectorAll('.spec-opt').forEach(o => o.onclick = () => {
-    packMode = Number(o.dataset.p); qtyRaw = 1; update();
+    packMode = Number(o.dataset.p); qtyRaw = packMode === 1 ? packMin : 1; update();
   });
-  $('#qMinus').onclick = () => { qtyRaw = Math.max(1, qtyRaw - 1); update(); };
+  $('#qMinus').onclick = () => { qtyRaw = Math.max(packMode === 1 ? packMin : 1, qtyRaw - 1); update(); };
   $('#qPlus').onclick = () => {
     const cap = packMode === 1 ? Math.floor(p.specs[specIdx].stock / packOf()) : p.specs[specIdx].stock;
     qtyRaw = Math.min(Math.max(1, cap), qtyRaw + 1); update();

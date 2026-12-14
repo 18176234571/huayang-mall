@@ -242,8 +242,9 @@ function seedDB() {
       companyName: COMPANY_NAME, companyLicense: COMPANY_LICENSE,
       notice: '自营仓直发，16:00 前下单当日出库；单笔满 99 元包邮，偏远地区除外。',
       freeFreight: 99, freight: 8, servicePhone: '0759-0000000（待开通）',
+      packDiscount: 0.02, packMinOrder: 1,
       stock: { ample: 50, low: 10 },
-      services: ['正品保障', '极速发货', '七天无理由', '满99包邮']
+      services: ['正品保障', '极速发货', '质量问题包退换', '满99包邮']
     },
     banners: [
       { id: 'b1', title: '华阳自营 · 正品直供', sub: '全品类健康好物，仓直发当日出库', img: '/images/banner1.jpg', link: '#/list', cta: '立即选购' },
@@ -581,6 +582,22 @@ function couponActive(coupon, now = Date.now()) {
 }
 function couponApplies(coupon, total, now = Date.now()) {
   return Boolean(coupon && couponActive(coupon, now) && total >= Number(coupon.min || 0));
+}
+/* 整件让利：买满一件（qty ≥ 件装量）后，单价再让 packDiscount（默认 2%）。
+   购物车、结算、订单都走这一个口径，避免各页面算价不一致。 */
+function packDiscountRate() {
+  const v = Number(db.settings && db.settings.packDiscount);
+  return Number.isFinite(v) && v >= 0 && v < 0.3 ? v : 0.02;
+}
+function packMinOrder() {
+  const v = Number(db.settings && db.settings.packMinOrder);
+  return Number.isFinite(v) && v >= 1 ? Math.floor(v) : 1;
+}
+function packAwarePrice(basePrice, spec, qty) {
+  const pack = Number((spec && spec.packQty) || 1);
+  const price = Number(basePrice || 0);
+  if (pack <= 1 || Number(qty) < pack) return price;
+  return round(price * (1 - packDiscountRate()));
 }
 function orderTotal(items, coupon, opts) {
   const o = opts || {};
@@ -1199,7 +1216,8 @@ route('GET', '/api/cart', (req, res) => {
     const p = db.products.find(x => x.id === it.productId);
     if (!p) return null;
     const spec = p.specs.find(s => s.name === it.spec) || p.specs[0];
-    return { productId: p.id, name: p.name, spec: spec.name, price: spec.price, qty: it.qty, img: p.img, stock: spec.stock, checked: it.checked !== false };
+    const base = tierPrice(currentUser(req), spec.price);
+    return { productId: p.id, name: p.name, spec: spec.name, price: packAwarePrice(base, spec, it.qty), qty: it.qty, img: p.img, stock: spec.stock, packQty: Number(spec.packQty || 1), unit: p.unit || '件', checked: it.checked !== false };
   }).filter(Boolean);
   ok(res, { list: items });
 });
@@ -1368,6 +1386,8 @@ route('POST', '/api/orders', async (req, res) => {
       price = round(spec.price * expiringCfg().discount);
       expiringBatchId = hit.b.id;
       expiringDays = hit.days;
+    } else {
+      price = packAwarePrice(price, spec, qty);
     }
     items.push({
       productId: p.id, name: p.name, spec: spec.name, price, qty, img: p.img,
@@ -3985,6 +4005,17 @@ route('PUT', '/api/admin/settings', async (req, res) => {
     if (!(Number.isFinite(low) && low >= 0 && low <= 100000)) return fail(res, '偏低阈值需在 0–100000 之间');
     if (low >= ample) return fail(res, '偏低阈值需小于充足阈值');
     patch.stock = { ample, low };
+  }
+  /* 整件让利与起订件数：折扣最多 10%，避免误填把整件价打到成本线以下 */
+  if ('packDiscount' in patch) {
+    const v = Number(patch.packDiscount);
+    if (!(Number.isFinite(v) && v >= 0 && v <= 0.1)) return fail(res, '整件折扣需在 0–0.1 之间（即最多让利 10%）');
+    patch.packDiscount = Math.round(v * 10000) / 10000;
+  }
+  if ('packMinOrder' in patch) {
+    const v = Number(patch.packMinOrder);
+    if (!(Number.isFinite(v) && v >= 1 && v <= 99)) return fail(res, '最小起订件数需在 1–99 之间');
+    patch.packMinOrder = Math.floor(v);
   }
   Object.assign(db.settings, patch);
   /* 首页轮播：每条都要有标题和可用图片，跳转地址只允许站内 hash 路由或外链，避免写入 javascript: 之类的脏链接 */
