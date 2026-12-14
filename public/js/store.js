@@ -1551,8 +1551,42 @@ async function render() {
 
 function buildCatDrop() {
   if (!state.home) return;
-  $('#catDrop').innerHTML = `<span class="cat-trigger">全部分类 ▾</span>
+  $('#catDrop').innerHTML = `<span class="cat-trigger" role="button" tabindex="0" aria-haspopup="true">全部分类 ▾</span>
     <div class="cat-panel">${state.home.categories.map(c => `<a href="#/list?cat=${c.id}"><span>${c.icon} ${esc(c.name)}</span><small>${c.count} 件</small></a>`).join('')}</div>`;
+}
+
+/* 分类下拉：hover 打开 + 离开延时关闭（留出从标题移到面板的时间），触屏点击展开 */
+function bindCatDrop() {
+  const drop = document.getElementById('catDrop');
+  if (!drop || drop.dataset.bound === '1') return;
+  drop.dataset.bound = '1';
+  let timer = null;
+  const panel = () => drop.querySelector('.cat-panel');
+  const open = () => { clearTimeout(timer); drop.classList.add('open'); };
+  const close = (ms) => { clearTimeout(timer); timer = setTimeout(() => drop.classList.remove('open'), ms == null ? 200 : ms); };
+  drop.addEventListener('mouseenter', open);
+  drop.addEventListener('mouseleave', () => { drop.classList.remove('suppressed'); close(200); });
+  drop.addEventListener('focusin', open);
+  drop.addEventListener('focusout', () => close(140));
+  drop.addEventListener('click', e => {
+    if (e.target.closest('.cat-panel a')) {
+      drop.classList.remove('open');
+      drop.classList.add('suppressed');
+      setTimeout(() => drop.classList.remove('suppressed'), 550);
+      return;
+    }
+    if (e.target.closest('.cat-trigger')) {
+      const p = panel();
+      if (p && getComputedStyle(p).display !== 'none') drop.classList.remove('open');
+      else open();
+      e.preventDefault();
+    }
+  });
+  drop.addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('cat-trigger')) { open(); e.preventDefault(); }
+    else if (e.key === 'Escape') drop.classList.remove('open');
+  });
+  document.addEventListener('click', e => { if (!drop.contains(e.target)) drop.classList.remove('open'); });
 }
 
 function boot() {
@@ -1575,6 +1609,7 @@ function boot() {
     try { state.home = await api('/api/home'); } catch { }
     try { state.promo = await api('/api/promotions'); } catch { }
     buildCatDrop();
+    bindCatDrop();
     syncSvcPhone();
     await refreshCartCount();
     render();

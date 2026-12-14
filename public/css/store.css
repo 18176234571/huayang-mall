@@ -44,13 +44,21 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
 .mainnav a{color:#3d4a5c;padding:4px 0;border-bottom:2px solid transparent}
 .mainnav a.active,.mainnav a:hover{color:var(--green);border-color:var(--green)}
 .mainnav .nav-right{margin-left:auto;color:var(--muted);font-size:12.5px}
-.cat-drop{position:relative}
-.cat-trigger{cursor:pointer;color:#3d4a5c;display:flex;gap:6px;align-items:center}
-.cat-panel{position:absolute;top:37px;left:-20px;background:#fff;border-radius:0 0 12px 12px;box-shadow:var(--shadow);padding:8px;display:none;min-width:230px;z-index:60}
+.cat-drop{position:relative;padding-bottom:12px;margin-bottom:-12px}
+.cat-trigger{cursor:pointer;color:#3d4a5c;display:flex;gap:6px;align-items:center;line-height:1.25;padding:4px 0;border-bottom:2px solid transparent}
+.cat-drop:hover .cat-trigger,.cat-drop.open .cat-trigger{color:var(--green);border-color:var(--green)}
+.cat-panel{position:absolute;top:100%;left:-14px;background:#fff;border-radius:0 0 12px 12px;box-shadow:var(--shadow);padding:8px;display:none;min-width:230px;z-index:60}
 .cat-panel a{display:flex;justify-content:space-between;padding:9px 14px;border-radius:8px;border:0;font-size:13.5px}
 .cat-panel a:hover{background:var(--green-soft);color:var(--green-deep)}
 .cat-panel small{color:var(--muted)}
-.cat-drop:hover .cat-panel{display:block}
+.cat-drop:hover .cat-panel,.cat-drop.open .cat-panel{display:block}
+/* 点完类目刚跳转时，鼠标还压在原位，先压住 hover 半秒，免得面板盖住新页面 */
+.cat-drop.suppressed:hover .cat-panel{display:none}
+/* 触屏没有 hover：只认点击展开，避免面板粘住或点不开 */
+@media (hover:none){
+  .cat-drop:hover .cat-panel{display:none}
+  .cat-drop.open .cat-panel{display:block}
+}
 
 /* ---------------- generic ---------------- */
 .section{margin-top:26px}
