@@ -1090,9 +1090,12 @@ route('GET', '/api/home', (req, res) => {
   const shown = catView.filter(c => c.count > 0);
   /* 特惠位：以「整件让利」为主（真实可见的优惠额），不足 4 个再补真实划线价的品种 */
   const dealList = (() => {
-    const packOnes = onSale.filter(p => Number((p.specs[0] || {}).packQty || 1) > 1 && p.stock > 0)
-      .sort((a, b) => (Number(b.specs[0].price) * Number(b.specs[0].packQty))
-        - (Number(a.specs[0].price) * Number(a.specs[0].packQty)));
+    const packOnes = onSale.filter(p => {
+      const sp = p.specs[0] || {};
+      const q = Number(sp.packQty || 1);
+      return q > 1 && q <= 300 && Number(sp.stock) >= q;   /* 件装量异常大或库存不够一件的不进特惠 */
+    }).sort((a, b) => (Number(b.specs[0].price) * Number(b.specs[0].packQty))
+      - (Number(a.specs[0].price) * Number(a.specs[0].packQty)));
     const market = onSale.filter(p => p.marketPrice > p.price)
       .sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price));
     return packOnes.concat(market).slice(0, 4);

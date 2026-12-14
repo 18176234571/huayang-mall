@@ -415,8 +415,10 @@ function bindProduct(p) {
       priceEl.innerHTML = `<small>¥</small>${Number(s.price).toFixed(2)}`;
       if ($('#bbPrice')) $('#bbPrice').textContent = Number(s.price).toFixed(2);
     }
-    /* 整件装量大于 1 才出现「计价单位」切换；散买是不限制的最小单位 */
-    if ($('#packBlock')) $('#packBlock').style.display = pack > 1 ? '' : 'none';
+    /* 整件装量大于 1、且库存够一件，才出现「计价单位」切换；散买是不限制的最小单位 */
+    const packOk = pack > 1 && Number(s.stock) >= pack;
+    if (packOk === false && packMode === 1) { packMode = 0; qtyRaw = Math.max(1, qtyRaw); }
+    if ($('#packBlock')) $('#packBlock').style.display = packOk ? '' : 'none';
     if ($('#packUnitTxt')) $('#packUnitTxt').textContent = `${pack}${p.unit || '件'}/件`;
     if (pack > 1) { $('#packOpts').querySelectorAll('.spec-opt').forEach(x => x.classList.toggle('on', Number(x.dataset.p) === packMode)); }
     else packMode = 0;

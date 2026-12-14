@@ -642,7 +642,7 @@ async function renderPlace(page) {
         <td class="price">${money(p.price)}</td>
         <td>${p.stock < 100 ? `<span class="stock-low">${p.stock}</span>` : p.stock}</td>
         <td><select class="pick-select" id="pickSpec-${p.id}">${p.specs.map(s => `<option value="${esc(s.name)}" data-price="${s.price}" data-stock="${s.stock}" data-pack="${s.packQty || 1}">${esc(s.name)} · ¥${s.price}${(s.packQty || 1) > 1 ? `（${s.packQty}${esc(p.unit || '')}/件）` : ''}</option>`).join('')}</select></td>
-        <td><input id="pickQty-${p.id}" type="number" min="1" value="1" style="width:58px;height:30px;border:1px solid #e6eae7;border-radius:7px;text-align:center">${p.specs.some(s => (s.packQty || 1) > 1) ? `<select id="pickUnit-${p.id}" style="height:30px;border:1px solid #e6eae7;border-radius:7px;margin-left:4px"><option value="1">散</option><option value="pack">件</option></select>` : ''}</td>
+        <td><input id="pickQty-${p.id}" type="number" min="1" value="1" style="width:58px;height:30px;border:1px solid #e6eae7;border-radius:7px;text-align:center">${p.specs.some(s => (s.packQty || 1) > 1 && s.stock >= (s.packQty || 1)) ? `<select id="pickUnit-${p.id}" style="height:30px;border:1px solid #e6eae7;border-radius:7px;margin-left:4px"><option value="1">散</option><option value="pack">件</option></select>` : ''}</td>
         <td style="text-align:right"><button class="btn btn-sm btn-primary" onclick="addToCart('${p.id}')">加入</button></td>
       </tr>`).join('')}</tbody></table>
     </div>
