@@ -1093,9 +1093,10 @@ route('GET', '/api/home', (req, res) => {
     const packOnes = onSale.filter(p => {
       const sp = p.specs[0] || {};
       const q = Number(sp.packQty || 1);
-      return q > 1 && q <= 300 && Number(sp.stock) >= q;   /* 件装量异常大或库存不够一件的不进特惠 */
-    }).sort((a, b) => (Number(b.specs[0].price) * Number(b.specs[0].packQty))
-      - (Number(a.specs[0].price) * Number(a.specs[0].packQty)));
+      const oneBox = Number(sp.price) * q;
+      /* 件装量离谱、库存不够一件、或整件金额过大（贵重生物制品）的都不进特惠位 */
+      return q > 1 && q <= 300 && Number(sp.stock) >= q && oneBox >= 30 && oneBox <= 3000;
+    }).sort((a, b) => (b.sales || 0) - (a.sales || 0) || Number(b.specs[0].stock) - Number(a.specs[0].stock));
     const market = onSale.filter(p => p.marketPrice > p.price)
       .sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price));
     return packOnes.concat(market).slice(0, 4);
