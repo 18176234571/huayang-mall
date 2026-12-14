@@ -101,9 +101,12 @@ module.exports = function install(ctx) {
     dirty = true;
   });
 
-  /* 商品图缺省：没有上传主图的品种统一用占位图，避免前台出现裂图 */
+  /* 商品图缺省：没有上传主图的品种统一用占位图，避免前台出现裂图；
+     导入商品曾被默认指向演示图 p1.jpg，这里把非演示商品纠正回占位图 */
+  const DEMO_IMG = /^\/images\/p\d+\.jpg$/;
   db.products.forEach(p => {
-    if (!p.img) { p.img = '/images/noimg.svg'; dirty = true; }
+    const isDemo = DEMO_IMG.test(p.img) && String(p.id) === 'p' + DEMO_IMG.exec(p.img)[0].replace(/\D/g, '');
+    if (!p.img || (DEMO_IMG.test(p.img) && !isDemo)) { p.img = '/images/noimg.svg'; dirty = true; }
   });
 
   /* 分类排序：在售商品多的分类在前，空分类沉底。真实品种表导入后按销量结构自动排位 */

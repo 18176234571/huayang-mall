@@ -2022,7 +2022,7 @@ function productFromBody(b) {
     name: b.name, sub: b.sub || '', catId: b.catId, brand: b.brand || '华阳严选',
     price: Number(b.price || 0), marketPrice: Number(b.marketPrice || b.price || 0),
     cost: cost == null || !Number.isFinite(cost) ? Number(b.price || 0) * 0.72 : cost,
-    stock: Number(b.stock || 0), sales: Number(b.sales || 0), img: b.img || '/images/p1.jpg',
+    stock: Number(b.stock || 0), sales: Number(b.sales || 0), img: b.img || '/images/noimg.svg',
     tags: (b.tags || []).filter(Boolean), status: b.status || 'on',
     allowPresell: b.allowPresell === true,
     specs,
