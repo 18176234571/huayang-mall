@@ -1045,6 +1045,24 @@ route('POST', '/api/admin/restore', async (req, res) => {
 });
 route('GET', '/api/health', (req, res) => ok(res, { service: 'huayang-mall', time: new Date().toISOString(), dataDir: DATA_DIR, uploadDir: UPLOAD_DIR }));
 
+/* 首页热销：有成交的按销量排，没有成交历史时按分类轮流补位，
+   避免真实品种表导入后整屏都是同一个品类（例如全是氯化钠注射液） */
+function hotPick(onSale, n) {
+  const picked = [];
+  const seen = new Set();
+  const push = p => { if (p && !seen.has(p.id)) { seen.add(p.id); picked.push(p); } };
+  onSale.slice().sort((a, b) => (b.sales || 0) - (a.sales || 0)).forEach(p => { if ((p.sales || 0) > 0 && picked.length < n) push(p); });
+  const byCat = new Map();
+  onSale.forEach(p => { const k = p.catId || ''; if (!byCat.has(k)) byCat.set(k, []); byCat.get(k).push(p); });
+  const queues = [...byCat.values()].map(list => list.slice().sort((a, b) => (b.stock || 0) - (a.stock || 0)));
+  for (let round = 0; picked.length < n && round < 40; round++) {
+    let moved = false;
+    queues.forEach(q => { if (picked.length < n && q[round]) { push(q[round]); moved = true; } });
+    if (!moved) break;
+  }
+  return picked.slice(0, n);
+}
+
 route('GET', '/api/home', (req, res) => {
   const onSale = db.products.filter(p => p.status === 'on');
   const catView = db.categories.slice().sort((a, b) => a.sort - b.sort).map(c => ({
@@ -1057,7 +1075,7 @@ route('GET', '/api/home', (req, res) => {
     settings: db.settings,
     banners: db.banners,
     categories: shown.length ? shown : catView,
-    hot: onSale.slice().sort((a, b) => b.sales - a.sales).slice(0, 8),
+    hot: hotPick(onSale, 8),
     fresh: onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6),
     deals: onSale.filter(p => p.marketPrice > p.price).sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price)).slice(0, 4)
   });
@@ -2214,6 +2232,7 @@ route('POST', '/api/admin/products/import', async (req, res) => {
   const iBarcode = idxOf(['条形码', '条码']), iMarket = idxOf(['市场价', '原价']), iUnit = idxOf(['单位']);
   const iBatch = idxOf(['批号', '生产批号']), iExpire = idxOf(['有效期至', '效期', '到期日']);
   const iFunc = idxOf(['功能主治', '适应症', '商品介绍']);
+  const iSub = idxOf(['副标题', '卖点', '简介']);
   const dayOk = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '').trim()) ? String(v).trim() : '');
   const SCOPE_MAP = { '药品': 'drug', '器械': 'device', '医疗器械': 'device', '食品': 'food', '保健': 'food', '化妆品': 'cosmetic' };
   const scopeOf = v => SCOPE_MAP[String(v || '').trim()] || '';
@@ -2241,7 +2260,8 @@ route('POST', '/api/admin/products/import', async (req, res) => {
       marketPrice: Number(cell(iMarket)) > 0 ? Number(cell(iMarket)) : null,
       batchNo: cell(iBatch).slice(0, 30),
       expireDate: dayOk(cell(iExpire)),
-      func: cell(iFunc).replace(/[\r\n]+/g, ' ').slice(0, 600)
+      func: cell(iFunc).replace(/[\r\n]+/g, ' ').slice(0, 600),
+      sub: cell(iSub).slice(0, 60)
     };
     let target = id ? db.products.find(x => x.id === id) : db.products.find(x => x.name === name);
     if (target) {
@@ -2258,7 +2278,9 @@ route('POST', '/api/admin/products/import', async (req, res) => {
       if (meta.barcode) target.barcode = meta.barcode;
       if (meta.unit) target.unit = meta.unit;
       if (meta.marketPrice) { target.marketPrice = meta.marketPrice; }
+      else if (iMarket >= 0) target.marketPrice = price;   /* 填了市场价列但为空：清掉旧划线价，避免虚构原价 */
       if (meta.func) target.detail = [`功能主治：${meta.func}`];
+      if (meta.sub) target.sub = meta.sub;
       updated++;
     } else {
       const product = Object.assign({
@@ -2269,6 +2291,7 @@ route('POST', '/api/admin/products/import', async (req, res) => {
         stock: stock == null ? 0 : stock, status: statusText && /下架|off/i.test(statusText) ? 'off' : 'on',
         specs: [{ name: specName || '默认规格', price, stock: stock == null ? 0 : stock }],
         marketPrice: meta.marketPrice || price,
+        sub: meta.sub || '',
         detail: meta.func ? [`功能主治：${meta.func}`] : []
       }));
       if (meta.scope) product.scope = meta.scope;
