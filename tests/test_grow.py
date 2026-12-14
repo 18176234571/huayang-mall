@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""增长四件套：缺货预售、门店自提集单、效期催销、拍照开单留档"""
+"""增长三件套：缺货预售、效期催销、拍照开单留档（门店自提已下线）"""
 import json
 import os
 import time
@@ -116,83 +116,38 @@ o4 = r.get('order') or {}
 ok('部分到货只配已到行、整单仍预订', o4.get('presale') is True and
    len([i for i in (o4.get('items') or []) if i.get('presale')]) == 1, o4.get('items'))
 
-# ============ 二、门店自提 ============
-print('\n— 门店自提与集单 —')
+# ============ 二、门店自提（已下线） ============
+print('\n— 自提已下线校验 —')
 _, r = req('/api/pickup/stores')
-ok('未配置时自提点为空', (r.get('list') or []) == [], r)
+ok('前台自提点为空且关闭', (r.get('list') or []) == [] and r.get('enabled') is False, r)
 
 st, r = req('/api/admin/pickup/stores', 'PUT', {'list': [
-    {'name': '华阳赤坎自提点', 'address': '湛江市赤坎区康顺路 1 号', 'phone': '0759-3330001'},
-    {'name': '华阳霞山自提点', 'address': '湛江市霞山区人民大道 8 号', 'phone': '0759-3330002'}],
-    'cfg': {'enabled': True, 'note': '当日 17:00 前下单，次日上午可自提'}}, A)
-stores = r.get('list') or []
-ok('后台保存两个自提点', st == 200 and len(stores) == 2 and all(s.get('id') for s in stores), r)
-sid = stores[0]['id']
-sid2 = stores[1]['id']
+    {'name': '测试自提点', 'address': '湛江市赤坎区测试路 1 号'}],
+    'cfg': {'enabled': True, 'note': '不应保存成功'}}, A)
+ok('后台保存自提点被拒', st == 403, r.get('message'))
 
-_, r = req('/api/pickup/stores')
-ok('前台只读启用自提点并带说明', len(r.get('list') or []) == 2 and '17:00' in (r.get('note') or ''), r)
-
-st, r = req('/api/orders', 'POST', {'delivery': 'pickup', 'storeId': sid, 'paymentMethod': 'monthly',
-                                    'items': [{'productId': 'p6', 'spec': P6S, 'qty': 2}]}, C2)
-po = r.get('order') or {}
-pid = po.get('id')
-ok('自提单免填地址即可下单', st == 200 and pid, {'st': st, 'msg': r.get('message')})
-ok('自提单运费为 0', po.get('freight') == 0 and po.get('fulfillment') == 'pickup', {'freight': po.get('freight'), 'fv': po.get('fulfillment')})
-ok('自提单应付金额不重复计运费', abs(float(po.get('pay') or 0) - float(po.get('total') or 0)) < 0.01, {'pay': po.get('pay'), 'total': po.get('total')})
-ok('自提单不带配送时效承诺', po.get('sla') in (None, {}), po.get('sla'))
-ok('自提单生成 6 位取货码', len(str((po.get('pickup') or {}).get('code') or '')) == 6, po.get('pickup'))
-ok('自提单状态为待备货', (po.get('pickup') or {}).get('status') == 'waiting', po.get('pickup'))
-
-st, r = req('/api/orders', 'POST', {'addressId': adr, 'paymentMethod': 'monthly',
+st, r = req('/api/orders', 'POST', {'delivery': 'pickup', 'paymentMethod': 'monthly',
                                     'items': [{'productId': 'p6', 'spec': P6S, 'qty': 1}]}, C2)
-pid_express = (r.get('order') or {}).get('id')
-st, r = req('/api/orders', 'POST', {'delivery': 'pickup', 'storeId': sid, 'paymentMethod': 'monthly',
-                                    'items': [{'productId': 'p6', 'spec': P6S, 'qty': 2}]}, C2)
-pid2 = (r.get('order') or {}).get('id')
+ok('下单选到店自提被拒', st == 400 and '自提' in (r.get('message') or ''), {'st': st, 'msg': r.get('message')})
 
-st, r = req('/api/orders', 'POST', {'delivery': 'pickup', 'storeId': 'ps_not_exist', 'paymentMethod': 'monthly',
+st, r = req('/api/orders', 'POST', {'storeId': 'ps_any', 'paymentMethod': 'monthly',
                                     'items': [{'productId': 'p6', 'spec': P6S, 'qty': 1}]}, C2)
-ok('无效自提点被拒', st == 400, r.get('message'))
+ok('带自提点 id 下单被拒', st == 400, r.get('message'))
 
-st, r = req('/api/admin/orders/%s/ship' % pid, 'POST', {'company': '顺丰速运', 'no': 'SF3'}, A)
-ok('自提单不能走快递发货', st == 400 and '自提' in (r.get('message') or ''), r.get('message'))
-
-_, r = req('/api/admin/pickup/orders?storeId=' + sid, token=A)
-ok('后台按门店筛自提单', len([x for x in (r.get('list') or []) if x.get('id') == pid]) == 1, r.get('total'))
-ok('快递单不出现在自提列表', all(x.get('id') != pid_express for x in (r.get('list') or [])))
-
+_, r = req('/api/admin/pickup/orders', token=A)
+ok('后台自提订单列表为空', (r.get('list') or []) == [] and r.get('disabled') is True, r)
 _, r = req('/api/admin/pickup/summary', token=A)
-g = next((x for x in (r.get('list') or []) if x.get('storeId') == sid), None)
-ok('集单按门店汇总数量', g and g.get('orders') == 2 and
-   any(i.get('qty') == 4 for i in g.get('items') or []), g)
+ok('后台自提集单为空', (r.get('list') or []) == [] and r.get('totalOrders') == 0, r)
 
-st, r = req('/api/admin/orders/%s/pickup-done' % pid, 'POST', {'code': '000000'}, A)
-ok('备货未完成不能核销', st == 400, r.get('message'))
+st, r = req('/api/admin/orders/1/pickup-ready', 'POST', {}, A)
+ok('自提备货接口已停用', st == 403, r.get('message'))
+st, r = req('/api/admin/orders/1/pickup-done', 'POST', {'code': '000000'}, A)
+ok('自提取货核销接口已停用', st == 403, r.get('message'))
+st, r = req('/api/orders/1/pickup-confirm', 'POST', {}, C2)
+ok('客户自助提货接口已停用', st == 403, r.get('message'))
 
-st, r = req('/api/admin/orders/%s/pickup-ready' % pid, 'POST', {}, A)
-ok('后台标记备货完成', st == 200 and (r.get('order') or {}).get('pickup', {}).get('status') == 'ready', r.get('message'))
-st, r = req('/api/admin/orders/%s/pickup-done' % pid, 'POST', {'code': '999999'}, A)
-ok('取货码错误核销被拒', st == 400, r.get('message'))
-code = (req('/api/orders/%s' % pid, token=C2)[1].get('order') or {}).get('pickup', {}).get('code')
-st, r = req('/api/admin/orders/%s/pickup-done' % pid, 'POST', {'code': code}, A)
-ok('正确取货码核销成功', st == 200 and (r.get('order') or {}).get('status') == 'completed', r.get('message'))
-_, r = req('/api/orders/%s' % pid, token=C2)
-ok('客户侧看到已提货', (r.get('order') or {}).get('pickup', {}).get('status') == 'picked', (r.get('order') or {}).get('pickup'))
-
-req('/api/admin/orders/%s/pickup-ready' % pid2, 'POST', {}, A)
-st, r = req('/api/orders/%s/pickup-confirm' % pid2, 'POST', {}, C2)
-ok('客户自助确认提货', st == 200 and (r.get('order') or {}).get('status') == 'completed', r.get('message'))
-st, r = req('/api/orders/%s/pickup-confirm' % pid2, 'POST', {}, C2)
-ok('重复确认被拦', st == 400, r.get('message'))
-
-st, r = req('/api/orders/%s/pickup-confirm' % pid_express, 'POST', {}, C2)
-ok('快递单不能走自提确认', st == 400, r.get('message'))
-
-st, r = req('/api/admin/pickup/stores', 'PUT', {'cfg': {'enabled': False, 'note': '暂停自提'}}, A)
-_, r = req('/api/pickup/stores')
-ok('关闭自提后前台读到 enabled=false', r.get('enabled') is False, r)
-req('/api/admin/pickup/stores', 'PUT', {'cfg': {'enabled': True, 'note': '恢复'}}, A)
+st, r = req('/api/admin/pickup/stores', token=A)
+ok('后台读到空自提点与关闭状态', (r.get('list') or []) == [] and (r.get('cfg') or {}).get('enabled') is False, r)
 
 # ============ 三、效期催销 ============
 print('\n— 效期催销任务 —')

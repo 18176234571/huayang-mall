@@ -59,12 +59,6 @@ const TITLES = {
 const STATUS_TEXT = { pending: '待付款', paid: '待发货', shipped: '已发货', completed: '已完成', cancelled: '已取消' };
 function orderStatusText(o) {
   const base = STATUS_TEXT[o.status] || o.status;
-  if (o.fulfillment === 'pickup' && o.pickup) {
-    if (o.pickup.status === 'picked') return '已提货';
-    if (o.pickup.status === 'ready') return '待自提';
-    if (o.status === 'pending') return '待付款 · 到店自提';
-    return '门店备货中';
-  }
   if (o.presale) return '预订待配货';
   if (o.paymentMethod === 'monthly') {
     if (o.paymentStatus === 'settled') return base + ' · 已结';
@@ -727,7 +721,6 @@ async function renderOrders(page) {
   if (tab === 'invoices') return renderInvoices(page);
   if (tab === 'reconcile') return renderReconcile(page);
   if (tab === 'presale') return renderPresales(page);
-  if (tab === 'pickup') return renderPickup(page);
   const qs = new URLSearchParams({ status: tab });
   if (S.cache.oKeyword) qs.set('keyword', S.cache.oKeyword);
   if (S.cache.oFrom) qs.set('from', S.cache.oFrom);
@@ -783,7 +776,7 @@ async function renderOrders(page) {
         <td style="text-align:right">
           <button class="btn btn-sm btn-ghost" onclick="viewOrder(${o.id})">详情</button>
           ${o.paymentMethod === 'offline' && o.paymentStatus !== 'paid' && o.status !== 'cancelled' ? `<button class="btn btn-sm btn-primary" onclick="receiveOrder(${o.id})">确认收款</button>` : ''}
-          ${o.fulfillment === 'pickup' ? (o.status === 'paid' && !(o.pickup && (o.pickup.status === 'ready' || o.pickup.status === 'picked')) ? `<button class="btn btn-sm btn-primary" onclick="pickupReady(${o.id})">备货完成</button>` : '') : (o.status === 'paid' || (o.paymentMethod === 'offline' && o.offlineType === 'cod' && o.status === 'pending') ? `<button class="btn btn-sm btn-primary" onclick="shipOrder(${o.id})">发货</button>` : '')}
+          ${o.status === 'paid' || (o.paymentMethod === 'offline' && o.offlineType === 'cod' && o.status === 'pending') ? `<button class="btn btn-sm btn-primary" onclick="shipOrder(${o.id})">发货</button>` : ''}
           ${o.paymentMethod === 'monthly' && o.paymentStatus !== 'settled' && o.status !== 'cancelled' ? `<button class="btn btn-sm btn-primary" onclick="settleOrder(${o.id})">登记回款</button>` : ''}
         </td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">暂无订单</div></td></tr>'}</tbody></table>
       <div class="pager"><span class="muted">第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
@@ -1589,7 +1582,7 @@ async function renderLosses(body) {
     </div>`;
 }
 
-/* ---------------- 预订待发 / 自提核销 ---------------- */
+/* ---------------- 预订待发 ---------------- */
 async function renderPresales(page) {
   const d = await api('/api/admin/presales');
   const readyCnt = d.list.filter(o => o.lines.every(l => l.ready)).length;
@@ -1618,51 +1611,9 @@ window.allocatePresales = async () => {
   try { const r = await api('/api/admin/presales/allocate', { method: 'POST', body: {} }); toast(`配货 ${r.allocated} 行，完成 ${r.cleared} 单`); renderPage(); } catch (e) { toast(e.message); }
 };
 
-async function renderPickup(page) {
-  const [d, sm, st] = await Promise.all([api('/api/admin/pickup/orders'), api('/api/admin/pickup/summary'), api('/api/admin/pickup/stores')]);
-  const statText = { waiting: ['b-gold', '待备货'], ready: ['b-green', '待提货'], picked: ['b-gray', '已提货'] };
-  page.innerHTML = setTabs('orders', ORDER_TABS, 'pickup') + `
-    <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
-      <div class="kpi"><div class="label"><i>🏪</i>自提点</div><b>${(st.list || []).filter(s => s.enabled !== false).length}</b><small>启用中</small></div>
-      <div class="kpi"><div class="label"><i>📋</i>自提订单</div><b>${d.total}</b><small>全部自提单</small></div>
-      <div class="kpi"><div class="label"><i>⏳</i>待备货</div><b>${d.list.filter(o => o.pickup && o.pickup.status === 'waiting').length}</b><small>门店需拣货</small></div>
-      <div class="kpi"><div class="label"><i>✅</i>待提货</div><b>${d.list.filter(o => o.pickup && o.pickup.status === 'ready').length}</b><small>已通知客户</small></div>
-    </div>
-    <div class="panel mt16" style="padding:0;overflow:hidden">
-      <div style="padding:18px 22px" class="panel-head"><h3>门店集单（拣货汇总）</h3><span class="sub">按下单门店合并数量，一张单拣完</span></div>
-      ${(sm.list || []).map(g => `<div style="padding:14px 22px;border-top:1px solid #eef1f3">
-        <b>${esc(g.store)}</b> <span class="muted">· ${g.orders} 单待处理</span>
-        <div style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap">${g.items.map(i => `<span class="badge b-gray">${esc(i.name)} ${esc(i.spec)} ×${i.qty}</span>`).join('')}</div>
-      </div>`).join('') || '<div style="padding:22px" class="muted">暂无待集单的门店订单</div>'}
-    </div>
-    <div class="panel mt16" style="padding:0;overflow:hidden">
-      <div style="padding:18px 22px" class="panel-head"><h3>自提订单</h3><span class="sub">备货完成后短信通知客户，凭 6 位取货码核销</span></div>
-      <table><thead><tr><th>订单号</th><th>客户</th><th>自提点 / 取货码</th><th>商品</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
-      <tbody>${d.list.map(o => {
-        const p = o.pickup || {}; const sb = statText[p.status] || statText.waiting;
-        return `<tr>
-        <td><b>${o.orderNo}</b><br><small class="muted">${new Date(o.createdAt).toLocaleString('zh-CN', { hour12: false })}</small></td>
-        <td>${esc(o.customer || '-')}<br><small class="muted">${esc(o.phone || '')}</small></td>
-        <td>${esc(p.name || '-')}<br><b style="letter-spacing:2px">${esc(p.code || '-')}</b></td>
-        <td>${o.items.map(i => `<small>${esc(i.name)} ×${i.qty}</small>`).join('<br>')}</td>
-        <td><span class="badge ${sb[0]}">${sb[1]}</span></td>
-        <td style="text-align:right">
-          <button class="btn btn-sm btn-ghost" onclick="viewOrder(${o.id})">详情</button>
-          ${p.status === 'waiting' ? `<button class="btn btn-sm btn-primary" onclick="pickupReady(${o.id})">备货完成</button>` : ''}
-          ${p.status === 'ready' ? `<input id="pk-${o.id}" placeholder="6位取货码" style="width:110px;height:30px;border:1px solid #e6eae7;border-radius:7px;padding:0 8px"><button class="btn btn-sm btn-primary" onclick="pickupDone(${o.id})">核销</button>` : ''}
-        </td></tr>`; }).join('') || '<tr><td colspan="6"><div class="empty">暂无自提订单</div></td></tr>'}</tbody></table>
-    </div>`;
-}
-window.pickupReady = async id => { try { await api('/api/admin/orders/' + id + '/pickup-ready', { method: 'POST', body: {} }); toast('已标记备货完成'); renderPage(); } catch (e) { toast(e.message); } };
-window.pickupDone = async id => {
-  const code = (($('#pk-' + id) || {}).value || '').trim();
-  if (!code) return toast('请输入客户出示的取货码');
-  try { await api('/api/admin/orders/' + id + '/pickup-done', { method: 'POST', body: { code } }); toast('核销成功'); renderPage(); } catch (e) { toast(e.message); }
-};
-
 /* ---------------- 营销中心 ---------------- */
 /* 页内 tab 统一在顶部定义：任何子页面都用同一套，避免进到深层页面后回不到别的 tab */
-const ORDER_TABS = [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['presale', '预订待发'], ['pickup', '自提核销'], ['monthly', '月结未结'],
+const ORDER_TABS = [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['presale', '预订待发'], ['monthly', '月结未结'],
   ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'],
   ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']];
 const MEMBER_TABS = [['list', '客户列表'], ['replenish', '补货提醒'], ['credit', '账期风控'], ['quals', '首营审核']];
@@ -2244,36 +2195,8 @@ window.saveGeo = async id => {
 };
 
 /* ---------------- 店铺设置 ---------------- */
-window.pkAddStore = () => {
-  const box = $('#pkStores');
-  if (box.querySelector('.muted')) box.innerHTML = '';
-  const div = document.createElement('div');
-  div.className = 'row2'; div.style.gap = '8px'; div.style.marginBottom = '8px';
-  div.innerHTML = `<div class="field" style="margin:0"><label>门店名称</label><input class="pk-name" placeholder="华阳药业赤坎自提点"></div>
-    <div class="field" style="margin:0"><label>电话</label><input class="pk-phone" placeholder="0759-xxxxxxx"></div>
-    <div class="field" style="margin:0"><label>地址</label><input class="pk-addr" placeholder="湛江市赤坎区…"></div>
-    <div class="field" style="margin:0"><label>营业时间</label><input class="pk-hours" value="08:30–18:00"></div>`;
-  box.appendChild(div);
-};
-window.savePickupStores = async () => {
-  const list = Array.from(document.querySelectorAll('#pkStores [data-i], #pkStores .row2')).map(el => ({
-    id: el.dataset.id || undefined,
-    name: el.querySelector('.pk-name').value.trim(),
-    phone: el.querySelector('.pk-phone').value.trim(),
-    address: el.querySelector('.pk-addr').value.trim(),
-    hours: el.querySelector('.pk-hours').value.trim(),
-    enabled: true
-  })).filter(s => s.name);
-  try {
-    await api('/api/admin/pickup/stores', { method: 'PUT', body: { list, cfg: { enabled: $('#pkEnabled').checked, note: $('#pkNote').value.trim() } } });
-    toast('自提设置已保存'); renderPage();
-  } catch (e) { toast(e.message); }
-};
-
 async function renderSettings(page) {
-  const [d, payRes, erpRes, chk, prodRes, pkRes] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null), api('/api/admin/integration').catch(() => null), api('/api/admin/pay/check').catch(() => null), api('/api/products?size=50').catch(() => null), api('/api/admin/pickup/stores').catch(() => ({ list: [], cfg: {} }))]);
-  const pkList = pkRes.list || [];
-  const pkCfg = pkRes.cfg || {};
+  const [d, payRes, erpRes, chk, prodRes] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null), api('/api/admin/integration').catch(() => null), api('/api/admin/pay/check').catch(() => null), api('/api/products?size=50').catch(() => null)]);
   const comp = (d.settings.compliance) || { requireQual: false, enforceScope: false, returnDays: 7, qualWarnDays: 60 };
   const sms = (d.settings.sms) || { enabled: false, provider: 'mock', webhook: '', sign: '' };
   const erp = erpRes && erpRes.key ? erpRes : null;
@@ -2286,21 +2209,6 @@ async function renderSettings(page) {
       <div class="field"><label>品牌口号</label><input id="sSlogan" value="${esc(d.settings.slogan)}"></div>
       <div class="field"><label>客服电话</label><input id="sPhone" value="${esc(d.settings.servicePhone)}"></div>
       <button class="btn btn-primary" onclick="saveSettings()">保存信息</button>
-    </div>
-    <div class="panel mt16" style="max-width:720px">
-      <div class="panel-head"><h3>门店自提</h3><span class="sub">客户下单可选「到店自提」，免运费，备货完成后凭取货码提货</span></div>
-      <div class="field"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="pkEnabled" ${pkCfg.enabled !== false ? 'checked' : ''} style="width:auto"> 开启到店自提</label></div>
-      <div class="field"><label>提货说明（结算页展示）</label><input id="pkNote" value="${esc(pkCfg.note || '下单后我们会短信通知备货完成，凭取货码到店提货。')}"></div>
-      <div id="pkStores">${pkList.map((s, i) => `<div class="row2" style="gap:8px;margin-bottom:8px" data-i="${i}" data-id="${esc(s.id || '')}">
-        <div class="field" style="margin:0"><label>门店名称</label><input class="pk-name" value="${esc(s.name || '')}" placeholder="华阳药业赤坎自提点"></div>
-        <div class="field" style="margin:0"><label>电话</label><input class="pk-phone" value="${esc(s.phone || '')}" placeholder="0759-xxxxxxx"></div>
-        <div class="field" style="margin:0"><label>地址</label><input class="pk-addr" value="${esc(s.address || '')}" placeholder="湛江市赤坎区…"></div>
-        <div class="field" style="margin:0"><label>营业时间</label><input class="pk-hours" value="${esc(s.hours || '08:30–18:00')}"></div>
-      </div>`).join('') || '<p class="muted" style="font-size:12px">还没有自提点，点下面按钮新增一个。</p>'}</div>
-      <div style="display:flex;gap:10px">
-        <button class="btn btn-ghost" style="width:auto" onclick="pkAddStore()">+ 新增自提点</button>
-        <button class="btn btn-primary" style="width:auto" onclick="savePickupStores()">保存自提设置</button>
-      </div>
     </div>
     <div class="panel mt16">
       <div class="panel-head"><h3>首页轮播</h3><span class="sub">共 <b id="bnCount">0</b> 张 · 每张可单独设置点击跳转的页面</span></div>

@@ -1315,15 +1315,16 @@ route('POST', '/api/orders', async (req, res) => {
     }
   }
   const addressList = db.addresses[user.id] || [];
+  /* 本商城只做快递配送，不提供到店自提 */
+  if (b.delivery === 'pickup' || b.storeId) return fail(res, '本商城暂不提供到店自提，请选择快递配送', 400);
   let addr;
-  const wantPickup = b.delivery === 'pickup';
   if (b.addressId !== undefined && b.addressId !== null && b.addressId !== '') {
     addr = addressList.find(a => a.id === b.addressId);
     if (!addr) return fail(res, '收货地址不存在', 400);
   } else {
     addr = addressList.find(a => a.isDefault) || addressList[0];
   }
-  if (!addr && !wantPickup) return fail(res, '请选择收货地址', 400);
+  if (!addr) return fail(res, '请选择收货地址', 400);
 
   let items = [];
   /* 单行定价：先套客户等级价；若指定临期批次则按临期折扣价（不与等级价叠加） */
@@ -1451,12 +1452,7 @@ route('POST', '/api/orders', async (req, res) => {
   }
   items = items.concat(giftAdds);
 
-  /* 到店自提：必须有有效的自提点；预订商品不支持自提 */
-  const pickupStores = (db.settings && db.settings.pickupStores) || [];
-  const pickupStore = wantPickup ? pickupStores.find(s => s.id === b.storeId && s.enabled !== false) : null;
-  if (wantPickup && !pickupStore) return fail(res, '自提点不存在或已停用，请重新选择', 400);
   const hasPresale = items.some(i => i.presale === true);
-  if (pickupStore && hasPresale) return fail(res, '预订商品需快递到货通知，不支持到店自提', 400);
 
   const paymentMethod = b.paymentMethod === 'monthly' ? 'monthly' : (b.paymentMethod === 'offline' ? 'offline' : 'online');
   /* 线下收款（转账 / 货到付款）：不依赖任何商户号，后台确认到账后才算已付 */
@@ -1484,8 +1480,6 @@ route('POST', '/api/orders', async (req, res) => {
     pointsValue,
     settleNow: paymentMethod === 'online'
   });
-  /* 自提不收运费：把 orderTotal 里已经并入应付的运费扣掉 */
-  if (pickupStore) { calc.pay = round(Math.max(0, Number(calc.pay || 0) - Number(calc.freight || 0))); calc.freight = 0; }
   let settlementDueAt = null;
   if (paymentMethod === 'monthly') {
     if (user.monthlyEnabled !== true) return fail(res, '该客户未开通月结，请选择在线支付', 400);
@@ -1500,10 +1494,9 @@ route('POST', '/api/orders', async (req, res) => {
     id, orderNo: genOrderNo(id), userId: user.id, status: paymentMethod === 'monthly' ? 'paid' : 'pending', items,
     total: calc.total, freight: calc.freight, discount: calc.discount, pay: calc.pay,
     fundUse: calc.fundUse, cashDiscount: calc.cashDiscount, pointsUsed, pointsValue: calc.pointsValue,
-    address: pickupStore ? { name: '到店自提', phone: user.phone, region: '', detail: pickupStore.address } : addr,
+    address: addr,
     remark: b.remark || '', createdAt: new Date().toISOString(), paidAt: null,
-    fulfillment: pickupStore ? 'pickup' : 'express',
-    pickup: pickupStore ? { storeId: pickupStore.id, name: pickupStore.name, address: pickupStore.address, phone: pickupStore.phone || '', hours: pickupStore.hours || '08:30–18:00', code: String(Math.floor(100000 + Math.random() * 900000)), status: 'waiting' } : null,
+    fulfillment: 'express',
     presale: hasPresale || undefined,
     paymentMethod, offlineType, payChannel: paymentMethod === 'monthly' ? 'monthly' : (paymentMethod === 'offline' ? 'offline' : payChannel),
     payChannelText: paymentMethod === 'monthly' ? '月结' : (paymentMethod === 'offline' ? (offlineType === 'cod' ? '货到付款' : '线下转账') : CHANNEL_TEXT[payChannel]),
@@ -1518,7 +1511,6 @@ route('POST', '/api/orders', async (req, res) => {
   if (calc.fundUse > 0) tl.push({ time: order.createdAt, text: `使用货款金余额抵扣 ${calc.fundUse.toFixed(2)} 元` });
   if (pointsUsed > 0) tl.push({ time: order.createdAt, text: `积分抵现 ${pointsUsed} 分 → ${pointsValue.toFixed(2)} 元` });
   tl.push({ time: order.createdAt, text: paymentMethod === 'monthly' ? `月结订单提交（账期 ${creditInfo(user).creditDays} 天）` : (paymentMethod === 'offline' ? (offlineType === 'cod' ? '提交货到付款订单，签收时由司机收款' : '提交线下转账订单，请在到账后点「我已转账」') : '订单提交成功') });
-  if (pickupStore) tl.push({ time: order.createdAt, text: `到店自提：${pickupStore.name}，取货码 ${order.pickup.code}` });
   if (hasPresale) tl.push({ time: order.createdAt, text: '含预订商品，到货后自动配货并转为待发货' });
   // 扣库存（按最早到期批次先进先出，过期批次不参与）；预订行不扣库存，到货后由配货流程处理
   for (let i = 0; i < items.length; i++) {
@@ -2373,7 +2365,6 @@ route('POST', '/api/admin/orders/:id/ship', async (req, res, p) => {
   const codUnpaid = orderPaymentMethod(order) === 'offline' && order.offlineType === 'cod' && order.status === 'pending';
   if (order.status !== 'paid' && !codUnpaid) return fail(res, '仅待发货订单可发货');
   if (order.presale) return fail(res, '该订单含预订商品，到货配货后才能发货（库存管理 → 预订待发可一键配货）', 400);
-  if (order.fulfillment === 'pickup') return fail(res, '该订单为到店自提，请在订单页点「备货完成」后核销取货码', 400);
   const b = await readBody(req);
   /* 超出承诺发货时间必须填原因，便于事后复盘和客户解释 */
   const slaBefore = HOOKS.orderSla ? HOOKS.orderSla(order) : null;
@@ -4707,7 +4698,7 @@ require('./server-sla')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, addFund, HOOKS
 });
 
-/* 增长与履约：缺货预售、效期催销、门店自提（拍照开单复用业务员下单接口） */
+/* 增长与履约：缺货预售、效期催销（拍照开单复用业务员下单接口） */
 require('./server-grow')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS,
   round, deductBatches
