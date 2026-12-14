@@ -1539,11 +1539,55 @@ window.doScrap = async id => {
 };
 window.setLedger = k => { S.cache.ledgerFilter = k; renderPage(); };
 
+/* 导出待报损清单：给质管部拿去 ERP 走报损，平台只出口径，不做审批 */
+window.exportExpired = async () => {
+  try {
+    const d = await api('/api/admin/expiry-report');
+    if (!d.list || !d.list.length) return toast('当前没有过期批次，无需报损');
+    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const head = ['序号', '商品名称', '规格', '类别', '批号', '生产日期', '有效期至', '过期天数',
+      '数量', '单位', '成本单价(元)', '损失金额(元)', '售价(元)', '货值(元)', '商品状态'];
+    const rows = d.list.map((x, i) => [i + 1, x.productName, x.spec, x.catName, x.batchNo,
+      x.prodDate || '', x.expireDate, -x.days, x.qty, x.unit,
+      Number(x.cost).toFixed(2), Number(x.loss).toFixed(2),
+      Number(x.price).toFixed(2), Number(x.salesValue).toFixed(2),
+      x.status === 'on' ? '在售（过期批次已停售）' : '已下架']);
+    rows.push(['合计', '', '', '', '', '', '', '', d.summary.qty, '件', '',
+      Number(d.summary.loss).toFixed(2), '', Number(d.summary.salesValue).toFixed(2), '']);
+    const csv = '\ufeff' + [head, ...rows].map(r => r.map(q).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '华阳药业_待报损清单_' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('已导出 ' + d.list.length + ' 个批次，合计 ' + d.summary.qty + ' 件');
+  } catch (e) { toast(e.message); }
+};
+
+window.runExpiryWatch = async () => {
+  try {
+    const r = await api('/api/admin/expiry-watch/run', { method: 'POST', body: {} });
+    toast(`已重扫：新过期 ${r.fresh} 个批次，当前待报损 ${r.batches} 批 / ${r.qty} 件`);
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+
 async function renderLedger(body) {
   const f = S.cache.ledgerFilter || 'attention';
   const d = await api('/api/admin/batches?status=' + f);
   const sum = d.summary || {};
+  const rep = await api('/api/admin/expiry-report').catch(() => ({ summary: {} }));
+  const rsum = rep.summary || {};
   body.innerHTML = `
+    ${(sum.expired || 0) > 0 ? `<div class="panel mb16" style="padding:12px 18px;border-left:4px solid #c0392b;background:#fdf3f2;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <b style="color:#c0392b">过期停售提醒</b>
+      <span style="font-size:13px">${sum.expired} 个批次、${sum.expiredQty} 件已过期，系统已不计入可售库存、前台无法下单；成本约 ¥${(rsum.loss || 0).toFixed(2)}。</span>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-primary" onclick="exportExpired()">导出待报损清单</button>
+      <button class="btn btn-sm btn-ghost" onclick="runExpiryWatch()">立即重扫</button>
+    </div>` : ''}
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
       <div class="kpi"><div class="label"><i>🧾</i>在库批次</div><b>${sum.total || 0}</b><small>有效批次总数</small></div>
       <div class="kpi"><div class="label"><i>⏳</i>近效期</div><b>${(sum.warn || 0) + (sum.danger || 0)}</b><small>${sum.expiringQty || 0} 件，180 天内</small></div>
@@ -1551,9 +1595,10 @@ async function renderLedger(body) {
       <div class="kpi"><div class="label"><i>📊</i>需关注合计</div><b>${(sum.warn || 0) + (sum.danger || 0) + (sum.expired || 0)}</b><small>按有效期升序</small></div>
     </div>
     <div class="panel mt16" style="padding:0;overflow:hidden">
-      <div style="padding:16px 22px;display:flex;align-items:center;gap:8px">
+      <div style="padding:16px 22px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         ${[['all', '全部'], ['attention', '需关注'], ['expiring', '近效期'], ['expired', '已过期']].map(x => `<button class="btn btn-sm ${f === x[0] ? 'btn-primary' : 'btn-ghost'}" onclick="setLedger('${x[0]}')">${x[1]}</button>`).join('')}
         <span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.list.length} 个批次</span>
+        <button class="btn btn-sm btn-ghost" onclick="exportExpired()">⬇ 导出报损清单</button>
       </div>
       <table><thead><tr><th>商品 / 规格</th><th>批号</th><th>生产日期</th><th>有效期至</th><th>剩余</th><th>数量</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${d.list.map(b => `<tr>

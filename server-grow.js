@@ -199,6 +199,100 @@ module.exports = function install(ctx) {
     save(); ok(res, { task: t });
   });
 
+  /* ============================================================ 二·补、过期批次看守
+     平台只做两件事：过期即停售（可售库存按批次实时扣减，过期批次不进可售池）、
+     把待报损清单推给质管部。报损审批、销毁记录仍在 ERP 走质量体系流程。 */
+  function expiredBatches() {
+    const list = [];
+    (db.products || []).forEach(pr => {
+      (pr.specs || []).forEach(sp => {
+        (sp.batches || []).forEach(b => {
+          if (!b.expireDate || Number(b.qty) <= 0) return;
+          const days = daysOf(b.expireDate);
+          if (days >= 0) return;
+          const cost = Number(pr.cost || 0);
+          const price = Number(sp.price || 0);
+          const cat = (db.categories || []).find(c => c.id === pr.catId) || {};
+          list.push({
+            productId: pr.id, productName: pr.name, spec: sp.name,
+            catId: pr.catId || '', catName: cat.name || '其他',
+            batchId: b.id, batchNo: b.batchNo || '', prodDate: b.prodDate || '',
+            expireDate: b.expireDate, days,
+            qty: Number(b.qty), unit: '件', cost: round(cost),
+            loss: round(cost * Number(b.qty)), price: round(price),
+            salesValue: round(price * Number(b.qty)), status: pr.status || 'on'
+          });
+        });
+      });
+    });
+    list.sort((a, b) => String(a.expireDate).localeCompare(String(b.expireDate)));
+    return list;
+  }
+
+  /** 每日看守：扫效期、生成催销/待报损任务、新过期的批次提醒后台（去重，同一批次只提醒一次） */
+  function runWatch(operator) {
+    const scanned = scanTasks(null, operator || null);
+    db.expiryWatch = (db.expiryWatch && typeof db.expiryWatch === 'object') ? db.expiryWatch : {};
+    db.adminAlerts = Array.isArray(db.adminAlerts) ? db.adminAlerts : [];
+    const list = expiredBatches();
+    const fresh = list.filter(x => !db.expiryWatch[x.batchId]);
+    if (!fresh.length) { save(); return { scanned, fresh: 0, batches: list.length, qty: list.reduce((s, x) => s + x.qty, 0), loss: round(list.reduce((s, x) => s + x.loss, 0)) }; }
+    const qty = fresh.reduce((s, x) => s + x.qty, 0);
+    const loss = round(fresh.reduce((s, x) => s + x.loss, 0));
+    const at = nowISO();
+    const title = '过期批次已自动停售，待质管部报损';
+    const text = `${fresh.length} 个批次、${qty} 件已过期（成本约 ¥${loss.toFixed(2)}），平台已停止销售。`
+      + '请到「库存 · 效期台账」导出清单，按不合格品流程在 ERP 报损。';
+    const alert = { id: uid('al'), type: 'expiry', title, text, at, read: false, batches: fresh.length, qty, loss };
+    db.adminAlerts.unshift(alert);
+    db.adminAlerts = db.adminAlerts.slice(0, 100);
+    fresh.forEach(x => { db.expiryWatch[x.batchId] = { at, expireDate: x.expireDate, qty: x.qty, alertId: alert.id }; });
+    (db.users || []).filter(u => u.role === 'admin' && u.active !== false).forEach(u => {
+      if (typeof HOOKS.pushMessage === 'function') { try { HOOKS.pushMessage(u.id, 'expiry', title, text, '#/admin'); } catch (e) { /* 忽略 */ } }
+    });
+    save();
+    return {
+      scanned, fresh: fresh.length, batches: list.length,
+      qty: list.reduce((s, x) => s + x.qty, 0), loss: round(list.reduce((s, x) => s + x.loss, 0))
+    };
+  }
+
+  HOOKS.expiredBatches = expiredBatches;
+  HOOKS.expiryWatch = runWatch;
+
+  route('GET', '/api/admin/expiry-report', (req, res) => {
+    if (!adminGuard(req, res)) return;
+    const list = expiredBatches();
+    ok(res, {
+      list,
+      summary: {
+        batches: list.length,
+        qty: list.reduce((s, x) => s + x.qty, 0),
+        loss: round(list.reduce((s, x) => s + x.loss, 0)),
+        salesValue: round(list.reduce((s, x) => s + x.salesValue, 0)),
+        at: nowISO()
+      }
+    });
+  });
+
+  route('POST', '/api/admin/expiry-watch/run', (req, res) => {
+    const me = adminGuard(req, res); if (!me) return;
+    ok(res, runWatch(me));
+  });
+
+  route('GET', '/api/admin/alerts', (req, res) => {
+    if (!adminGuard(req, res)) return;
+    const list = (db.adminAlerts || []).slice(0, 30);
+    ok(res, { list, unread: list.filter(a => !a.read).length });
+  });
+
+  route('POST', '/api/admin/alerts/read', async (req, res) => {
+    if (!adminGuard(req, res)) return;
+    const b = await readBody(req).catch(() => ({}));
+    (db.adminAlerts || []).forEach(a => { if (!b.id || a.id === b.id) a.read = true; });
+    save(); ok(res, { unread: 0 });
+  });
+
   /* ============================================================ 三、门店自提（已停用） */
   /* 本商城只做快递配送，不提供到店自提：相关接口一律返回不可用，前台/后台入口已移除。 */
   const PICKUP_OFF = '本商城不提供到店自提，请选择快递配送';

@@ -1383,6 +1383,8 @@ module.exports = function install(ctx) {
     lastDaily = key;
     try {
       flushArrivalNotices();
+      /* 批次效期看守：过期的批次自动停售并提醒后台（报损审批仍在 ERP 由质管部处理） */
+      if (typeof HOOKS.expiryWatch === 'function') { try { HOOKS.expiryWatch(); } catch (e) { trackError('cron.expiryWatch', e.message); } }
       const warn = Number(db.settings.compliance.qualWarnDays) || 60;
       customers().forEach(u => (u.qualifications || []).forEach(q => {
         if (!q.expireDate || q.status !== 'approved') return;
