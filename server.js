@@ -519,9 +519,16 @@ function ok(res, data = {}) { send(res, 200, Object.assign({ ok: true }, data));
 
 function readBody(req, limit = 2e6) {
   return new Promise((resolve, reject) => {
-    let raw = '';
-    req.on('data', c => { raw += c; if (raw.length > limit) { req.destroy(); reject(new Error('body too large')); } });
+    /* 必须按 Buffer 分片收集再整体解码：逐片 toString 会把跨分片的汉字劈成乱码 */
+    const chunks = [];
+    let size = 0;
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { req.destroy(); reject(new Error('body too large')); return; }
+      chunks.push(c);
+    });
     req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw) return resolve({});
       try { resolve(JSON.parse(raw)); } catch (e) { reject(new Error('请求体不是合法 JSON')); }
     });
