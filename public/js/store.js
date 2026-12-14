@@ -1256,6 +1256,7 @@ async function renderMine(query = {}) {
          ['#/mine?tab=message', '🔔', '消息通知', '到货提醒 / 审核结果 / 发货通知'],
          ['#/mine?tab=service', '🧾', '售后与发票', '申请退货 · 申请开票'],
          ['#/mine?tab=qual', '📑', '首营资质', '药品经营许可证 / 营业执照'],
+         ['#/qual', '🪪', '供货方资质', '查看我司证照与授权文件'],
          ['#/orders', '📋', '全部订单', '查看历史购物记录']]
         .map(([href, ico, title, sub]) => `<a class="mine-tile" href="${href}"><div class="ico">${ico}</div><div><b>${title}</b><small>${sub}</small></div></a>`).join('')}
     </div>
@@ -1434,6 +1435,62 @@ window.buyExpiring = async (productId, spec, batchId) => {
   } catch (e) { toast(e.message); }
 };
 
+/* ---------------- 资质证照 ---------------- */
+async function renderQual() {
+  let d = { list: [] };
+  try { d = await api('/api/shop-docs'); } catch (e) { d = { list: [] }; }
+  const s = (state.home && state.home.settings) || {};
+  const co = s.companyInfo || {};
+  const info = [
+    ['企业名称', s.companyName || '广东华阳药业有限公司'],
+    ['统一社会信用代码', co.creditCode || '91440802745511606C'],
+    ['法定代表人', co.legalPerson || '林森'],
+    ['药品经营许可证', s.companyLicense || '粤AA759000782'],
+    ['注册地址', co.address || '湛江市赤坎区北站路1号'],
+    ['仓库地址', co.warehouse || '湛江市赤坎区北站路1号（中威纺织棉纺厂厂区 C 仓、D 仓冷库）'],
+    ['经营范围', co.business || '中成药、化学原料药、化学药品制剂、生物制品（含体外诊断试剂）、医疗器械、保健食品；含冷藏冷冻药品'],
+    ['质量负责人', co.qualityPerson || '李孟泉（执业药师）'],
+    ['联系电话', s.servicePhone || co.tel || '0759-3126078']
+  ].filter(x => x[1]);
+
+  return `
+  <div class="section-head" style="margin-top:18px"><h2>资质证照<span class="sub">证照均由市场监管与药监部门核发，可对照原件核对</span></h2></div>
+  <div class="panel" style="padding:16px 18px">
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px 24px">
+      ${info.map(([k, v]) => `<div style="display:flex;gap:10px;font-size:13.5px;line-height:1.7"><span class="muted" style="min-width:120px">${esc(k)}</span><b style="font-weight:600">${esc(v)}</b></div>`).join('')}
+    </div>
+  </div>
+  <div class="section-head"><h2>证照原件</h2><span class="muted" style="font-size:12.5px">点击图片查看大图</span></div>
+  ${d.list.length ? `<div class="grid-products" style="grid-template-columns:repeat(auto-fill,minmax(210px,1fr))">
+    ${d.list.map(x => `<div class="pcard" style="cursor:pointer" onclick="openDocViewer('${x.id}')">
+      <div class="pic" style="background:#fff;display:flex;align-items:center;justify-content:center;height:200px;overflow:hidden">
+        <img src="${x.url}" alt="${esc(x.name)}" loading="lazy" style="object-fit:contain;width:100%;height:100%">
+      </div>
+      <div class="body"><h3 style="font-size:13.5px;line-height:1.5">${esc(x.name)}</h3>
+        <div class="sub" style="font-size:12px">${esc(x.no || x.type)}${x.expireDate ? ' · 有效期至 ' + x.expireDate : ''}</div>
+        ${x.scope === 'public' ? '<div class="tags"><span class="tag tag-green">公示</span></div>' : '<div class="tags"><span class="tag">首营资料</span></div>'}
+      </div></div>`).join('')}
+  </div>` : `<div class="empty card"><span class="ico">📄</span>证照正在整理上传，如需核验请联系业务员提供</div>`}
+  <p class="muted" style="font-size:12px;margin-top:14px">提示：法人授权书、印章备案、开户信息等含敏感信息的资料，仅向已完成首营审核的采购单位提供，不在公开展示范围内。</p>`;
+}
+
+window.openDocViewer = async id => {
+  try {
+    const { list } = await api('/api/shop-docs');
+    const d = list.find(x => String(x.id) === String(id));
+    if (!d) return toast('证照不存在');
+    const mask = document.getElementById('modalMask'), box = document.getElementById('modalBox');
+    box.className = 'modal modal-doc';
+    box.innerHTML = `<span class="close" onclick="closeModal()">×</span>
+      <h3 style="font-size:16px">${esc(d.name)}</h3>
+      <div style="text-align:center;background:#f4f6f4;border-radius:12px;padding:10px;max-height:70vh;overflow:auto">
+        <img src="${d.url}" alt="${esc(d.name)}" style="max-width:100%;box-shadow:0 4px 18px rgba(0,0,0,.12)">
+      </div>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">${esc(d.no || '')}${d.expireDate ? ' · 有效期至 ' + d.expireDate : ''}${d.issuer ? ' · ' + esc(d.issuer) : ''}</p>`;
+    mask.classList.add('show');
+  } catch (e) { toast(e.message); }
+};
+
 /* ---------------- 路由 ---------------- */
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -1465,6 +1522,7 @@ async function render() {
     else if (seg[0] === 'coupons') html = await renderCoupons();
     else if (seg[0] === 'bundles') html = await renderBundles();
     else if (seg[0] === 'expiring') html = await renderExpiring();
+    else if (seg[0] === 'qual') html = await renderQual();
     else html = `<div class="empty">页面不存在</div>`;
   } catch (e) {
     /* 切页过快时旧请求失败，不再打扰用户 */

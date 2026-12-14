@@ -642,3 +642,8 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
 @media (max-width:560px){
   .grid-products.grid-wide{grid-template-columns:1fr !important}
 }
+/* 资质证照大图弹窗 */
+.modal.modal-doc{width:860px;padding:22px 24px}
+@media (max-width:640px){
+  .modal.modal-doc{width:calc(100% - 20px);padding:16px 12px}
+}

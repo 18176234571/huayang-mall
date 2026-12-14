@@ -3976,6 +3976,20 @@ route('PUT', '/api/admin/settings', async (req, res) => {
     if (v.length > 40) return fail(res, '许可证号不超过 40 字');
     patch.companyLicense = v;
   }
+  /* 企业信息（前台「资质证照」页展示）：只接受白名单字段，逐条限长，避免脏数据进库
+     空字符串表示“不改这一项”，防止后台表单没渲染的字段被清掉 */
+  if ('companyInfo' in patch) {
+    const src = patch.companyInfo || {};
+    const LIMIT = { creditCode: 30, legalPerson: 20, address: 80, warehouse: 120, business: 300, qualityPerson: 30, tel: 20, fax: 20, zip: 10 };
+    const out = Object.assign({}, db.settings.companyInfo || {});
+    for (const k of Object.keys(LIMIT)) {
+      const v = String(src[k] == null ? '' : src[k]).trim().slice(0, LIMIT[k]);
+      if (v) out[k] = v;
+      else if (src[k] === '' && k in src) out[k] = '';
+    }
+    if (out.creditCode && !/^[0-9A-Z]{15,20}$/.test(out.creditCode)) return fail(res, '统一社会信用代码格式不正确');
+    patch.companyInfo = out;
+  }
   /* 仓库起点：司机路线图的默认原点，坐标必须合法，否则排线会算歪 */
   if ('depot' in patch) {
     const d = patch.depot || {};

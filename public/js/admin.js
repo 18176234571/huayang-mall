@@ -2225,9 +2225,35 @@ async function renderSettings(page) {
       <div class="panel-head"><h3>公司主体（单据抬头）</h3><span class="sub">随货同行单 / 配送签收回单 / 客户对账单</span></div>
       <div class="field"><label>公司全称</label><input id="orgName" value="${esc(d.settings.companyName || '广东华阳药业有限公司')}" placeholder="与营业执照一致"></div>
       <div class="field"><label>药品经营许可证号</label><input id="orgLicense" value="${esc(d.settings.companyLicense || '')}" placeholder="如 粤AA7590123"></div>
+      <div class="row2">
+        <div class="field"><label>统一社会信用代码</label><input id="orgCredit" value="${esc((d.settings.companyInfo || {}).creditCode || '')}" maxlength="20" placeholder="91440802745511606C"></div>
+        <div class="field"><label>法定代表人</label><input id="orgLegal" value="${esc((d.settings.companyInfo || {}).legalPerson || '')}" maxlength="20" placeholder="林森"></div>
+      </div>
+      <div class="field"><label>注册地址</label><input id="orgAddr" value="${esc((d.settings.companyInfo || {}).address || '')}" maxlength="80" placeholder="湛江市赤坎区北站路1号"></div>
+      <div class="field"><label>仓库地址</label><input id="orgWh" value="${esc((d.settings.companyInfo || {}).warehouse || '')}" maxlength="120" placeholder="湛江市赤坎区北站路1号（中威纺织厂区 C 仓、D 仓冷库）"></div>
+      <div class="field"><label>经营范围</label><textarea id="orgBiz" rows="3" maxlength="300" placeholder="中成药、化学原料药、化学药品制剂……">${esc((d.settings.companyInfo || {}).business || '')}</textarea></div>
+      <div class="row2">
+        <div class="field"><label>质量负责人</label><input id="orgQP" value="${esc((d.settings.companyInfo || {}).qualityPerson || '')}" maxlength="30" placeholder="李孟泉（执业药师）"></div>
+        <div class="field"><label>传真</label><input id="orgFax" value="${esc((d.settings.companyInfo || {}).fax || '')}" maxlength="20" placeholder="0759-3126177"></div>
+      </div>
+      <p class="muted" style="font-size:12px;margin:2px 0 12px">以上信息与下方「企业证照」图片一起在前台「资质证照」页展示，客户可直接核验。</p>
       <p class="muted" style="font-size:12px;margin:2px 0 12px">未填证号时，单据该栏印“—”。保存后新打印的单据立即生效，已打印的纸质件不受影响。</p>
       <div class="org-preview" id="orgPreview"></div>
       <button class="btn btn-primary" onclick="saveOrg()">保存主体信息</button>
+    </div>
+    <div class="panel mt16" style="max-width:980px">
+      <div class="panel-head"><h3>企业证照</h3><span class="sub">营业执照 / 许可证 / 备案 / 授权书 — 前台「资质证照」页展示</span></div>
+      <div class="stat-strip" style="margin-bottom:12px">
+        <span>合计 <b id="sdTotal">0</b> 份</span>
+        <span>对外公示 <b id="sdPub" class="good">0</b> 份</span>
+        <span>仅登录客户可见 <b id="sdLogin">0</b> 份</span>
+        <span>90 天内到期 <b id="sdExp" class="warn">0</b> 份</span>
+      </div>
+      <div id="sdList"><span class="muted" style="font-size:12.5px">加载中…</span></div>
+      <div style="display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap">
+        <button class="btn btn-primary" style="width:auto" onclick="sdNew()">+ 上传证照</button>
+        <span class="muted" style="font-size:12px">建议 jpg/png，单张 1MB 内；证照编号与有效期会显示在前台。</span>
+      </div>
     </div>
     <div class="panel mt16" style="max-width:560px">
       <div class="panel-head"><h3>支付与登录</h3><span class="sub">微信 / 支付宝接入参数</span></div>
@@ -2358,7 +2384,130 @@ async function renderSettings(page) {
   S.cache.bnCats = d.categories || [];
   S.cache.bnProds = (prodRes && prodRes.list) || [];
   bnLoad(d.banners || []);
+  sdRender();
 }
+/* ---------------- 企业证照管理 ---------------- */
+function sdRender() {
+  const box = $('#sdList');
+  if (!box) return;
+  api('/api/admin/shop-docs').then(d => {
+    S.cache.shopDocs = d.list || [];
+    S.cache.shopDocTypes = d.types || [];
+    const list = S.cache.shopDocs;
+    const today = new Date().toISOString().slice(0, 10);
+    const soon = list.filter(x => x.expireDate && x.expireDate >= today && (new Date(x.expireDate) - new Date(today)) / 864e5 <= 90).length;
+    if ($('#sdTotal')) $('#sdTotal').textContent = list.length;
+    if ($('#sdPub')) $('#sdPub').textContent = list.filter(x => x.scope === 'public').length;
+    if ($('#sdLogin')) $('#sdLogin').textContent = list.filter(x => x.scope !== 'public').length;
+    if ($('#sdExp')) $('#sdExp').textContent = soon;
+    if (!list.length) { box.innerHTML = '<span class="muted" style="font-size:12.5px">还没有上传证照。点下方「上传证照」逐份添加。</span>'; return; }
+    box.innerHTML = `<table class="table"><thead><tr><th style="width:74px">预览</th><th>名称 / 编号</th><th style="width:110px">类型</th><th style="width:110px">有效期至</th><th style="width:110px">可见范围</th><th style="width:160px">操作</th></tr></thead><tbody>
+      ${list.map(x => {
+        const exp = x.expireDate && x.expireDate < today;
+        const warn = x.expireDate && !exp && (new Date(x.expireDate) - new Date(today)) / 864e5 <= 90;
+        const cls = exp ? 'color:#c0392b;font-weight:600' : warn ? 'color:#b26a00;font-weight:600' : '';
+        return `<tr>
+          <td><img src="${esc(x.url)}" style="width:58px;height:42px;object-fit:cover;border-radius:6px;border:1px solid #e6eae8;cursor:pointer" onclick="sdView('${x.id}')"></td>
+          <td><b>${esc(x.name)}</b><br><small class="muted">${esc(x.no || '—')}${x.issuer ? ' · ' + esc(x.issuer) : ''}</small></td>
+          <td><small>${esc(x.type)}</small></td>
+          <td><small style="${cls}">${x.expireDate || '—'}${exp ? ' 已过期' : warn ? ' 临期' : ''}</small></td>
+          <td><small>${x.scope === 'public' ? '对外公示' : '登录客户'}</small></td>
+          <td class="table-ops"><button class="btn btn-sm btn-ghost" onclick="sdEdit('${x.id}')">编辑</button>
+              <button class="btn btn-sm btn-ghost" onclick="sdDel('${x.id}')">删除</button></td>
+        </tr>`;
+      }).join('')}
+    </tbody></table>`;
+  }).catch(e => { box.innerHTML = `<span class="muted">加载失败：${esc(e.message)}</span>`; });
+}
+window.sdRender = sdRender;
+window.sdView = id => {
+  const d = (S.cache.shopDocs || []).find(x => x.id === id);
+  if (!d) return;
+  $('#modalMask').classList.add('show');
+  const box = $('#modalBox');
+  box.style.width = '880px';
+  box.innerHTML = `<span class="close" onclick="closeModal()">×</span><h3>${esc(d.name)}</h3>
+    <div style="text-align:center;max-height:70vh;overflow:auto;background:#f5f7f6;border-radius:10px;padding:8px">
+      <img src="${d.url}" style="max-width:100%"></div>
+    <p class="muted" style="font-size:12px;margin-top:8px">${esc(d.no || '')}${d.expireDate ? ' · 有效期至 ' + d.expireDate : ''}</p>`;
+};
+function sdForm(d) {
+  const types = S.cache.shopDocTypes || [];
+  const isNew = !d;
+  d = d || { name: '', type: '营业执照', no: '', expireDate: '', issuer: '', scope: 'public', sort: 0, url: '', note: '' };
+  $('#modalMask').classList.add('show');
+  const box = $('#modalBox');
+  box.style.width = '560px';
+  box.innerHTML = `<span class="close" onclick="closeModal()">×</span>
+    <h3>${isNew ? '上传证照' : '编辑证照'}</h3>
+    <div class="field"><label>证照图片（jpg/png，1MB 内）</label>
+      <input type="file" id="sdFile" accept="image/*" onchange="sdPick(this)">
+      <div id="sdPrev" style="margin-top:8px">${d.url ? `<img src="${d.url}" style="max-width:100%;max-height:180px;border:1px solid #e6eae8;border-radius:8px">` : '<span class="muted" style="font-size:12px">未选择图片</span>'}</div>
+      <input type="hidden" id="sdUrl" value="${esc(d.url)}">
+    </div>
+    <div class="field"><label>证照名称</label><input id="sdName" value="${esc(d.name)}" placeholder="如 营业执照（副本）"></div>
+    <div class="row2">
+      <div class="field"><label>类型</label><select id="sdType">${types.map(t => `<option${t === d.type ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="field"><label>证照编号（选填）</label><input id="sdNo" value="${esc(d.no)}" placeholder="如 粤AA759000782"></div>
+    </div>
+    <div class="row2">
+      <div class="field"><label>有效期至（选填）</label><input id="sdExp" type="date" value="${esc(d.expireDate)}"></div>
+      <div class="field"><label>发证机关（选填）</label><input id="sdIssuer" value="${esc(d.issuer)}" placeholder="如 湛江市市场监督管理局"></div>
+    </div>
+    <div class="field"><label>可见范围</label>
+      <select id="sdScope">
+        <option value="public"${d.scope === 'public' ? ' selected' : ''}>对外公示（任何人都能看）</option>
+        <option value="login"${d.scope !== 'public' ? ' selected' : ''}>仅登录客户可见（首营资料）</option>
+      </select>
+    </div>
+    <div class="field"><label>排序（小的在前）</label><input id="sdSort" type="number" value="${Number(d.sort || 0)}"></div>
+    <button class="btn btn-primary" onclick="sdSave('${isNew ? '' : d.id}')">${isNew ? '上传并保存' : '保存修改'}</button>`;
+}
+window.sdNew = () => sdForm(null);
+window.sdEdit = id => { const d = (S.cache.shopDocs || []).find(x => x.id === id); if (d) sdForm(d); };
+window.sdPick = input => {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (f.size > 3 * 1024 * 1024) return toast('图片请控制在 3MB 内');
+  const fr = new FileReader();
+  fr.onload = async () => {
+    const prev = $('#sdPrev');
+    prev.innerHTML = '<span class="muted" style="font-size:12px">上传中…</span>';
+    try {
+      const r = await api('/api/admin/upload', { method: 'POST', body: { data: fr.result, name: f.name } });
+      $('#sdUrl').value = r.url;
+      prev.innerHTML = `<img src="${r.url}" style="max-width:100%;max-height:180px;border:1px solid #e6eae8;border-radius:8px">`;
+    } catch (e) { prev.innerHTML = '<span class="muted" style="font-size:12px">上传失败</span>'; toast(e.message); }
+  };
+  fr.readAsDataURL(f);
+};
+window.sdSave = async id => {
+  const body = {
+    url: $('#sdUrl').value.trim(),
+    name: $('#sdName').value.trim(),
+    type: $('#sdType').value,
+    no: $('#sdNo').value.trim(),
+    expireDate: $('#sdExp').value,
+    issuer: $('#sdIssuer').value.trim(),
+    scope: $('#sdScope').value,
+    sort: Number($('#sdSort').value || 0)
+  };
+  if (!body.url) return toast('请先选择并上传证照图片');
+  if (!body.name) return toast('请填写证照名称');
+  try {
+    if (id) await api('/api/admin/shop-docs/' + id, { method: 'PUT', body });
+    else await api('/api/admin/shop-docs', { method: 'POST', body });
+    closeModal(); toast(id ? '已保存' : '证照已上传');
+    sdRender();
+  } catch (e) { toast(e.message); }
+};
+window.sdDel = async id => {
+  const d = (S.cache.shopDocs || []).find(x => x.id === id);
+  if (!d) return;
+  if (!confirm(`删除「${d.name}」？删除后前台不再展示。`)) return;
+  try { await api('/api/admin/shop-docs/' + id, { method: 'DELETE' }); toast('已删除'); sdRender(); }
+  catch (e) { toast(e.message); }
+};
 window.copyErpKey = async () => {
   const v = $('#erpKey').value;
   try { await navigator.clipboard.writeText(v); toast('密钥已复制'); }
@@ -2620,13 +2769,22 @@ window.saveOfflinePay = async () => {
 window.saveOrg = async () => {
   const companyName = $('#orgName').value.trim();
   const companyLicense = $('#orgLicense').value.trim();
+  const companyInfo = {
+    creditCode: ($('#orgCredit') || {}).value ? $('#orgCredit').value.trim() : '',
+    legalPerson: ($('#orgLegal') || {}).value ? $('#orgLegal').value.trim() : '',
+    address: ($('#orgAddr') || {}).value ? $('#orgAddr').value.trim() : '',
+    warehouse: ($('#orgWh') || {}).value ? $('#orgWh').value.trim() : '',
+    business: ($('#orgBiz') || {}).value ? $('#orgBiz').value.trim() : '',
+    qualityPerson: ($('#orgQP') || {}).value ? $('#orgQP').value.trim() : '',
+    fax: ($('#orgFax') || {}).value ? $('#orgFax').value.trim() : ''
+  };
   if (!companyName) return toast('公司名称不能为空');
   try {
-    await api('/api/admin/settings', { method: 'PUT', body: { settings: { companyName, companyLicense } } });
+    await api('/api/admin/settings', { method: 'PUT', body: { settings: { companyName, companyLicense, companyInfo } } });
     ORG.name = companyName;
     ORG.license = companyLicense;
     orgPreview();
-    toast('主体信息已保存，单据抬头已更新');
+    toast('主体信息已保存，单据抬头与资质页已更新');
   } catch (e) { toast(e.message); }
 };
 

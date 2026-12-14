@@ -14,7 +14,7 @@ module.exports = function install(ctx) {
   } = ctx;
 
   const ensure = k => { if (!Array.isArray(db[k])) db[k] = []; };
-  ['priceAgreements', 'productDocs', 'statementReceipts'].forEach(ensure);
+  ['priceAgreements', 'productDocs', 'statementReceipts', 'shopDocs'].forEach(ensure);
 
   const nowISO = () => new Date().toISOString();
   const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -372,4 +372,95 @@ module.exports = function install(ctx) {
     rec.exchangeOrderNo = order.orderNo;
     return { order };
   };
+
+  /* ============================================================ 五、企业证照（平台自身资质） */
+  const SHOP_DOC_TYPES = ['营业执照', '药品经营许可证', '医疗器械经营许可', '器械经营备案', '食品经营备案', '质量体系', '授权委托书', '印章备案', '开户与开票', '年度报告', '其他'];
+  const docPublic = d => (d.scope === 'public');
+
+  const shapeShopDoc = d => ({
+    id: d.id, name: d.name, type: d.type, url: d.url,
+    no: d.no || '', expireDate: d.expireDate || '', issuer: d.issuer || '',
+    scope: d.scope === 'public' ? 'public' : 'login',
+    sort: Number(d.sort || 0), note: d.note || '', uploadedAt: d.uploadedAt || ''
+  });
+
+  /* 前台：游客只看公示类；登录客户额外看到首营类 */
+  route('GET', '/api/shop-docs', (req, res) => {
+    const me = currentUser(req);
+    const list = db.shopDocs
+      .filter(d => d.scope === 'public' || (me && me.role === 'user'))
+      .map(shapeShopDoc)
+      .sort((a, b) => (a.sort - b.sort) || String(a.type).localeCompare(String(b.type)));
+    const today = todayStr();
+    list.forEach(d => { d.expiring = !!(d.expireDate && d.expireDate >= today && (new Date(d.expireDate) - new Date(today)) / 864e5 <= 90); });
+    ok(res, { list, types: SHOP_DOC_TYPES });
+  });
+
+  /* 后台：全量（含未公开） */
+  route('GET', '/api/admin/shop-docs', (req, res) => {
+    if (!adminGuard(req, res)) return;
+    const list = db.shopDocs.map(shapeShopDoc).sort((a, b) => (a.sort - b.sort) || String(a.type).localeCompare(String(b.type)));
+    ok(res, { list, types: SHOP_DOC_TYPES });
+  });
+
+  route('POST', '/api/admin/shop-docs', async (req, res) => {
+    const me = adminGuard(req, res); if (!me) return;
+    const b = await readBody(req, 9e6).catch(() => ({}));
+    const url = String(b.url || '').trim();
+    if (!url) return fail(res, '请先上传证照图片', 400);
+    const name = String(b.name || '').trim().slice(0, 60);
+    if (!name) return fail(res, '请填写证照名称', 400);
+    const rec = {
+      id: uid('sd'), name,
+      type: SHOP_DOC_TYPES.includes(b.type) ? b.type : '其他',
+      url,
+      no: String(b.no || '').trim().slice(0, 60),
+      expireDate: /^\d{4}-\d{2}-\d{2}$/.test(String(b.expireDate || '')) ? String(b.expireDate) : '',
+      issuer: String(b.issuer || '').trim().slice(0, 60),
+      scope: b.scope === 'public' ? 'public' : 'login',
+      sort: Number(b.sort || 0) || 0,
+      note: String(b.note || '').trim().slice(0, 200),
+      uploadedAt: nowISO(), uploadedBy: me.name
+    };
+    db.shopDocs.push(rec);
+    audit(req, 'shop.doc', `上传企业证照：${rec.name}`, me);
+    save(); ok(res, { doc: shapeShopDoc(rec) });
+  });
+
+  route('PUT', '/api/admin/shop-docs/:id', async (req, res, p) => {
+    const me = adminGuard(req, res); if (!me) return;
+    const rec = db.shopDocs.find(d => d.id === p.id);
+    if (!rec) return fail(res, '证照不存在', 404);
+    const b = await readBody(req, 9e6).catch(() => ({}));
+    if ('name' in b) { const v = String(b.name || '').trim().slice(0, 60); if (!v) return fail(res, '名称不能为空'); rec.name = v; }
+    if ('type' in b && SHOP_DOC_TYPES.includes(b.type)) rec.type = b.type;
+    if ('url' in b && String(b.url || '').trim()) rec.url = String(b.url).trim();
+    if ('no' in b) rec.no = String(b.no || '').trim().slice(0, 60);
+    if ('expireDate' in b) rec.expireDate = /^\d{4}-\d{2}-\d{2}$/.test(String(b.expireDate || '')) ? String(b.expireDate) : '';
+    if ('issuer' in b) rec.issuer = String(b.issuer || '').trim().slice(0, 60);
+    if ('scope' in b) rec.scope = b.scope === 'public' ? 'public' : 'login';
+    if ('sort' in b) rec.sort = Number(b.sort || 0) || 0;
+    if ('note' in b) rec.note = String(b.note || '').trim().slice(0, 200);
+    audit(req, 'shop.doc_update', `修改企业证照：${rec.name}`, me);
+    save(); ok(res, { doc: shapeShopDoc(rec) });
+  });
+
+  route('DELETE', '/api/admin/shop-docs/:id', (req, res, p) => {
+    const me = adminGuard(req, res); if (!me) return;
+    const i = db.shopDocs.findIndex(d => d.id === p.id);
+    if (i < 0) return fail(res, '证照不存在', 404);
+    const [rec] = db.shopDocs.splice(i, 1);
+    audit(req, 'shop.doc_delete', `删除企业证照：${rec.name}`, me);
+    save(); ok(res, {});
+  });
+
+  /* 后台证照总览：企业证照 + 客户首营到期合并提醒 */
+  route('GET', '/api/admin/shop-docs/overview', (req, res) => {
+    if (!adminGuard(req, res)) return;
+    const today = todayStr();
+    const days = d => (new Date(d) - new Date(today)) / 864e5;
+    const list = db.shopDocs.map(shapeShopDoc).map(d => ({ ...d, expireIn: d.expireDate ? Math.round(days(d.expireDate)) : null }));
+    const expiring = list.filter(d => d.expireIn != null && d.expireIn <= 120).sort((a, b) => a.expireIn - b.expireIn);
+    ok(res, { total: list.length, publicCount: list.filter(docPublic).length, expiring });
+  });
 };
