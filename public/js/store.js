@@ -223,7 +223,7 @@ function renderHome() {
   </section>
 
   <section class="services">
-    ${[['🛡️', '正品保障', '平台自营采购，假一赔十'], ['🚚', '极速发货', '自营仓直发，当日出库'], ['↩️', '七天无理由', '不影响二次销售可退'], ['🎁', '满额返货款金', '满 299 返 30，下单再抵']]
+    ${[['🛡️', '正品保障', '平台自营采购，假一赔十'], ['🚚', '极速发货', '自营仓直发，当日出库'], ['↩️', '质量问题包退换', '24 小时内提交，凭照片核实'], ['🎁', '满额返货款金', '满 299 返 30，下单再抵']]
       .map(([i, t, s]) => `<div class="service"><div class="ico">${i}</div><div><b>${t}</b><small>${s}</small></div></div>`).join('')}
   </section>
 
@@ -364,7 +364,7 @@ function renderProduct(p, related) {
         <button class="btn btn-ghost btn-lg" id="sharePoster">分享海报</button>
       </div>
       ${p.allowPresell ? '<div class="scope-note" style="background:#fdf6e7;border-color:#f0dcae;color:#8a5a12">📦 该品种支持缺货预订：现在下单锁定价格，到货后自动配货发出</div>' : ''}
-      <div class="assure"><span>正品保障</span><span>满 99 包邮</span><span>七天无理由</span><span>自营仓直发</span></div>
+      <div class="assure"><span>正品保障</span><span>满 99 包邮</span><span>质量问题包退换</span><span>自营仓直发</span></div>
     </div>
   </div>
   <div class="buy-bar" id="buyBar"${p.status !== 'on' ? ' style="display:none"' : ''}>
@@ -454,7 +454,7 @@ function bindProduct(p) {
       ? p.detail.map(x => `<p>${esc(x)}</p>`).join('')
       : t === 1
         ? `<table class="param-table">${p.params.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>`
-        : `<p><b>正品保障：</b>平台自营采购，全链路可追溯，假一赔十。</p><p><b>七天无理由：</b>签收后 7 天内，商品不影响二次销售可申请退货或换货。</p><p><b>发货时效：</b>每日 17:00 前付款的订单当日出库，节假日顺延。</p><p><b>售后客服：</b>${esc(svcPhone())}（08:30–21:00）。</p>`;
+        : `<p><b>正品保障：</b>平台自营采购，全链路可追溯，假一赔十。</p><p><b>质量问题包退换：</b>签收后 24 小时内在订单详情提交售后，上传实物与签收单照片，核实后补发、换货或退款。药品属特殊商品，非质量问题的拆封商品不支持退货。</p><p><b>发货时效：</b>每日 17:00 前付款的订单当日出库，节假日顺延。</p><p><b>售后客服：</b>${esc(svcPhone())}（08:30–21:00）。</p>`;
   });
 }
 
