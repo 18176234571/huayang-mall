@@ -1111,6 +1111,12 @@ function matchPath(pattern, pathname) {
 route('GET', '/api/admin/backup', (req, res) => {
   if (!adminGuard(req, res)) return;
   if (!fs.existsSync(DB_FILE)) return fail(res, '数据库文件不存在', 404);
+  /* 记一笔导出时间：快照和主库在同一个卷上，卷丢了只能靠这份本地导出 */
+  try {
+    if (!db.meta) db.meta = {};
+    db.meta.lastBackupAt = new Date().toISOString();
+    save();
+  } catch (e) { /* 忽略 */ }
   const buf = fs.readFileSync(DB_FILE);
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '');
   res.writeHead(200, {

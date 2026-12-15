@@ -4189,6 +4189,13 @@ async function renderMonitor(page) {
         ${st.uploads ? `<span>商品图片 <b>${mb(st.uploads.bytes)}</b> · ${st.uploads.files} 个文件</span>` : ''}
       </div>
       ${st.disk && st.disk.freeMB < 60 ? `<div class="db-warn" style="margin-top:10px">数据盘只剩 ${st.disk.freeMB} MB，快写满了。写满之后新订单、新图片都存不进去，请尽快扩容数据卷或清理商品图片。</div>` : ''}
+      ${(() => {
+        const at = d.backup && d.backup.lastAt;
+        const days = at ? Math.floor((Date.now() - new Date(at).getTime()) / 86400000) : null;
+        if (days === null) return '<div class="db-warn" style="margin-top:10px">还没导出过备份。快照和数据库在同一块盘上，盘出问题会一起丢，建议每周点一次「导出备份」存到电脑或网盘。</div>';
+        if (days >= 7) return `<div class="db-warn" style="margin-top:10px">上次导出备份是 ${days} 天前，建议今天再导一份存到本地。</div>`;
+        return '';
+      })()}
       ${st.lastSaveError ? `<div class="db-warn" style="margin-top:10px">最近一次写盘错误：${esc(st.lastSaveError)}</div>` : ''}
       ${(st.bootWarnings || []).length ? `<div class="db-warn" style="margin-top:10px">本次启动告警：${st.bootWarnings.map(esc).join('；')}</div>` : ''}
       <div class="stat-strip" style="margin-top:10px">

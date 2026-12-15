@@ -1419,6 +1419,7 @@ module.exports = function install(ctx) {
       },
       storage: { dbSize, orders, snapshots, lastSnapshot, uploads: { bytes: upBytes, files: upFiles }, ...st },
       errors: METRICS.errors.slice(0, 20),
+      backup: { lastAt: (db.meta && db.meta.lastBackupAt) || null },
       todo: { pendingQual, pendingReturn, pendingInvoice, expiringQual },
       pay: { mode: db.payConfig.mode, wechatReady: wechatReady(), alipayReady: alipayReady() }
     });

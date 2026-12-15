@@ -119,6 +119,16 @@ def main():
             '磁盘 %s / 快照 %s' % ((mst.get('disk') or {}).get('freeMB'), mst.get('snapshots')))
         chk('S1 监控统计图片占用', isinstance((mst.get('uploads') or {}).get('bytes'), int),
             mst.get('uploads'))
+        chk('S1 未导出过备份时无记录', not (m.get('backup') or {}).get('lastAt'), m.get('backup'))
+        rq = urllib.request.Request(BASE + '/api/admin/backup')
+        rq.add_header('Authorization', 'Bearer ' + T)
+        with urllib.request.urlopen(rq, timeout=30) as r:
+            raw = r.read()
+        chk('S1 备份导出可用', raw[:1] == b'{' and len(raw) > 1000, '%d 字节' % len(raw))
+        time.sleep(0.4)
+        s, m2 = call('GET', '/api/admin/monitor', T)
+        chk('S1 导出动作被记账', bool((m2.get('backup') or {}).get('lastAt')),
+            (m2.get('backup') or {}).get('lastAt'))
     stop(p1)
 
     # ---------- 场景 2：主库损坏 + 有 .bak ----------
