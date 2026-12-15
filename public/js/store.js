@@ -1562,7 +1562,20 @@ function bindCatDrop() {
   drop.dataset.bound = '1';
   let timer = null;
   const panel = () => drop.querySelector('.cat-panel');
-  const open = () => { clearTimeout(timer); drop.classList.add('open'); };
+  /* 打开时把面板夹在视口内：窄屏导航可横向滚动，面板不能跑到屏幕外 */
+  const fixPos = () => {
+    const p = panel();
+    if (!p) return;
+    p.style.left = '';
+    const dr = drop.getBoundingClientRect();
+    const pr = p.getBoundingClientRect();
+    const margin = 8;
+    let left = pr.left - dr.left;
+    if (pr.right > window.innerWidth - margin) left -= (pr.right - (window.innerWidth - margin));
+    if (left + dr.left < margin) left = margin - dr.left;
+    p.style.left = Math.round(left) + 'px';
+  };
+  const open = () => { clearTimeout(timer); drop.classList.add('open'); fixPos(); };
   const close = (ms) => { clearTimeout(timer); timer = setTimeout(() => drop.classList.remove('open'), ms == null ? 200 : ms); };
   drop.addEventListener('mouseenter', open);
   drop.addEventListener('mouseleave', () => { drop.classList.remove('suppressed'); close(200); });

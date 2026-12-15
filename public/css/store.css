@@ -59,6 +59,11 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
   .cat-drop:hover .cat-panel{display:none}
   .cat-drop.open .cat-panel{display:block}
 }
+/* 窄屏：面板收窄并限制在视口内，避免右侧被裁 */
+@media (max-width:760px){
+  .cat-panel{left:-8px;min-width:172px;max-width:calc(100vw - 24px)}
+  .cat-panel a{padding:8px 12px;font-size:13px}
+}
 
 /* ---------------- generic ---------------- */
 .section{margin-top:26px}
