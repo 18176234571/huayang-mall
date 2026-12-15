@@ -3142,6 +3142,26 @@ function driverStops(driverId) {
 const ROAD_FACTOR = 1.35;   // 城市道路相对直线的绕行系数（未接路网 API 时用于估算里程）
 const CITY_SPEED = 22;      // 市区平均时速 km/h
 const STOP_MIN = 8;         // 每站装卸签收平均耗时
+const SHIFT_HOUR = { full: 8, am: 8, pm: 14 };   // 班次起始整点
+
+function clockText(d) { return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function shiftOfDriver(driverId, day) {
+  const s = (db.schedules || []).find(x => x.driverId === driverId && x.date === (day || dayText(Date.now())));
+  return s ? (s.shift || 'full') : 'full';
+}
+/* 排线时间基准：班次开始整点；已过班次开始则按当前时间（回退 5 分钟当缓冲） */
+function routeBaseMs(driverId) {
+  const h = SHIFT_HOUR[shiftOfDriver(driverId)] || 8;
+  const d = new Date(); d.setHours(h, 0, 0, 0);
+  return new Date(Math.max(d.getTime(), Date.now() - 5 * 60000));
+}
+/* 货品摘要，供装车清单和站点行展示 */
+function orderLoadText(o) {
+  const items = o.items || [];
+  if (!items.length) return '';
+  const head = items.slice(0, 2).map(i => (i.name || '') + (i.spec ? ' ' + i.spec : '') + '×' + i.qty);
+  return head.join('，') + (items.length > 2 ? ' 等 ' + items.length + ' 项' : '');
+}
 function buildRoute(driverId, originOverride) {
   const g = HOOKS.geo || {};
   const dist = g.distanceM || (() => 0);
@@ -3153,6 +3173,7 @@ function buildRoute(driverId, originOverride) {
     const addr = o.address || {};
     const cust = db.users.find(u => u.id === o.userId) || {};
     const ln = lineOfOrder(o);
+    const dv = o.delivery || {};
     let legM = null;
     if (geo) {
       mapped++;
@@ -3161,26 +3182,66 @@ function buildRoute(driverId, originOverride) {
       prev = geo;
     }
     return {
-      id: o.id, orderNo: o.orderNo, seq: o.delivery.seq || (i + 1), status: deliveryStatus(o),
+      id: o.id, orderNo: o.orderNo, seq: dv.seq || (i + 1), status: deliveryStatus(o),
       customer: addr.name || cust.name || '', company: cust.company || '',
+      phone: addr.phone || cust.phone || '',
       region: addr.region || '', detail: addr.detail || '', qty: orderPackQty(o),
+      loadText: orderLoadText(o),
       lineName: ln ? ln.name : '', lineColor: ln ? ln.color : '',
+      dueAt: dv.dueAt || '', etaAt: '', etaClock: '', lateMin: 0,
       lat: geo ? Number(geo.lat.toFixed(5)) : null,
       lng: geo ? Number(geo.lng.toFixed(5)) : null,
       precision: geo ? geo.precision : 'none', geoLabel: geo ? (geo.label || '') : '',
       legM, cumM: Math.round(cum)
     };
   });
+  /* 预计到达：从第一个未签收站起，按「班次起点或现在」逐段累加（行驶 + 每站装卸） */
+  const shift = shiftOfDriver(driverId);
+  const baseMs = routeBaseMs(driverId);
+  let clock = baseMs.getTime(), runM = 0;
+  const remain = stops.filter(s => s.status !== 'signed');
+  remain.forEach(s => {
+    const legMin = s.legM ? (s.legM / 1000 * ROAD_FACTOR) / CITY_SPEED * 60 : 0;
+    clock += (legMin + STOP_MIN) * 60000;
+    const at = new Date(clock);
+    s.etaAt = at.toISOString();
+    s.etaClock = clockText(at);
+    runM += s.legM || 0;
+    if (s.dueAt) {
+      const due = new Date(s.dueAt).getTime();
+      if (Number.isFinite(due) && at.getTime() > due) s.lateMin = Math.round((at.getTime() - due) / 60000);
+    }
+  });
   const straightKm = Math.round(cum / 100) / 10;
   const roadKm = Math.round(straightKm * ROAD_FACTOR * 10) / 10;
   const etaMin = Math.round(roadKm / CITY_SPEED * 60 + mapped * STOP_MIN);
+  const remainKm = Math.round(runM / 1000 * ROAD_FACTOR * 10) / 10;
+  const remainMin = Math.round(remainKm / CITY_SPEED * 60 + remain.length * STOP_MIN);
+  const next = remain[0] || null;
+  /* 装车清单：按站序倒排（后送的先装），司机照单装车不会压货 */
+  const loadPlan = remain.slice().reverse().map((s, i) => ({
+    order: i + 1, seq: s.seq, orderNo: s.orderNo, customer: s.customer || '客户',
+    region: s.region || '', lineName: s.lineName || '', qty: s.qty, loadText: s.loadText || ''
+  }));
   return {
     date: dayText(Date.now()),
     origin: { lat: origin.lat, lng: origin.lng, name: origin.name || '仓库' },
     stops,
+    loadPlan,
     summary: {
       stops: stops.length, mapped, unmapped: stops.length - mapped,
       straightKm, roadKm, etaMin,
+      done: stops.length - remain.length,
+      remainingStops: remain.length,
+      remainKm, remainMin,
+      lateCount: remain.filter(s => s.lateMin > 0).length,
+      dueCount: remain.filter(s => s.dueAt).length,
+      shift, startClock: clockText(baseMs),
+      nextStop: next ? {
+        id: next.id, seq: next.seq, customer: next.customer || '客户', phone: next.phone,
+        region: next.region, detail: next.detail, lineName: next.lineName,
+        etaClock: next.etaClock, qty: next.qty, lateMin: next.lateMin, lat: next.lat, lng: next.lng
+      } : null,
       lines: (() => {
         const m = {};
         stops.forEach(s => { if (s.lineName) m[s.lineName] = (m[s.lineName] || 0) + 1; });
@@ -3190,6 +3251,55 @@ function buildRoute(driverId, originOverride) {
       legend: 'roadKm = 直线里程 × 1.35（未接路网 API 时的估算口径）'
     }
   };
+}
+/* 线路级排序：先把各条线路的站点质心排成一条不走回头路的线路序列，再在线内做站序优化 */
+function lineGroupedOptimize(list) {
+  const g = HOOKS.geo || {};
+  const dist = g.distanceM || (() => 0);
+  const depot = depotGeo();
+  const map = new Map();
+  list.forEach(o => {
+    const ln = lineOfOrder(o);
+    const k = ln ? ln.id : '_none';
+    if (!map.has(k)) map.set(k, { id: k, name: ln ? ln.name : '未归线', orders: [] });
+    map.get(k).orders.push(o);
+  });
+  const groups = Array.from(map.values()).map(gr => {
+    const pts = gr.orders.map(o => deliveryGeo(o)).filter(Boolean);
+    const c = pts.length ? {
+      lat: pts.reduce((s, p) => s + p.lat, 0) / pts.length,
+      lng: pts.reduce((s, p) => s + p.lng, 0) / pts.length
+    } : null;
+    return { orders: gr.orders, c };
+  });
+  const withC = groups.filter(x => x.c), noC = groups.filter(x => !x.c);
+  let cur = depot;
+  const rest = withC.slice(), seq = [];
+  while (rest.length) {
+    let bi = 0, bd = Infinity;
+    rest.forEach((x, i) => {
+      const dd = dist(cur.lat, cur.lng, x.c.lat, x.c.lng);
+      if (dd < bd) { bd = dd; bi = i; }
+    });
+    cur = rest[bi].c;
+    seq.push(rest.splice(bi, 1)[0]);
+  }
+  const total = arr => {
+    let s = 0, prev = depot;
+    arr.forEach(x => { s += dist(prev.lat, prev.lng, x.c.lat, x.c.lng); prev = x.c; });
+    return s;
+  };
+  let guard = 0, imp = seq.length > 2;
+  while (imp && guard++ < 20) {
+    imp = false;
+    for (let i = 0; i < seq.length - 1; i++) {
+      for (let j = i + 1; j < seq.length; j++) {
+        const cand = seq.slice(0, i).concat(seq.slice(i, j + 1).reverse(), seq.slice(j + 1));
+        if (total(cand) + 1 < total(seq)) { seq.splice(0, seq.length, ...cand); imp = true; }
+      }
+    }
+  }
+  return seq.concat(noC).flatMap(gr => optimizeStops(gr.orders));
 }
 /* 站序优化：最近邻 + 2-opt，起点为仓库；无坐标的站点排最后 */
 function optimizeStops(orders) {
@@ -3282,6 +3392,66 @@ route('GET', '/api/driver/route', (req, res, p, query) => {
   const override = (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180)
     ? { lat, lng, name: '我的位置' } : null;
   ok(res, buildRoute(d.id, override));
+});
+
+/* 一键智能排线：司机自己就能把今天剩下的单重排成最省时省油的顺序
+   mode=line 按线路分组（同线连续，减少跨线折返，默认）；mode=distance 纯最短里程 */
+route('POST', '/api/driver/route/optimize', async (req, res) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const b = await readBody(req).catch(() => ({}));
+  const mode = b.mode === 'distance' ? 'distance' : 'line';
+  const all = routeCandidates(d.id);
+  const pendingList = all.filter(o => ['assigned', 'delivering'].includes(deliveryStatus(o)));
+  if (pendingList.length < 2) return fail(res, '待配送少于 2 单，不用排线');
+  const before = buildRoute(d.id).summary;
+  const ordered = mode === 'distance' ? optimizeStops(pendingList) : lineGroupedOptimize(pendingList);
+  const exceptionList = all.filter(o => deliveryStatus(o) === 'exception');
+  const signedList = all.filter(o => deliveryStatus(o) === 'signed')
+    .sort((a, bb) => ((a.delivery || {}).seq || 999) - ((bb.delivery || {}).seq || 999));
+  const finalList = signedList.concat(ordered, exceptionList);
+  finalList.forEach((o, i) => { o.delivery.seq = i + 1; o.delivery.routeDate = dayText(Date.now()); });
+  const after = buildRoute(d.id).summary;
+  const savedKm = Math.round((before.roadKm - after.roadKm) * 10) / 10;
+  const savedMin = Math.round(before.etaMin - after.etaMin);
+  const text = `司机智能排线（${mode === 'distance' ? '最短里程' : '按线路分组'}）：${before.roadKm} → ${after.roadKm} km、${before.etaMin} → ${after.etaMin} 分钟`;
+  finalList.forEach(o => (o.timeline = o.timeline || []).push({ time: new Date().toISOString(), text }));
+  save();
+  ok(res, {
+    mode, count: ordered.length, savedKm, savedMin,
+    before: { roadKm: before.roadKm, etaMin: before.etaMin },
+    after: { roadKm: after.roadKm, etaMin: after.etaMin, remainKm: after.remainKm, remainMin: after.remainMin },
+    summary: after
+  });
+});
+
+/* 整条路线导航链接：高德 URI，先到下一站，或把途经点串起来做全程 */
+route('GET', '/api/driver/route/nav', (req, res, p, query) => {
+  const d = driverGuard(req, res); if (!d) return;
+  const r = buildRoute(d.id);
+  const pts = r.stops.filter(s => s.status !== 'signed' && s.lat != null);
+  if (!pts.length) return fail(res, '没有带坐标的待配送站点，先点「校正」记录坐标');
+  const toGcj = s => {
+    const g = (HOOKS.geo && HOOKS.geo.wgs2gcj) ? HOOKS.geo.wgs2gcj(Number(s.lat), Number(s.lng)) : { lat: Number(s.lat), lng: Number(s.lng) };
+    const name = s.customer || (s.seq ? '第' + s.seq + '站' : '') || s.name || '站点';
+    return g.lng.toFixed(6) + ',' + g.lat.toFixed(6) + ',' + encodeURIComponent(name);
+  };
+  const origin = toGcj(r.origin);
+  const next = pts[0];
+  const nextUrl = 'https://uri.amap.com/navigation?from=' + origin + '&to=' + toGcj(next) +
+    '&mode=car&policy=1&src=huayang-mall&callnative=1';
+  /* 高德 via 最多串 6 个途经点，超过就给分段提示 */
+  const MAX_VIA = 6;
+  let fullUrl = null;
+  if (pts.length >= 2 && pts.length <= MAX_VIA + 1) {
+    const via = pts.slice(0, -1).map(toGcj).join('|');
+    fullUrl = 'https://uri.amap.com/navigation?from=' + origin + '&to=' + toGcj(pts[pts.length - 1]) +
+      '&via=' + via + '&mode=car&policy=1&src=huayang-mall&callnative=1';
+  }
+  ok(res, {
+    nextUrl, fullUrl, nextStop: { seq: next.seq, customer: next.customer, etaClock: next.etaClock },
+    stops: pts.length, viaLimit: MAX_VIA,
+    tip: fullUrl ? '全程导航按当前站序串起全部站点' : `待配送 ${pts.length} 站超过 ${MAX_VIA} 个途经点，建议逐站导航`
+  });
 });
 
 route('POST', '/api/driver/tasks/:id/geo', async (req, res, p) => {
@@ -3455,6 +3625,15 @@ route('POST', '/api/admin/orders/:id/assign', async (req, res, p) => {
   /* 线路归属：显式指定优先，否则按收货片区自动匹配（湛江市区固定线路） */
   const line = (b.lineId && (db.lines || []).find(l => l.id === b.lineId)) || matchLine((order.address || {}).region);
   if (line) { order.delivery.lineId = line.id; order.delivery.lineName = line.name; }
+  /* 客户要求送达时间（可选）：填了就会在司机路线里算出预计到达并提前预警晚到 */
+  if (b.dueAt) {
+    const t = new Date(String(b.dueAt));
+    if (!Number.isFinite(t.getTime())) return fail(res, '要求送达时间格式不对');
+    order.delivery.dueAt = t.toISOString();
+    order.timeline.push({ time: new Date().toISOString(), text: `要求 ${clockText(t)} 前送达` });
+  } else if (b.dueAt === '' || b.dueAt === null) {
+    delete order.delivery.dueAt;
+  }
   save(); ok(res, { task: taskView(order, true), line: lineBrief(line) });
 });
 
@@ -3468,6 +3647,8 @@ route('POST', '/api/admin/dispatch/assign', async (req, res) => {
   const ids = Array.isArray(b.orderIds) ? b.orderIds.map(Number) : [];
   if (!ids.length) return fail(res, '请选择要派单的订单');
   const batchLine = b.lineId ? (db.lines || []).find(l => l.id === b.lineId) : null;
+  const batchDue = b.dueAt ? new Date(String(b.dueAt)) : null;
+  if (batchDue && !Number.isFinite(batchDue.getTime())) return fail(res, '要求送达时间格式不对');
   let count = 0;
   const skipped = [];
   ids.forEach(id => {
@@ -3479,6 +3660,7 @@ route('POST', '/api/admin/dispatch/assign', async (req, res) => {
     assignOrderToDriver(order, driver);
     const ln = batchLine || matchLine((order.address || {}).region);
     if (ln) { order.delivery.lineId = ln.id; order.delivery.lineName = ln.name; }
+    if (batchDue) order.delivery.dueAt = batchDue.toISOString();
     count++;
   });
   save(); ok(res, { assigned: count, skipped, line: lineBrief(batchLine) });

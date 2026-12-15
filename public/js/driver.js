@@ -211,6 +211,10 @@ function wgs2gcj(lat, lng) {
   return { lat: lat + dLat, lng: lng + dLng };
 }
 const etaText = m => (m >= 60 ? `${Math.floor(m / 60)} 小时 ${m % 60} 分` : `${m} 分钟`);
+const clockOf = t => {
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? '—' : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+};
 const PRECISION_TEXT = { gps: '精确', manual: '手工', region: '区级估算', none: '无坐标' };
 
 function routeMapSvg(d) {
@@ -277,11 +281,15 @@ function routeMapSvg(d) {
 function stopRow(s) {
   const leg = s.legM != null ? `上一站 ${(s.legM / 1000).toFixed(1)} km` : '无坐标，未计入里程';
   const st = (STATUS[s.status] || ['—', ''])[0];
-  return `<div class="rrow">
+  const signed = s.status === 'signed';
+  const eta = signed ? '' : (s.etaClock ? `<span class="eta-chip ${s.lateMin > 0 ? 'late' : ''}">预计 ${s.etaClock}${s.lateMin > 0 ? ' · 晚 ' + s.lateMin + ' 分' : ''}</span>` : '');
+  const due = s.dueAt ? `<span class="due-chip">${clockOf(s.dueAt)} 前送达</span>` : '';
+  return `<div class="rrow ${signed ? 'done' : ''}">
     <div class="rnum ${s.status}">${s.seq}</div>
     <div class="rmain">
       <div class="rname">${esc(s.customer || s.company || '客户')}<span class="pill ${s.status}">${st}</span></div>
-      <div class="raddr">${esc(s.region || '')} ${esc(s.detail || '')}</div>
+      <div class="raddr">${esc(s.region || '')} ${esc(s.detail || '')}${s.lineName ? ' · ' + esc(s.lineName) : ''}</div>
+      <div class="rmeta" style="margin-top:3px">${eta}${due}</div>
       <div class="rmeta">${leg} · 累计 ${(s.cumM / 1000).toFixed(1)} km · <i class="geobadge ${s.precision}">${PRECISION_TEXT[s.precision] || '—'}</i></div>
     </div>
     <div class="racts">
@@ -295,23 +303,47 @@ function renderRoute(d) {
   const sum = d.summary || {};
   const originTip = S.routeGeo ? '起点：我的位置' : `起点：${esc(d.origin.name || '仓库')}`;
   const warn = sum.unmapped ? `<div class="route-warn">${sum.unmapped} 站没有坐标，未画在图上、也没算进里程；到店点「校正」可补上。</div>` : '';
+  const nx = sum.nextStop;
+  const nextCard = nx ? `<div class="next-card">
+      <div class="nc-top"><span class="nc-tag">下一站 · 第 ${nx.seq} 站</span>
+        <span class="nc-eta">预计 ${esc(nx.etaClock || '—')} 到</span>
+        ${nx.lateMin > 0 ? `<span class="nc-late">晚 ${nx.lateMin} 分</span>` : ''}</div>
+      <div class="nc-name">${esc(nx.customer || '客户')}${nx.lineName ? ' · ' + esc(nx.lineName) : ''}</div>
+      <div class="nc-addr">${esc(nx.region || '')} ${esc(nx.detail || '')}</div>
+      <div class="nc-acts">
+        <button class="btn small" onclick="navNext()">导航去这站</button>
+        ${nx.phone ? `<a class="btn btn-ghost small" href="tel:${esc(nx.phone)}">打电话</a>` : ''}
+        <button class="btn btn-ghost small" onclick="openTask(${nx.id})">详情 / 签收</button>
+      </div>
+    </div>` : `<div class="next-card"><div class="nc-name">今天的单都送完了</div><div class="nc-addr">收工前确认有没有异常件、有没有待收款</div></div>`;
+  const load = (d.loadPlan || []).length ? `<div class="load-box">
+      <div class="load-head"><b>装车清单</b><span>${d.loadPlan.length} 单 · 按此顺序装，越上面越后送</span></div>
+      ${d.loadPlan.map(it => `<div class="load-row"><span class="lr-no">${it.order}</span>
+        <span class="lr-main"><b>第 ${it.seq} 站 ${esc(it.customer)}</b><small>${esc(it.loadText || '')}</small></span>
+        <span class="lr-qty">${it.qty} 件</span></div>`).join('')}
+    </div>` : '';
+  const prog = sum.stops ? `已送 ${sum.done || 0} / ${sum.stops}` : '';
   return `<div class="route-card">
     <div class="rh">
-      <div class="rh-title">今日路线 <b>${sum.stops || 0}</b> 站</div>
+      <div class="rh-title">今日路线 <b>${sum.stops || 0}</b> 站 <small style="font-size:12px;color:var(--muted);font-weight:400">${prog}</small></div>
       <div class="rh-nums">
-        <span>≈ <b>${sum.roadKm || 0}</b> km</span>
-        <span>约 <b>${etaText(sum.etaMin || 0)}</b></span>
+        <span>全程 ≈ <b>${sum.roadKm || 0}</b> km</span>
+        <span>剩余 <b>${sum.remainKm || 0}</b> km · 约 <b>${etaText(sum.remainMin || 0)}</b></span>
       </div>
-      <div class="rh-sub">${originTip} · 直线 ${sum.straightKm || 0} km × ${sum.factor || 1.35} 折算 · 车速 ${sum.speed || 22} km/h、每站 ${sum.perStopMin || 8} 分钟</div>
+      <div class="rh-sub">${sum.shift === 'pm' ? '下午班' : '全天班'} 起 ${esc(sum.startClock || '08:00')} · ${originTip} · 车速 ${sum.speed || 22} km/h、每站 ${sum.perStopMin || 8} 分钟${sum.lateCount ? ` · <b style="color:#b03030">${sum.lateCount} 站可能超时</b>` : ''}</div>
       <div class="rh-acts">
+        <button class="btn btn-primary small" onclick="smartPlan()">一键智能排线</button>
+        <button class="btn btn-ghost small" onclick="navAll()">全程导航</button>
         <button class="btn btn-ghost small" onclick="routeUseMyPos()">用我的位置</button>
         <button class="btn btn-ghost small" onclick="loadRoute()">刷新</button>
       </div>
     </div>
+    ${nextCard}
     ${routeMapSvg(d)}
     ${warn}
+    ${load}
     <div class="route-list">${(d.stops || []).map(stopRow).join('') || '<div class="empty">今天没有待配送站点</div>'}</div>
-    <div class="route-tip">示意图与里程为估算（直线 × 1.35），接入高德/腾讯地图 key 后可换成真实底图与路网里程。点站点圆圈可直接导航。</div>
+    <div class="route-tip">里程为估算（直线 × 1.35），接入高德/腾讯地图 key 后可换成真实底图与路网里程。点站点圆圈可直接导航。</div>
   </div>`;
 }
 
@@ -340,6 +372,58 @@ window.routeUseMyPos = async () => {
   toast('已按当前位置重算');
   fetchRoute(true);
 };
+
+/* ---------------- 智能配送 ---------------- */
+function askChoice(msg, opts) {
+  return new Promise(resolve => {
+    const wrap = document.createElement('div');
+    wrap.className = 'ask-mask show';
+    wrap.innerHTML = `<div class="ask-box"><p>${esc(msg)}</p><div class="ask-acts">
+      <button class="btn btn-ghost" data-no>再想想</button>
+      ${opts.map((o, i) => `<button class="btn ${o.primary ? 'btn-primary' : 'btn-ghost'}" data-i="${i}">${esc(o.text)}</button>`).join('')}
+    </div></div>`;
+    document.body.appendChild(wrap);
+    const done = v => { wrap.remove(); resolve(v); };
+    wrap.addEventListener('click', e => {
+      const b = e.target.closest('button[data-i]');
+      if (b) return done(opts[Number(b.dataset.i)].value);
+      if (e.target.closest('[data-no]') || e.target === wrap) done(null);
+    });
+  });
+}
+window.smartPlan = async () => {
+  const mode = await askChoice('按哪种方式重排今天剩下的站点？', [
+    { text: '按线路分组', value: 'line', primary: true },
+    { text: '最短里程', value: 'distance' }
+  ]);
+  if (!mode) return;
+  try {
+    const r = await api('/api/driver/route/optimize', { method: 'POST', body: { mode } });
+    const tip = (r.savedKm > 0 || r.savedMin > 0)
+      ? `已重排 ${r.count} 单：省 ${r.savedKm} km、约 ${r.savedMin} 分钟`
+      : `已重排 ${r.count} 单，当前顺序已接近最优`;
+    toast(tip);
+    await fetchRoute(false);
+  } catch (e) { toast(e.message); }
+};
+function openMap(url) {
+  const w = window.open(url, '_blank');
+  if (!w) location.href = url;
+}
+window.navNext = async () => {
+  try {
+    const r = await api('/api/driver/route/nav');
+    openMap(r.nextUrl);
+  } catch (e) { toast(e.message); }
+};
+window.navAll = async () => {
+  try {
+    const r = await api('/api/driver/route/nav');
+    if (!r.fullUrl) return toast(r.tip);
+    openMap(r.fullUrl);
+  } catch (e) { toast(e.message); }
+};
+
 window.navGeo = id => {
   const s = (S.route && S.route.stops || []).find(x => x.id === id);
   if (!s || s.lat == null) return toast('该站还没有坐标，先点「校正」记录一下');

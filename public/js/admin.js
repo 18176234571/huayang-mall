@@ -2949,6 +2949,8 @@ window.openAssign = async ids => {
       <select id="dpLine"><option value="">自动按地址匹配</option>
         ${lines.filter(l => l.active).map(l => `<option value="${l.id}">${esc(l.name)}${l.driverName ? ' · ' + esc(l.driverName) : ''}</option>`).join('')}
       </select></div>` : ''}
+    <div class="field" style="margin-top:12px"><label>客户要求送达时间（选填，填了司机端会算出预计到达并预警晚到）</label>
+      <input type="datetime-local" id="dpDue"></div>
     <button class="btn btn-primary" style="width:100%;margin-top:14px" onclick='doAssign(${JSON.stringify(orderIds)})'>确认派单</button>`);
 };
 window.doAssign = async orderIds => {
@@ -2956,10 +2958,13 @@ window.doAssign = async orderIds => {
   if (!el) return toast('请选择司机');
   const driverId = el.value;
   const lineId = ($('#dpLine') || {}).value || '';
+  const dueRaw = ($('#dpDue') || {}).value || '';
+  /* datetime-local 给的是本地时间字符串，转成 ISO 再传，避免时区错位 */
+  const dueAt = dueRaw ? new Date(dueRaw).toISOString() : '';
   try {
-    if (orderIds.length === 1) await api('/api/admin/orders/' + orderIds[0] + '/assign', { method: 'POST', body: { driverId, lineId } });
+    if (orderIds.length === 1) await api('/api/admin/orders/' + orderIds[0] + '/assign', { method: 'POST', body: { driverId, lineId, dueAt } });
     else {
-      const r = await api('/api/admin/dispatch/assign', { method: 'POST', body: { orderIds, driverId, lineId } });
+      const r = await api('/api/admin/dispatch/assign', { method: 'POST', body: { orderIds, driverId, lineId, dueAt } });
       if (r.skipped && r.skipped.length) toast(`已派 ${r.assigned} 单，${r.skipped.length} 单状态不符已跳过`);
     }
     S.cache.dSel = [];
