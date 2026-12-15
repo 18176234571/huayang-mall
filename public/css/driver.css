@@ -221,6 +221,10 @@ body{min-height:100dvh}
 .lr-main small{display:block;color:var(--muted);font-size:11px;line-height:1.5;margin-top:1px}
 .lr-qty{font-weight:700;color:#16325b;white-space:nowrap}
 .eta-chip{display:inline-block;font-size:11px;padding:1px 6px;border-radius:20px;background:#eef3f8;color:#16325b;font-weight:600}
+.today-lines{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 6px}
+.tl-chip{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:2px 8px;border-radius:20px;background:#eaf0f7;color:#16325b;font-weight:600;border:1px solid #d5e0ec}
+.tl-chip b{font-weight:700;color:#0e2440}
+.tl-tip{font-size:11px;color:var(--muted)}
 .eta-chip.late{background:#fdf0f0;color:#b03030}
 .due-chip{display:inline-block;font-size:11px;padding:1px 6px;border-radius:20px;background:#fdf7e7;color:#8a6a1f;margin-left:4px}
 .rrow.done{opacity:.55}

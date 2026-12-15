@@ -331,6 +331,7 @@ function renderRoute(d) {
         <span>剩余 <b>${sum.remainKm || 0}</b> km · 约 <b>${etaText(sum.remainMin || 0)}</b></span>
       </div>
       <div class="rh-sub">${sum.shift === 'pm' ? '下午班' : '全天班'} 起 ${esc(sum.startClock || '08:00')} · ${originTip} · 车速 ${sum.speed || 22} km/h、每站 ${sum.perStopMin || 8} 分钟${sum.lateCount ? ` · <b style="color:#b03030">${sum.lateCount} 站可能超时</b>` : ''}</div>
+      ${(sum.todayLines || []).length ? `<div class="today-lines">${sum.todayLines.map(l => `<span class="tl-chip">${esc(l.name)}${l.stops ? '<b>' + l.stops + ' 单</b>' : ''}</span>`).join('')}<span class="tl-tip">今天归你跑的线</span></div>` : ''}
       <div class="rh-acts">
         <button class="btn btn-primary small" onclick="smartPlan()">一键智能排线</button>
         <button class="btn btn-ghost small" onclick="navAll()">全程导航</button>

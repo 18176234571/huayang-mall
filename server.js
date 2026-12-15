@@ -2864,16 +2864,24 @@ route('GET', '/api/admin/schedules', (req, res, p, query) => {
   const days = Math.min(14, Math.max(1, Number(query.days) || 7));
   const dates = dateRange(from, days);
   const drivers = db.users.filter(u => u.role === 'driver').map(driverBrief);
+  const lineList = (db.lines || []).filter(l => l.active !== false).map(l => ({
+    id: l.id, name: l.name, color: l.color || '', driverId: l.driverId || '', driverName: l.driverName || ''
+  }));
+  const lineNameOf = id => (lineList.find(l => l.id === id) || {}).name || '';
   const cells = {};
   dates.forEach(date => {
     drivers.forEach(d => {
       const s = scheduleOf(d.id, date);
       const load = db.orders.filter(o => o.delivery && o.delivery.driverId === d.id &&
         dayText(o.delivery.assignedAt || o.createdAt) === date && o.status !== 'cancelled').length;
-      cells[d.id + '|' + date] = { shift: s ? s.shift : '', text: s ? SHIFT_TEXT[s.shift] : '', note: s ? (s.note || '') : '', load };
+      const lineIds = (s && Array.isArray(s.lineIds)) ? s.lineIds : [];
+      cells[d.id + '|' + date] = {
+        shift: s ? s.shift : '', text: s ? SHIFT_TEXT[s.shift] : '', note: s ? (s.note || '') : '',
+        lineIds, lineNames: lineIds.map(lineNameOf).filter(Boolean), load
+      };
     });
   });
-  ok(res, { from, dates, drivers, cells, shiftText: SHIFT_TEXT, mode: STORAGE_MODE, today: dayText(Date.now()) });
+  ok(res, { from, dates, drivers, cells, lines: lineList, shiftText: SHIFT_TEXT, mode: STORAGE_MODE, today: dayText(Date.now()) });
 });
 
 route('POST', '/api/admin/schedules', async (req, res) => {
@@ -2887,6 +2895,13 @@ route('POST', '/api/admin/schedules', async (req, res) => {
   if (shift && !SHIFT_TEXT[shift]) return fail(res, '班次不正确');
   const note = String(b.note || '').trim();
   if (note.length > 50) return fail(res, '排班备注不能超过 50 字');
+  /* 当天负责的线路：只收存在的线路 id，去重限 10 条 */
+  const rawLineIds = Array.isArray(b.lineIds) ? b.lineIds : [];
+  if (rawLineIds.length > 10) return fail(res, '一个司机一天最多排 10 条线路');
+  const lineIds = [];
+  rawLineIds.forEach(id => {
+    if ((db.lines || []).some(l => l.id === id) && !lineIds.includes(id)) lineIds.push(id);
+  });
   const idx = db.schedules.findIndex(s => s.driverId === driver.id && s.date === date);
   if (!shift) {
     if (idx >= 0) db.schedules.splice(idx, 1);
@@ -2895,15 +2910,21 @@ route('POST', '/api/admin/schedules', async (req, res) => {
   if (idx >= 0) {
     db.schedules[idx].shift = shift;
     db.schedules[idx].note = note;
+    db.schedules[idx].lineIds = lineIds;
     db.schedules[idx].updatedAt = new Date().toISOString();
   } else {
     db.schedules.push({
       id: 'sc' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'),
-      driverId: driver.id, date, shift, note, createdAt: new Date().toISOString()
+      driverId: driver.id, date, shift, note, lineIds, createdAt: new Date().toISOString()
     });
   }
   save();
-  ok(res, { schedule: { driverId: driver.id, date, shift, text: SHIFT_TEXT[shift], note } });
+  ok(res, {
+    schedule: {
+      driverId: driver.id, date, shift, text: SHIFT_TEXT[shift], note, lineIds,
+      lineNames: lineIds.map(id => ((db.lines || []).find(l => l.id === id) || {}).name).filter(Boolean)
+    }
+  });
 });
 
 /* 周模板批量排班：把一周 7 天的班次套用到 N 周（1=周一 … 7=周日，未填的星期不动） */
@@ -2919,18 +2940,29 @@ route('POST', '/api/admin/schedules/bulk', async (req, res) => {
   const pattern = b.pattern && typeof b.pattern === 'object' ? b.pattern : {};
   const note = String(b.note || '').slice(0, 50);
   const overwrite = b.overwrite !== false;
-  const pushShift = (drv, date, shift, nt) => {
+  /* pattern 支持两种写法：'full' 或 {shift:'full', lines:['ln1']} */
+  const parseCell = raw => {
+    if (!raw) return null;
+    if (typeof raw === 'string') return { shift: raw, lines: null };
+    if (typeof raw === 'object') {
+      const lines = Array.isArray(raw.lines) ? raw.lines.filter(id => (db.lines || []).some(l => l.id === id)) : null;
+      return { shift: String(raw.shift || ''), lines };
+    }
+    return null;
+  };
+  const pushShift = (drv, date, shift, nt, lineIds) => {
     const idx = db.schedules.findIndex(s => s.driverId === drv.id && s.date === date);
     if (idx >= 0) {
       if (!overwrite && db.schedules[idx].shift !== shift) return false;
       db.schedules[idx].shift = shift;
       if (nt) db.schedules[idx].note = nt;
+      if (lineIds) db.schedules[idx].lineIds = lineIds.slice();
       db.schedules[idx].updatedAt = new Date().toISOString();
       return true;
     }
     db.schedules.push({
       id: 'sc' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'),
-      driverId: drv.id, date, shift, note: nt, createdAt: new Date().toISOString()
+      driverId: drv.id, date, shift, note: nt, lineIds: lineIds ? lineIds.slice() : [], createdAt: new Date().toISOString()
     });
     return true;
   };
@@ -2938,10 +2970,10 @@ route('POST', '/api/admin/schedules/bulk', async (req, res) => {
   for (let i = 0; i < days; i++) {
     const date = TZ.addDaysYmd(start, i);
     const dow = new Date(date + 'T00:00:00Z').getUTCDay();
-    const shift = String(pattern[String(dow === 0 ? 7 : dow)] || '');
-    if (!shift || !SHIFT_TEXT[shift]) continue;
+    const cell = parseCell(pattern[String(dow === 0 ? 7 : dow)]);
+    if (!cell || !cell.shift || !SHIFT_TEXT[cell.shift]) continue;
     for (const drv of drivers) {
-      if (pushShift(drv, date, shift, note)) written++;
+      if (pushShift(drv, date, cell.shift, note, cell.lines)) written++;
       else skipped++;
     }
   }
@@ -2974,19 +3006,82 @@ route('POST', '/api/admin/schedules/handover', async (req, res) => {
       moved++;
     }
   }
-  const setShift = (drv, shift, nt) => {
+  const setShift = (drv, shift, nt, lineIds) => {
     const idx = db.schedules.findIndex(s => s.driverId === drv.id && s.date === date);
-    if (idx >= 0) { db.schedules[idx].shift = shift; db.schedules[idx].note = nt; db.schedules[idx].updatedAt = new Date().toISOString(); }
-    else db.schedules.push({
-      id: 'sc' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'),
-      driverId: drv.id, date, shift, note: nt, createdAt: new Date().toISOString()
-    });
+    if (idx >= 0) {
+      db.schedules[idx].shift = shift;
+      db.schedules[idx].note = nt;
+      if (lineIds) db.schedules[idx].lineIds = lineIds.slice();
+      db.schedules[idx].updatedAt = new Date().toISOString();
+    } else {
+      db.schedules.push({
+        id: 'sc' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'),
+        driverId: drv.id, date, shift, note: nt, lineIds: lineIds ? lineIds.slice() : [], createdAt: new Date().toISOString()
+      });
+    }
   };
-  if (b.offFrom !== false) setShift(from, 'off', `临时调岗：${to.name} 接手`);
-  if (b.ensureTo !== false) setShift(to, 'full', `替班：接手 ${from.name} 当日线路`);
+  /* 线路随人走：调出司机当天负责的线路整包交给接手司机 */
+  let linesMoved = 0;
+  const fromSc = scheduleOf(from.id, date);
+  const fromLines = (fromSc && Array.isArray(fromSc.lineIds)) ? fromSc.lineIds.slice() : [];
+  const toSc = scheduleOf(to.id, date);
+  const toLines = (toSc && Array.isArray(toSc.lineIds)) ? toSc.lineIds.slice() : [];
+  if (b.moveLines !== false && fromLines.length) {
+    fromLines.forEach(id => { if (!toLines.includes(id)) toLines.push(id); });
+    linesMoved = fromLines.length;
+  }
+  if (b.offFrom !== false) setShift(from, 'off', `临时调岗：${to.name} 接手`, []);
+  if (b.ensureTo !== false) setShift(to, 'full', `替班：接手 ${from.name} 当日线路`, toLines);
   save();
-  audit(req, 'schedule.handover', `${date} ${from.name} → ${to.name}，转单 ${moved} 笔`, me);
-  ok(res, { moved, date, from: driverBrief(from), to: driverBrief(to) });
+  audit(req, 'schedule.handover', `${date} ${from.name} → ${to.name}，转单 ${moved} 笔、线路 ${linesMoved} 条`, me);
+  ok(res, { moved, linesMoved, lines: toLines, date, from: driverBrief(from), to: driverBrief(to) });
+});
+
+/* 按线路默认司机一键生成排班：线路里指定了谁跑，就自动给他排班并绑上线路 */
+route('POST', '/api/admin/schedules/from-lines', async (req, res) => {
+  const me = adminGuard(req, res); if (!me) return;
+  const b = await readBody(req);
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(String(b.startDate || '')) ? String(b.startDate) : TZ.today();
+  const weeks = Math.min(8, Math.max(1, Number(b.weeks) || 1));
+  const includeSunday = b.includeSunday === true;
+  const overwrite = b.overwrite !== false;
+  const lines = (db.lines || []).filter(l => l.active !== false && l.driverId && driverById(l.driverId));
+  if (!lines.length) return fail(res, '还没有线路指定默认司机，先到「市区线路」给线路选司机');
+  const days = weeks * 7;
+  let written = 0;
+  const byDriver = {};
+  for (let i = 0; i < days; i++) {
+    const date = TZ.addDaysYmd(start, i);
+    const dow = new Date(date + 'T00:00:00Z').getUTCDay();
+    if (dow === 0 && !includeSunday) continue;
+    for (const ln of lines) {
+      const drv = driverById(ln.driverId);
+      if (!drv || drv.active === false) continue;
+      const idx = db.schedules.findIndex(s => s.driverId === drv.id && s.date === date);
+      if (idx >= 0 && !overwrite && db.schedules[idx].shift === 'off') continue;
+      if (idx >= 0) {
+        db.schedules[idx].shift = 'full';
+        const arr = Array.isArray(db.schedules[idx].lineIds) ? db.schedules[idx].lineIds : [];
+        if (!arr.includes(ln.id)) arr.push(ln.id);
+        db.schedules[idx].lineIds = arr;
+        db.schedules[idx].updatedAt = new Date().toISOString();
+      } else {
+        db.schedules.push({
+          id: 'sc' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'),
+          driverId: drv.id, date, shift: 'full', note: '', lineIds: [ln.id], createdAt: new Date().toISOString()
+        });
+      }
+      written++;
+      byDriver[drv.name] = byDriver[drv.name] || [];
+      if (!byDriver[drv.name].includes(ln.name)) byDriver[drv.name].push(ln.name);
+    }
+  }
+  save();
+  audit(req, 'schedule.fromLines', `自 ${start} 起 ${days} 天按线路生成排班，写入 ${written} 条`, me);
+  ok(res, {
+    written, days, from: start, lines: lines.length,
+    drivers: Object.keys(byDriver).map(name => ({ name, lines: byDriver[name] }))
+  });
 });
 
 /* ---- 湛江市区线路主数据 ---- */
@@ -3190,7 +3285,7 @@ function buildRoute(driverId, originOverride) {
       phone: addr.phone || cust.phone || '',
       region: addr.region || '', detail: addr.detail || '', qty: orderPackQty(o),
       loadText: orderLoadText(o),
-      lineName: ln ? ln.name : '', lineColor: ln ? ln.color : '',
+      lineId: dv.lineId || '', lineName: ln ? ln.name : '', lineColor: ln ? ln.color : '',
       dueAt: dv.dueAt || '', etaAt: '', etaClock: '', lateMin: 0,
       lat: geo ? Number(geo.lat.toFixed(5)) : null,
       lng: geo ? Number(geo.lng.toFixed(5)) : null,
@@ -3221,6 +3316,17 @@ function buildRoute(driverId, originOverride) {
   const remainKm = Math.round(runM / 1000 * ROAD_FACTOR * 10) / 10;
   const remainMin = Math.round(remainKm / CITY_SPEED * 60 + remain.length * STOP_MIN);
   const next = remain[0] || null;
+  /* 今日排班绑定的线路：司机一开就看见「今天归我跑哪几条线」 */
+  const scToday = scheduleOf(driverId, dayText(Date.now()));
+  const lineIdsToday = (scToday && Array.isArray(scToday.lineIds)) ? scToday.lineIds : [];
+  const todayLines = lineIdsToday.map(id => {
+    const l = (db.lines || []).find(x => x.id === id);
+    if (!l) return null;
+    return {
+      id: l.id, name: l.name, color: l.color || '',
+      stops: stops.filter(s => s.lineId === l.id || s.lineName === l.name).length
+    };
+  }).filter(Boolean);
   /* 装车清单：按站序倒排（后送的先装），司机照单装车不会压货 */
   const loadPlan = remain.slice().reverse().map((s, i) => ({
     order: i + 1, seq: s.seq, orderNo: s.orderNo, customer: s.customer || '客户',
@@ -3240,6 +3346,8 @@ function buildRoute(driverId, originOverride) {
       lateCount: remain.filter(s => s.lateMin > 0).length,
       dueCount: remain.filter(s => s.dueAt).length,
       shift, startClock: clockText(baseMs),
+      todayLines,
+      lineCfg: todayLines.length ? todayLines.map(l => l.name).join(' · ') : '',
       nextStop: next ? {
         id: next.id, seq: next.seq, customer: next.customer || '客户', phone: next.phone,
         region: next.region, detail: next.detail, lineName: next.lineName,

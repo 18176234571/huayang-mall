@@ -3143,9 +3143,10 @@ async function renderPlan(page) {
       <button class="btn btn-sm btn-ghost" onclick="planWeek(7)">下一周 →</button>
       <button class="btn btn-sm btn-ghost" onclick="planToday()">回到本周</button>
       <button class="btn btn-sm btn-primary" onclick="openBulkPlan()">批量排班</button>
+      <button class="btn btn-sm btn-ghost" onclick="openFromLines()">按线路生成</button>
       <button class="btn btn-sm btn-ghost" onclick="openHandover()">临时调岗</button>
       <span class="grow"></span>
-      <span class="muted" style="font-size:12.5px">点格子改班次，休息日会拦截派单</span>
+      <span class="muted" style="font-size:12.5px">点格子改班次和线路，休息日会拦截派单</span>
     </div>
     <div class="panel" style="padding:0;overflow:auto">
       <table class="sc-grid"><thead><tr>
@@ -3159,6 +3160,7 @@ async function renderPlan(page) {
           const cls = c.shift === 'off' ? 'sc-off' : c.shift ? 'sc-on' : 'sc-none';
           return `<td class="sc-cell ${cls}${x === today ? ' sc-today' : ''}" onclick="openShift(${dr.id},'${x}')">
             <b>${c.text || '未排'}</b>
+            ${c.lineNames && c.lineNames.length ? `<br><small class="sc-line">${c.lineNames.map(esc).join('、')}</small>` : ''}
             ${c.note ? `<br><small class="muted">${esc(c.note)}</small>` : ''}
             ${c.load ? `<br><small class="sc-load">${c.load} 单</small>` : ''}
           </td>`;
@@ -3178,22 +3180,29 @@ window.planWeek = n => {
 window.planToday = () => { S.cache.pFrom = ''; renderPage(); };
 window.openShift = (driverId, date) => {
   const d = S.cache.planData || { cells: {} };
-  const c = d.cells[driverId + '|' + date] || { shift: '', note: '' };
+  const c = d.cells[driverId + '|' + date] || { shift: '', note: '', lineIds: [] };
   const drv = (d.drivers || []).find(x => x.id === driverId) || {};
   const opts = [['full', '全天'], ['am', '上午班'], ['pm', '下午班'], ['off', '休息'], ['', '清除排班']];
+  const lines = (d.lines || []);
+  const picked = c.lineIds || [];
   openModal(`<h3>${esc(drv.name || '')} · ${date}</h3>
     <p class="muted">${esc((drv.driverCode || '') + ' ' + (drv.vehicle || ''))}，选择当天班次</p>
     <div class="shift-pick" id="shiftPick">
       ${opts.map(o => `<label class="shift-item${o[0] === 'off' ? ' is-off' : ''}"><input type="radio" name="scShift" value="${o[0]}" ${c.shift === o[0] ? 'checked' : ''}> ${o[1]}</label>`).join('')}
     </div>
+    ${lines.length ? `<div class="field"><label>当天负责的线路（可多选，司机端会置顶显示）</label>
+      <div id="scLines" style="display:flex;flex-wrap:wrap;gap:7px 14px">
+        ${lines.map(l => `<label style="font-size:13px"><input type="checkbox" value="${l.id}" ${picked.includes(l.id) ? 'checked' : ''}> ${esc(l.name)}${l.driverId === drv.id ? '<small class="muted">（本线默认）</small>' : ''}</label>`).join('')}
+      </div></div>` : '<p class="muted" style="font-size:12.5px">还没有建线路，到「市区线路」建好后再排给司机。</p>'}
     <div class="field"><label>备注（选填，如「上午送霞山」）</label><input id="scNote" maxlength="50" value="${esc(c.note || '')}"></div>
     <button class="btn btn-primary" style="width:100%" onclick="saveShift(${driverId},'${date}')">保存排班</button>`);
 };
 window.saveShift = async (driverId, date) => {
   const el = document.querySelector('#shiftPick input[name="scShift"]:checked');
   if (!el) return toast('请选择班次');
+  const lineIds = Array.from(document.querySelectorAll('#scLines input:checked')).map(x => x.value);
   try {
-    await api('/api/admin/schedules', { method: 'POST', body: { driverId, date, shift: el.value, note: ($('#scNote') || {}).value || '' } });
+    await api('/api/admin/schedules', { method: 'POST', body: { driverId, date, shift: el.value, note: ($('#scNote') || {}).value || '', lineIds } });
     closeModal(); toast(el.value ? '排班已保存' : '已清除排班'); renderPage();
   } catch (e) { toast(e.message); }
 };
@@ -3222,15 +3231,21 @@ window.openBulkPlan = () => {
       </div>`).join('')}
     </div></div>
     <div class="field"><label>备注（选填，写入每个格子）</label><input id="bpNote" maxlength="50" placeholder="如「夏季 8:30 出车」"></div>
+    ${(d.lines || []).length ? `<div class="field"><label>这几条线归这些司机跑（可多选，休息日不写线路）</label>
+      <div id="bpLines" style="display:flex;flex-wrap:wrap;gap:7px 14px">
+        ${d.lines.map(l => `<label style="font-size:13px"><input type="checkbox" value="${l.id}"> ${esc(l.name)}${l.driverName ? '<small class="muted">（' + esc(l.driverName) + '）</small>' : ''}</label>`).join('')}
+      </div></div>` : ''}
     <button class="btn btn-primary" style="width:100%" onclick="submitBulkPlan()">下发排班</button>`);
 };
 window.submitBulkPlan = async () => {
   const driverIds = Array.from(document.querySelectorAll('#bpDrivers input:checked')).map(x => x.value);
   if (!driverIds.length) return toast('请选择司机');
+  const pickedLines = Array.from(document.querySelectorAll('#bpLines input:checked')).map(x => x.value);
   const pattern = {};
   ['1', '2', '3', '4', '5', '6', '7'].forEach(k => {
     const v = ($('#bpD' + k) || {}).value || '';
-    if (v) pattern[k] = v;
+    if (!v) return;
+    pattern[k] = pickedLines.length ? { shift: v, lines: v === 'off' ? [] : pickedLines } : v;
   });
   if (!Object.keys(pattern).length) return toast('至少给一天选班次');
   try {
@@ -3255,7 +3270,8 @@ window.openHandover = () => {
     <div class="field"><label>日期</label><input id="hoDate" type="date" value="${todayStr()}"></div>
     <div class="field"><label>调出司机（请假 / 休息）</label><select id="hoFrom">${opt()}</select></div>
     <div class="field"><label>接手司机</label><select id="hoTo">${opt()}</select></div>
-    <label style="font-size:13px;display:block;margin:6px 0 14px"><input type="checkbox" id="hoMove" checked> 转移今天的在途订单（已派单未签收）</label>
+    <label style="font-size:13px;display:block;margin:6px 0 8px"><input type="checkbox" id="hoMove" checked> 转移今天的在途订单（已派单未签收）</label>
+    <label style="font-size:13px;display:block;margin:0 0 14px"><input type="checkbox" id="hoLines" checked> 把当天负责的线路一起转给接手司机</label>
     <button class="btn btn-primary" style="width:100%" onclick="submitHandover()">确认调岗</button>`);
 };
 window.submitHandover = async () => {
@@ -3265,9 +3281,48 @@ window.submitHandover = async () => {
   try {
     const r = await api('/api/admin/schedules/handover', {
       method: 'POST',
-      body: { date: ($('#hoDate') || {}).value || todayStr(), fromDriverId, toDriverId, moveOrders: !!($('#hoMove') || {}).checked }
+      body: {
+        date: ($('#hoDate') || {}).value || todayStr(), fromDriverId, toDriverId,
+        moveOrders: !!($('#hoMove') || {}).checked, moveLines: !!($('#hoLines') || {}).checked
+      }
     });
-    closeModal(); toast(r.moved ? `已调岗并转单 ${r.moved} 笔` : '已调整当天班次'); renderPage();
+    closeModal();
+    const tip = [];
+    if (r.moved) tip.push(`转单 ${r.moved} 笔`);
+    if (r.linesMoved) tip.push(`线路 ${r.linesMoved} 条随人转`);
+    toast(tip.length ? '已调岗：' + tip.join('，') : '已调整当天班次');
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+/* ---- 按线路默认司机一键铺排班 ---- */
+window.openFromLines = () => {
+  const d = S.cache.planData || {};
+  const lines = (d.lines || []).filter(l => l.driverId);
+  if (!lines.length) return toast('还没有线路指定默认司机，先到「市区线路」给线路选司机');
+  openModal(`<h3>按线路生成排班</h3>
+    <p class="muted" style="margin-bottom:10px">把线路里指定好的司机铺进排班表：工作日记全天并绑上线路，周日默认休息（可勾选照排）。</p>
+    <div class="dp-pick">${lines.map(l => `<div><b>${esc(l.name)}</b> · ${esc(l.driverName || '未指定司机')}</div>`).join('')}</div>
+    <div class="field"><label>起始日期</label><input id="flStart" type="date" value="${S.cache.pFrom || todayStr()}"></div>
+    <div class="field"><label>铺几周</label>
+      <select id="flWeeks">${[1, 2, 3, 4, 6, 8].map(n => `<option value="${n}">${n} 周</option>`).join('')}</select></div>
+    <label style="font-size:13px;display:block;margin:6px 0 14px"><input type="checkbox" id="flSun"> 周日也排（默认周日休息）</label>
+    <button class="btn btn-primary" style="width:100%" onclick="submitFromLines()">生成排班</button>`);
+};
+window.submitFromLines = async () => {
+  try {
+    const r = await api('/api/admin/schedules/from-lines', {
+      method: 'POST',
+      body: {
+        startDate: ($('#flStart') || {}).value || todayStr(),
+        weeks: Number(($('#flWeeks') || {}).value || 1),
+        includeSunday: !!($('#flSun') || {}).checked,
+        overwrite: true
+      }
+    });
+    closeModal();
+    toast(`已生成 ${r.written} 条排班，涉及 ${r.drivers.length} 名司机`);
+    renderPage();
   } catch (e) { toast(e.message); }
 };
 

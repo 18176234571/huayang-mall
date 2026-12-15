@@ -167,6 +167,58 @@ if DT:
     hasLine = any(x.get('lineName') for x in stops)
     chk('司机路线含线路名', s == 200 and (hasLine or not stops), '%d 站' % len(stops))
 
+# ---------------- 排班绑定线路（设好路线给司机）
+print('\n— 排班绑定线路 —')
+todayS = today.isoformat()
+s, d = call('POST', '/api/admin/schedules', T, {'driverId': ids[0], 'date': todayS, 'shift': 'full', 'lineIds': [lk['id']]})
+chk('单日排班可绑线路', s == 200 and '赤坎线' in ((d.get('schedule') or {}).get('lineNames') or []),
+    (d.get('schedule') or {}).get('lineNames'))
+
+s, d = call('GET', '/api/admin/schedules?from=%s&days=1' % todayS, T)
+cell = (d.get('cells') or {}).get(ids[0] + '|' + todayS, {})
+chk('排班格子回读线路', lk['id'] in (cell.get('lineIds') or []), cell.get('lineNames'))
+chk('排班接口附带线路清单', any(x['id'] == lk['id'] for x in (d.get('lines') or [])), '%d 条' % len(d.get('lines') or []))
+
+s, d = call('POST', '/api/admin/schedules', T, {'driverId': ids[0], 'date': todayS, 'shift': 'full', 'lineIds': ['nope']})
+chk('不存在的线路被丢弃', s == 200 and not ((d.get('schedule') or {}).get('lineIds')), (d.get('schedule') or {}).get('lineIds'))
+
+s, d = call('POST', '/api/admin/schedules', T, {'driverId': ids[0], 'date': todayS, 'shift': 'full', 'lineIds': ['x%d' % i for i in range(11)]})
+chk('一天超过 10 条线路被拒', s == 400, d.get('message'))
+
+call('POST', '/api/admin/schedules', T, {'driverId': ids[0], 'date': todayS, 'shift': 'full', 'lineIds': [lk['id']]})
+s, d = call('POST', '/api/admin/schedules/bulk', T, {
+    'driverIds': [ids[0]], 'startDate': todayS, 'weeks': 1,
+    'pattern': {'6': {'shift': 'full', 'lines': [lk['id']]}}, 'overwrite': True})
+chk('批量排班可带线路模板', s == 200 and (d.get('written') or 0) >= 1, 'written=%s' % d.get('written'))
+s, d = call('GET', '/api/admin/schedules?from=%s&days=7' % todayS, T)
+hits = [k for k, v in (d.get('cells') or {}).items()
+        if k.startswith(str(ids[0]) + '|') and lk['id'] in (v.get('lineIds') or [])]
+chk('批量写入的格子带线路', len(hits) >= 2, '%d 格' % len(hits))
+
+# 调岗：线路随人转
+call('POST', '/api/admin/schedules', T, {'driverId': ids[0], 'date': todayS, 'shift': 'full', 'lineIds': [lk['id']]})
+s, d = call('POST', '/api/admin/schedules/handover', T, {'fromDriverId': ids[0], 'toDriverId': ids[1]})
+chk('调岗把线路转给接手司机', s == 200 and (d.get('linesMoved') or 0) >= 1, 'linesMoved=%s' % d.get('linesMoved'))
+s, d = call('GET', '/api/admin/schedules?from=%s&days=1' % todayS, T)
+c2 = (d.get('cells') or {}).get(ids[1] + '|' + todayS, {})
+chk('接手司机排班含线路', lk['id'] in (c2.get('lineIds') or []), c2.get('lineNames'))
+
+s, d = call('GET', '/api/driver/route', DT)
+tl = (d.get('summary') or {}).get('todayLines') or []
+chk('司机端看到今日负责线路', any(x.get('name') == '赤坎线' for x in tl), [x.get('name') for x in tl])
+
+# 按线路默认司机一键铺排班
+s, d = call('PUT', '/api/admin/lines/%s' % lk['id'], T, {'driverId': ids[0]})
+chk('给线路指定默认司机', s == 200, d.get('message'))
+s, d = call('POST', '/api/admin/schedules/from-lines', T, {'startDate': todayS, 'weeks': 1, 'overwrite': True})
+chk('按线路一键生成排班', s == 200 and (d.get('written') or 0) >= 1,
+    'written=%s 司机=%s' % (d.get('written'), len(d.get('drivers') or [])))
+s, d = call('GET', '/api/admin/schedules?from=%s&days=7' % todayS, T)
+hits2 = [k for k, v in (d.get('cells') or {}).items()
+         if k.startswith(str(ids[0]) + '|') and lk['id'] in (v.get('lineIds') or [])]
+chk('一键排班按线路落到格子', len(hits2) >= 6, '%d 格（周日默认不排）' % len(hits2))
+call('PUT', '/api/admin/lines/%s' % lk['id'], T, {'driverId': ''})
+
 # ---------------- 收尾与越权
 s, d = call('DELETE', '/api/admin/lines/%s' % LID, T)
 chk('删除线路', s == 200, d.get('message', ''))

@@ -226,6 +226,7 @@ td.table-ops .btn{margin-left:6px}
 .sc-off{background:#fdf3f2}
 .sc-off b{color:#c0392b}
 .sc-load{color:#8a9a92;font-size:11px}
+.sc-line{color:#1E3A5F;font-size:11px;background:#EAF0F7;border-radius:10px;padding:1px 5px;display:inline-block;margin-top:2px}
 
 /* 班次选择 */
 .shift-pick{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:12px 0}
