@@ -3144,16 +3144,19 @@ const CITY_SPEED = 22;      // 市区平均时速 km/h
 const STOP_MIN = 8;         // 每站装卸签收平均耗时
 const SHIFT_HOUR = { full: 8, am: 8, pm: 14 };   // 班次起始整点
 
-function clockText(d) { return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function clockText(d) {
+  /* 统一按北京时间显示，容器跑 UTC 也不会把 12:52 显示成 04:52 */
+  return String(TZ.hour(d)).padStart(2, '0') + ':' + String(TZ.minute(d)).padStart(2, '0');
+}
 function shiftOfDriver(driverId, day) {
   const s = (db.schedules || []).find(x => x.driverId === driverId && x.date === (day || dayText(Date.now())));
   return s ? (s.shift || 'full') : 'full';
 }
-/* 排线时间基准：班次开始整点；已过班次开始则按当前时间（回退 5 分钟当缓冲） */
+/* 排线时间基准：北京时间的班次开始整点；已过班次开始则按当前时间（回退 5 分钟当缓冲） */
 function routeBaseMs(driverId) {
   const h = SHIFT_HOUR[shiftOfDriver(driverId)] || 8;
-  const d = new Date(); d.setHours(h, 0, 0, 0);
-  return new Date(Math.max(d.getTime(), Date.now() - 5 * 60000));
+  const start = new Date(TZ.ymd() + 'T00:00:00Z').getTime() + h * 3600e3 - TZ.TZ;
+  return new Date(Math.max(start, Date.now() - 5 * 60000));
 }
 /* 货品摘要，供装车清单和站点行展示 */
 function orderLoadText(o) {
