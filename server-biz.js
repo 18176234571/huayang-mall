@@ -1,4 +1,5 @@
 'use strict';
+const tz = require('./server-tz');
 /**
  * 商务增强模块
  * 1. 一客一价：客户协议价（品种 + 规格），下单/代客下单自动取「等级价与协议价中更低者」
@@ -17,7 +18,7 @@ module.exports = function install(ctx) {
   ['priceAgreements', 'productDocs', 'statementReceipts', 'shopDocs'].forEach(ensure);
 
   const nowISO = () => new Date().toISOString();
-  const todayStr = () => new Date().toISOString().slice(0, 10);
+  const todayStr = () => tz.today();
   const userOf = id => (db.users || []).find(u => u.id === id) || null;
   const productOf = id => (db.products || []).find(p => p.id === id) || null;
   const uid = pre => pre + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -177,15 +178,16 @@ module.exports = function install(ctx) {
   /* ============================================================ 二、自助对账单 */
   function monthRange(m) {
     const r = /^(\d{4})-(\d{1,2})$/.exec(String(m || '').trim());
-    const d = new Date();
-    const y = r ? Number(r[1]) : d.getFullYear();
-    const mo = r ? Number(r[2]) : d.getMonth() + 1;
+    const def = tz.monthNow().split('-');
+    const y = r ? Number(r[1]) : Number(def[0]);
+    const mo = r ? Number(r[2]) : Number(def[1]);
     if (!y || mo < 1 || mo > 12) return null;
+    const nextKey = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
     return {
       key: y + '-' + String(mo).padStart(2, '0'),
       label: y + ' 年 ' + mo + ' 月',
-      start: new Date(y, mo - 1, 1, 0, 0, 0, 0),
-      end: new Date(y, mo, 1, 0, 0, 0, 0)
+      start: new Date(y + '-' + String(mo).padStart(2, '0') + '-01T00:00:00+08:00'),
+      end: new Date(nextKey + '-01T00:00:00+08:00')
     };
   }
   const inRange = (iso, r) => {

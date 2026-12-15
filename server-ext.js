@@ -9,6 +9,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const tz = require('./server-tz');
 
 module.exports = function install(ctx) {
   const {
@@ -19,9 +20,9 @@ module.exports = function install(ctx) {
   } = ctx;
 
   const uid = pre => pre + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => tz.today();
   const nowStr = () => new Date().toISOString();
-  const ymd = d => new Date(d).toISOString().slice(0, 10);
+  const ymd = d => tz.ymd(d);
   const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
   const toFen = n => Math.round(Number(n || 0) * 100);
   const num = n => (Number.isFinite(Number(n)) ? Number(n) : 0);
@@ -273,7 +274,7 @@ module.exports = function install(ctx) {
     db.orders.filter(o => o.userId === userId && o.status !== 'cancelled')
       .forEach(o => (o.items || []).forEach(it => {
         const k = it.productId + '|' + it.spec;
-        const day = String(o.createdAt || '').slice(0, 10);   // 同一天拆单合并成一次采购
+        const day = tz.ymd(o.createdAt);   // 同一天拆单合并成一次采购
         const arr = (map[k] = map[k] || []);
         const hit = arr.find(x => x.day === day);
         if (hit) hit.qty += Number(it.qty) || 0;
@@ -1192,11 +1193,11 @@ module.exports = function install(ctx) {
 
   route('GET', '/api/admin/targets', (req, res, p, query) => {
     if (!adminGuard(req, res)) return;
-    const month = String(query.month || today().slice(0, 7));
+    const month = String(query.month || tz.monthNow());
     const rows = db.users.filter(u => u.role === 'sales').map(s => {
       const t = db.salesTargets.find(x => x.salesId === s.id && x.month === month);
       const actual = round(db.orders.filter(o => (o.salesId === s.id || orderSales(o) === s.id)
-        && o.status !== 'cancelled' && o.status !== 'pending' && String(o.createdAt).slice(0, 7) === month)
+        && o.status !== 'cancelled' && o.status !== 'pending' && tz.monthOf(o.createdAt) === month)
         .reduce((a, o) => a + o.pay, 0));
       const target = t ? Number(t.target) : 0;
       return { salesId: s.id, name: s.name, month, target, actual, rate: target ? round(actual / target * 100) : null };
@@ -1212,7 +1213,7 @@ module.exports = function install(ctx) {
   route('PUT', '/api/admin/targets/:salesId', async (req, res, p) => {
     if (!adminGuard(req, res)) return;
     const b = await readBody(req);
-    const month = String(b.month || today().slice(0, 7));
+    const month = String(b.month || tz.monthNow());
     const target = Number(b.target);
     if (!Number.isFinite(target) || target < 0) return fail(res, '目标金额不正确');
     let rec = db.salesTargets.find(x => x.salesId === p.salesId && x.month === month);
@@ -1230,10 +1231,10 @@ module.exports = function install(ctx) {
 
   route('GET', '/api/admin/commissions', (req, res, p, query) => {
     if (!adminGuard(req, res)) return;
-    const month = String(query.month || today().slice(0, 7));
+    const month = String(query.month || tz.monthNow());
     const list = db.users.filter(u => u.role === 'sales').map(s => {
       const base = round(db.orders.filter(o => orderSales(o) === s.id && o.status !== 'cancelled' && o.status !== 'pending'
-        && String(o.createdAt).slice(0, 7) === month).reduce((a, o) => a + o.pay, 0));
+        && tz.monthOf(o.createdAt) === month).reduce((a, o) => a + o.pay, 0));
       const rate = commRate(s);
       const settled = db.commSettlements.find(c => c.month === month && c.items.some(i => i.salesId === s.id));
       return { salesId: s.id, name: s.name, salesCode: s.salesCode || '', base, rate, amount: round(base * rate), settled: Boolean(settled) };
@@ -1244,11 +1245,11 @@ module.exports = function install(ctx) {
   route('POST', '/api/admin/commissions/settle', async (req, res) => {
     const admin = adminGuard(req, res); if (!admin) return;
     const b = await readBody(req).catch(() => ({}));
-    const month = String(b.month || today().slice(0, 7));
+    const month = String(b.month || tz.monthNow());
     if (db.commSettlements.some(c => c.month === month)) return fail(res, '该月提成已结算，不能重复结算');
     const items = db.users.filter(u => u.role === 'sales').map(s => {
       const base = round(db.orders.filter(o => orderSales(o) === s.id && o.status !== 'cancelled' && o.status !== 'pending'
-        && String(o.createdAt).slice(0, 7) === month).reduce((a, o) => a + o.pay, 0));
+        && tz.monthOf(o.createdAt) === month).reduce((a, o) => a + o.pay, 0));
       const rate = commRate(s);
       return { salesId: s.id, name: s.name, base, rate, amount: round(base * rate) };
     }).filter(x => x.amount > 0);
@@ -1264,9 +1265,9 @@ module.exports = function install(ctx) {
      ================================================================ */
   route('GET', '/api/admin/profit', (req, res, p, query) => {
     if (!adminGuard(req, res)) return;
-    const month = String(query.month || today().slice(0, 7));
+    const month = String(query.month || tz.monthNow());
     const calc = m => {
-      const list = db.orders.filter(o => o.status !== 'cancelled' && o.status !== 'pending' && String(o.createdAt).slice(0, 7) === m);
+      const list = db.orders.filter(o => o.status !== 'cancelled' && o.status !== 'pending' && tz.monthOf(o.createdAt) === m);
       let sales = 0, cost = 0, qty = 0;
       const byCat = {}, byProduct = {};
       list.forEach(o => o.items.forEach(it => {

@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const TZ = require('./server-tz');   // 北京时间口径：容器 UTC 也不会把日期算错
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -212,7 +213,7 @@ function seedDB() {
     const freight = total >= 99 ? 0 : 8;
     const discount = extra.discount || 0;
     return {
-      id, orderNo: 'HY' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + String(1000 + id), userId, status,
+      id, orderNo: 'HY' + TZ.today().replace(/-/g, '') + String(1000 + id), userId, status,
       items, total: +total.toFixed(2), freight, discount, pay: +(total + freight - discount).toFixed(2),
       address: extra.address || addresses[userId][0], remark: extra.remark || '',
       createdAt: nowISO(-daysAgo), paidAt: status === 'pending' ? null : nowISO(-daysAgo),
@@ -299,7 +300,7 @@ function rotateSnapshots() {
   try {
     const dir = path.join(DATA_DIR, 'snapshots');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const today = new Date().toISOString().slice(0, 10);
+    const today = TZ.today();
     const target = path.join(dir, 'db-' + today + '.json');
     if (!fs.existsSync(target)) fs.copyFileSync(DB_FILE, target);
     const files = fs.readdirSync(dir).filter(f => /^db-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
@@ -489,7 +490,7 @@ function logLine(kind, message) {
   try {
     const dir = path.join(DATA_DIR, 'logs');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const day = new Date().toISOString().slice(0, 10);
+    const day = TZ.today();
     fs.appendFileSync(path.join(dir, 'server-' + day + '.log'),
       `[${new Date().toISOString()}] ${kind} ${typeof message === 'string' ? message : JSON.stringify(message)}\n`, 'utf8');
   } catch (e) { /* 日志失败不影响主流程 */ }
@@ -560,8 +561,8 @@ function currentUser(req) {
 
 const round = n => Math.round(n * 100) / 100;
 function genOrderNo(n) {
-  const d = new Date();
-  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  /* 单号日期用北京时间，凌晨下单不会落到前一天 */
+  const stamp = TZ.today().replace(/-/g, '');
   return `HY${stamp}${String(n).padStart(5, '0')}`;
 }
 function parsePositiveQty(value) {
@@ -804,7 +805,7 @@ function batchId() { return 'b' + Date.now().toString(36) + Math.random().toStri
 function dayText(d) {
   const x = new Date(d);
   if (Number.isNaN(x.getTime())) return '';
-  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+  return TZ.ymd(x);   // 固定北京时间，不受容器时区影响
 }
 function stockLowLine() {
   const s = db.settings.stock || {};
@@ -957,10 +958,12 @@ function orderSalesName(order) {
   return sales ? sales.name : '';
 }
 function monthRange(month) {
-  const now = new Date();
-  const m = /^\d{4}-\d{2}$/.test(String(month || '')) ? String(month) : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const start = new Date(m + '-01T00:00:00');
-  const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+  const m = /^\d{4}-\d{2}$/.test(String(month || '')) ? String(month) : TZ.monthNow();
+  const [y, mo] = m.split('-').map(Number);
+  const nextKey = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+  /* 月份边界按北京时间 0 点切，容器在 UTC 也不会串月 */
+  const start = new Date(m + '-01T00:00:00+08:00');
+  const end = new Date(nextKey + '-01T00:00:00+08:00');
   return { month: m, start, end };
 }
 function salesOrdersFor(salesId) {
@@ -996,10 +999,12 @@ function salesStats(sales, month) {
   });
   const topCustomers = Object.values(byCustomer).map(x => ({ ...x, amount: round(x.amount) })).sort((a, b) => b.amount - a.amount).slice(0, 6);
   const daily = [];
-  const today = new Date();
-  const lastDay = m === `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}` ? today.getDate() : new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+  const todayKey = TZ.today();
+  const [sy, sm] = m.split('-').map(Number);
+  const lastDay = m === todayKey.slice(0, 7) ? Number(todayKey.slice(8, 10)) : new Date(sy, sm, 0).getDate();
   for (let d = 1; d <= lastDay; d++) {
-    const dayOrders = orders.filter(o => new Date(o.createdAt).getDate() === d);
+    const dayStr = String(d).padStart(2, '0');
+    const dayOrders = orders.filter(o => TZ.ymd(o.createdAt).slice(8, 10) === dayStr);
     daily.push({ day: d, amount: round(dayOrders.reduce((s, o) => s + o.pay, 0)), orders: dayOrders.length });
   }
   return { month: m, orderCount: orders.length, paidCount: paidOrders.length, amount, paidAmount, pendingAmount, commission, rate, topCustomers, daily };
@@ -1869,7 +1874,7 @@ function adminGuard(req, res) {
 route('GET', '/api/admin/overview', (req, res) => {
   if (!adminGuard(req, res)) return;
   const now = new Date();
-  const dayKey = d => d.toISOString().slice(0, 10);
+  const dayKey = d => TZ.ymd(d);
   const today = dayKey(now);
   const valid = db.orders.filter(o => o.status !== 'cancelled' && o.status !== 'pending');
   const todayOrders = valid.filter(o => dayKey(new Date(o.createdAt)) === today);
@@ -1878,8 +1883,7 @@ route('GET', '/api/admin/overview', (req, res) => {
 
   const trend = [];
   for (let i = 6; i >= 0; i--) {
-    const d = new Date(now); d.setDate(d.getDate() - i);
-    const k = dayKey(d);
+    const k = TZ.ymd(TZ.addDays(now, -i));
     const rows = valid.filter(o => dayKey(new Date(o.createdAt)) === k);
     trend.push({ date: k.slice(5), sales: round(rows.reduce((s, o) => s + o.pay, 0)), orders: rows.length });
   }
@@ -1922,7 +1926,7 @@ function orderCostOf(o) {
     return s + c * i.qty;
   }, 0));
 }
-function dayKeyOf(d) { return new Date(d).toISOString().slice(0, 10); }
+function dayKeyOf(d) { return TZ.ymd(d); }
 
 route('GET', '/api/admin/insight', (req, res, p, query) => {
   if (!adminGuard(req, res)) return;
@@ -1974,7 +1978,7 @@ route('GET', '/api/admin/insight', (req, res, p, query) => {
   } else {
     const map = new Map();
     paidOrders.forEach(o => {
-      const k = dayKeyOf(o.createdAt).slice(0, 7);
+      const k = TZ.monthOf(o.createdAt);
       const cur = map.get(k) || { key: k, label: k.slice(2), sales: 0, gross: 0, orders: 0 };
       cur.sales += o.pay; cur.gross += o.pay - orderCostOf(o); cur.orders += 1;
       map.set(k, cur);
@@ -2240,7 +2244,7 @@ route('GET', '/api/admin/products/export', (req, res) => {
     const rate = p.price > 0 ? round((p.price - Number(p.cost || 0)) / p.price * 10000) / 100 : 0;
     rows.push([p.id, p.name, catName(p.catId), p.price, p.cost, p.stock, p.sales, p.status === 'on' ? '在售' : '下架', rate + '%']);
   });
-  sendCsv(res, `商品清单_${new Date().toISOString().slice(0, 10)}.csv`, csvText(rows));
+  sendCsv(res, `商品清单_${TZ.today()}.csv`, csvText(rows));
 });
 
 route('POST', '/api/admin/products/import', async (req, res) => {
@@ -2391,8 +2395,8 @@ route('GET', '/api/admin/orders', (req, res, p, query) => {
   else if (query.status && query.status !== 'all') list = list.filter(o => o.status === query.status);
   if (query.keyword) list = list.filter(o => o.orderNo.includes(query.keyword) || (o.address && o.address.name.includes(query.keyword)));
   if (query.salesId) list = list.filter(o => orderSalesId(o) === query.salesId);
-  if (query.from) list = list.filter(o => String(o.createdAt).slice(0, 10) >= query.from);
-  if (query.to) list = list.filter(o => String(o.createdAt).slice(0, 10) <= query.to);
+  if (query.from) list = list.filter(o => TZ.ymd(o.createdAt) >= query.from);
+  if (query.to) list = list.filter(o => TZ.ymd(o.createdAt) <= query.to);
   list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   ok(res, { list: list.map(o => {
     const u = db.users.find(x => x.id === o.userId) || {};
@@ -2441,8 +2445,8 @@ route('GET', '/api/admin/orders/export', (req, res, p, query) => {
   let list = db.orders.slice();
   if (query.status === 'monthly') list = list.filter(isMonthlyUnsettled);
   else if (query.status && query.status !== 'all') list = list.filter(o => o.status === query.status);
-  if (query.from) list = list.filter(o => String(o.createdAt).slice(0, 10) >= query.from);
-  if (query.to) list = list.filter(o => String(o.createdAt).slice(0, 10) <= query.to);
+  if (query.from) list = list.filter(o => TZ.ymd(o.createdAt) >= query.from);
+  if (query.to) list = list.filter(o => TZ.ymd(o.createdAt) <= query.to);
   list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const rows = [['订单号', '下单时间', '客户单位', '收货人', '电话', '商品明细', '商品金额', '运费', '优惠', '实付/月结金额', '成本', '毛利', '支付方式', '状态', '业务员']];
   list.forEach(o => {
@@ -2457,7 +2461,7 @@ route('GET', '/api/admin/orders/export', (req, res, p, query) => {
       ({ pending: '待付款', paid: '待发货', shipped: '已发货', completed: '已完成', cancelled: '已取消' })[o.status] || o.status, o.salesName || ''
     ]);
   });
-  sendCsv(res, `订单清单_${new Date().toISOString().slice(0, 10)}.csv`, csvText(rows));
+  sendCsv(res, `订单清单_${TZ.today()}.csv`, csvText(rows));
 });
 
 route('POST', '/api/admin/orders/:id/ship', async (req, res, p) => {
@@ -2506,18 +2510,19 @@ route('POST', '/api/admin/orders/:id/settle', (req, res, p) => {
 
 /* ------------------------------------------------------------------ 客户月度对账单 */
 function nowMonthKey(date = new Date()) {
-  return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0');
+  return TZ.monthOf(date);
 }
 function statementMonthRange(month) {
   const m = /^(\d{4})-(\d{1,2})$/.exec(String(month || '').trim());
   if (!m) return null;
   const y = Number(m[1]), mo = Number(m[2]);
   if (!y || mo < 1 || mo > 12) return null;
+  const nextKey = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
   return {
     key: y + '-' + String(mo).padStart(2, '0'),
     label: y + ' 年 ' + mo + ' 月',
-    start: new Date(y, mo - 1, 1, 0, 0, 0, 0),
-    end: new Date(y, mo, 1, 0, 0, 0, 0)
+    start: new Date(y + '-' + String(mo).padStart(2, '0') + '-01T00:00:00+08:00'),
+    end: new Date(nextKey + '-01T00:00:00+08:00')
   };
 }
 function inMonth(iso, r) {
@@ -2820,12 +2825,8 @@ function driverOnDuty(driverId, date) {
 }
 function dateRange(from, days) {
   const list = [];
-  const base = new Date(from + 'T00:00:00');
-  for (let i = 0; i < days; i++) {
-    const d = new Date(base.getTime());
-    d.setDate(d.getDate() + i);
-    list.push(dayText(d.getTime()));
-  }
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(String(from || '')) ? String(from) : TZ.today();
+  for (let i = 0; i < days; i++) list.push(TZ.addDaysYmd(base, i));
   return list;
 }
 
@@ -3832,7 +3833,7 @@ route('GET', '/api/admin/users/export', (req, res) => {
       new Date(u.createdAt).toLocaleDateString('zh-CN'), last ? new Date(last.createdAt).toLocaleDateString('zh-CN') : ''
     ]);
   });
-  sendCsv(res, `客户名单_${new Date().toISOString().slice(0, 10)}.csv`, csvText(rows));
+  sendCsv(res, `客户名单_${TZ.today()}.csv`, csvText(rows));
 });
 
 route('PUT', '/api/admin/customers/:id/credit', async (req, res, p) => {
@@ -3873,8 +3874,8 @@ route('GET', '/api/admin/logs', (req, res, p, query) => {
     const k = String(query.keyword);
     list = list.filter(x => String(x.detail).includes(k) || String(x.userName).includes(k));
   }
-  if (query.from) list = list.filter(x => String(x.time).slice(0, 10) >= query.from);
-  if (query.to) list = list.filter(x => String(x.time).slice(0, 10) <= query.to);
+  if (query.from) list = list.filter(x => TZ.ymd(x.time) >= query.from);
+  if (query.to) list = list.filter(x => TZ.ymd(x.time) <= query.to);
   const total = list.length;
   const limit = Math.min(500, Math.max(1, Number(query.limit || 100)));
   ok(res, { list: list.slice(0, limit), total, actions: [...new Set(db.auditLogs.map(x => x.action))] });
@@ -4403,9 +4404,9 @@ route('GET', '/api/sales/overview', (req, res) => {
   const stats = salesStats(s);
   const customers = db.users.filter(u => u.role === 'user' && u.salesId === s.id);
   const myOrders = salesOrdersFor(s.id);
-  const today = new Date().toISOString().slice(0, 10);
-  const soon = new Date(); soon.setDate(soon.getDate() + 7);
-  const soonText = soon.toISOString().slice(0, 10);
+  const today = TZ.today();
+  const soon = TZ.addDays(Date.now(), 7);
+  const soonText = TZ.ymd(soon);
   const visits = db.visits.filter(v => v.salesId === s.id);
   const pendingVisits = visits.filter(v => v.nextAt && String(v.nextAt).slice(0, 10) <= soonText);
   ok(res, {
@@ -4931,6 +4932,12 @@ const server = http.createServer(async (req, res) => {
         }
       }
       catch (e) {
+        /* 请求体本身有问题属于客户端错误，按 400 返回，不计入服务端故障 */
+        const emsg = String((e && e.message) || e);
+        if (emsg === '请求体不是合法 JSON' || emsg === 'body too large') {
+          fail(res, emsg === 'body too large' ? '请求体过大' : '请求体不是合法 JSON', 400);
+          return;
+        }
         console.error('[api]', pathname, e);
         trackError('api', `${req.method} ${pathname} ${e.message || e}`, e.stack ? String(e.stack).split('\n')[1] : '');
         fail(res, e.message || '服务端异常', 500);

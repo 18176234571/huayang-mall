@@ -11,6 +11,7 @@
 const HOUR = 3600e3;
 const DAY = 86400e3;
 const TZ = 8 * HOUR; // 统一按北京时间计算，避免服务器在 UTC 时算错
+const tz = require('./server-tz');
 
 const DEFAULT_ZONES = [
   {
@@ -237,7 +238,7 @@ module.exports = function install(ctx) {
     const rate = (list, f) => list.length ? Math.round(list.filter(f).length / list.length * 1000) / 10 : 0;
 
     const todayStr = (() => { const q = parts(now); return ymd(q); })();
-    const today = rows.filter(r => String(r.createdAt).slice(0, 10) === todayStr || String(r.paidAt || '').slice(0, 10) === todayStr);
+    const today = rows.filter(r => tz.ymd(r.createdAt) === todayStr || (r.paidAt && tz.ymd(r.paidAt) === todayStr));
 
     const byZone = (cfg().zones || []).map(z => {
       const list = rows.filter(r => r.sla.zoneKey === z.key);

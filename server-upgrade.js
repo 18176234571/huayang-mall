@@ -9,6 +9,7 @@
  * 由 server.js 在 server-ext 之后 require 安装，共享同一份 db 与 route 表。
  */
 const crypto = require('crypto');
+const tz = require('./server-tz');
 
 module.exports = function install(ctx) {
   const { db, route, ok, fail, save, readBody, currentUser, adminGuard, audit,
@@ -16,8 +17,8 @@ module.exports = function install(ctx) {
 
   const uid = pre => pre + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const nowStr = () => new Date().toISOString();
-  const today = () => new Date().toISOString().slice(0, 10);
-  const ymd = d => new Date(d).toISOString().slice(0, 10);
+  const today = () => tz.today();
+  const ymd = d => tz.ymd(d);
   const daysFromNow = d => Math.round((new Date(ymd(d) + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 86400000);
   const num = n => (Number.isFinite(Number(n)) ? Number(n) : 0);
 

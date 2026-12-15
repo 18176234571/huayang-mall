@@ -3,6 +3,7 @@ const state = { token: localStorage.getItem('hy_token') || '', user: null, home:
 const $ = (s, r = document) => r.querySelector(s);
 const money = n => '¥' + Number(n || 0).toFixed(2);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const dayLocal = ts => { const d = ts ? new Date(ts) : new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 function couponDate(v, endOfDay) {
   if (!v) return null;
   const s = String(v).trim();
@@ -1892,7 +1893,7 @@ window.printStatement = async () => {
     const st = await api('/api/me/statements' + (month ? '?month=' + encodeURIComponent(month) : ''));
     const w = window.open('', '_blank');
     if (!w) return toast('浏览器拦截了弹窗，请允许后重试');
-    const rows = (st.items || []).map(o => `<tr><td>${o.orderNo}</td><td>${String(o.createdAt).slice(0, 10)}</td><td>${o.summary || ''}</td><td style="text-align:right">${Number(o.pay).toFixed(2)}</td><td>${o.paymentStatus === 'settled' ? '已回款' : (o.paymentMethod === 'monthly' ? '未结' : '已付')}</td></tr>`).join('');
+    const rows = (st.items || []).map(o => `<tr><td>${o.orderNo}</td><td>${dayLocal(o.createdAt)}</td><td>${o.summary || ''}</td><td style="text-align:right">${Number(o.pay).toFixed(2)}</td><td>${o.paymentStatus === 'settled' ? '已回款' : (o.paymentMethod === 'monthly' ? '未结' : '已付')}</td></tr>`).join('');
     w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>对账单 ${st.month}</title>
       <style>body{font-family:-apple-system,"Microsoft YaHei",sans-serif;padding:28px;color:#17212e}h1{font-size:20px;margin:0 0 6px}h2{font-size:13px;font-weight:400;color:#6b7a8d;margin:0 0 18px}
       table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid #e6e9ef;padding:8px 6px;text-align:left}th{background:#f5f7fa}

@@ -1,4 +1,5 @@
 'use strict';
+const tz = require('./server-tz');
 /**
  * 增长与履约模块
  * 1. 缺货预售：商品允许预订，缺货也能下单；到货后自动配货转待发货
@@ -20,7 +21,7 @@ module.exports = function install(ctx) {
   db.settings.pickupCfg = { enabled: false, note: '本商城不提供到店自提，统一快递配送。' };
 
   const nowISO = () => new Date().toISOString();
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => tz.today();
   const uid = pre => pre + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   const productOf = id => (db.products || []).find(p => p.id === id) || null;
   const userOf = id => (db.users || []).find(u => u.id === id) || null;

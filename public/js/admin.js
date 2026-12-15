@@ -3,6 +3,7 @@ const S = { token: localStorage.getItem('hy_admin_token') || '', user: null, pag
 const $ = (s, r = document) => r.querySelector(s);
 const money = n => '¥' + Number(n || 0).toFixed(2);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const dayLocal = ts => { const d = ts ? new Date(ts) : new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 /* 单据抬头：以后台「店铺设置 → 公司主体」为准，拉不到时用默认全称 */
 const ORG = { name: '广东华阳药业有限公司', license: '' };
 async function loadOrg() {
@@ -525,7 +526,7 @@ window.exportProducts = async () => {
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = `商品清单_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.href = url; a.download = `商品清单_${dayLocal()}.csv`;
     a.click(); URL.revokeObjectURL(url);
     toast('已导出 CSV');
   } catch (e) { toast(e.message); }
@@ -847,7 +848,7 @@ window.exportOrders = async () => {
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = `订单清单_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.href = url; a.download = `订单清单_${dayLocal()}.csv`;
     a.click(); URL.revokeObjectURL(url);
     toast('已导出 CSV');
   } catch (e) { toast(e.message); }
@@ -1559,7 +1560,7 @@ window.exportExpired = async () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = '华阳药业_待报损清单_' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '.csv';
+    a.download = '华阳药业_待报损清单_' + dayLocal().replace(/-/g, '') + '.csv';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     toast('已导出 ' + d.list.length + ' 个批次，合计 ' + d.summary.qty + ' 件');
@@ -2081,7 +2082,7 @@ window.exportMembers = async () => {
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = `客户名单_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.href = url; a.download = `客户名单_${dayLocal()}.csv`;
     a.click(); URL.revokeObjectURL(url);
     toast('已导出 CSV');
   } catch (e) { toast(e.message); }
@@ -2439,7 +2440,7 @@ function sdRender() {
     S.cache.shopDocs = d.list || [];
     S.cache.shopDocTypes = d.types || [];
     const list = S.cache.shopDocs;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = dayLocal();
     const soon = list.filter(x => x.expireDate && x.expireDate >= today && (new Date(x.expireDate) - new Date(today)) / 864e5 <= 90).length;
     if ($('#sdTotal')) $('#sdTotal').textContent = list.length;
     if ($('#sdPub')) $('#sdPub').textContent = list.filter(x => x.scope === 'public').length;

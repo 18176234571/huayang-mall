@@ -5,7 +5,8 @@ const money = n => '¥' + Number(n || 0).toFixed(2);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtDate = v => v ? new Date(v).toLocaleDateString('zh-CN') : '-';
 const fmtTime = v => v ? new Date(v).toLocaleString('zh-CN', { hour12: false }) : '-';
-const todayText = () => new Date().toISOString().slice(0, 10);
+const dayLocal = ts => { const d = ts ? new Date(ts) : new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const todayText = () => dayLocal();
 
 async function api(path, opt = {}) {
   const headers = { 'Content-Type': 'application/json' };
