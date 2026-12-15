@@ -441,6 +441,14 @@ if (opsDirty) save();
 
 const MENU_KEYS = ['dashboard', 'products', 'orders', 'dispatch', 'inventory', 'marketing', 'members', 'sales', 'settings', 'system'];
 const PATH_MENU = [
+  /* 后加模块的接口：必须显式映射，否则子账号会绕过菜单权限 */
+  [/^\/api\/admin\/(agreements|competitor-prices|credit|radar)/, 'sales'],
+  [/^\/api\/admin\/(expiry-report|expiry-tasks|expiry-watch|purchase|replenish)/, 'inventory'],
+  [/^\/api\/admin\/(sla|statement-receipts|pickup|presales)/, 'orders'],
+  [/^\/api\/admin\/(alerts|dunning)/, 'dashboard'],
+  [/^\/api\/admin\/(notify|shop-docs)/, 'settings'],
+  [/^\/api\/admin\/(product-docs|sale-regions)/, 'products'],
+  [/^\/api\/admin\/members\//, 'members'],
   [/^\/api\/admin\/overview/, 'dashboard'],
   [/^\/api\/admin\/(insight|logs|monitor|profit)/, 'dashboard'],
   [/^\/api\/admin\/(products|categories|upload)/, 'products'],
