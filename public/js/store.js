@@ -804,6 +804,10 @@ async function renderCheckout(mode) {
       <p class="muted" id="payHint" style="font-size:12px;margin-top:12px;text-align:center">${state.checkout.paymentMethod === 'offline' ? (state.checkout.offlineType === 'cod' ? '提交后直接安排发货，签收时司机收款' : '提交后按页面提示转账，并点「我已转账」等待财务确认') : (defChannel === 'mock' ? '提交后进入模拟支付，用于完整演示交易流程' : '提交后跳转对应收银台完成付款')}</p>
       ${tierTip}
     </div>
+  </div>
+  <div class="co-bar" id="coBar">
+    <div class="co-bar-sum"><small>应付</small><b id="coBarPay">${money(total + freight)}</b></div>
+    <button class="btn btn-primary" id="coBarSubmit" type="button">提交订单</button>
   </div>`;
 }
 
@@ -901,6 +905,16 @@ function bindCheckout() {
       el.classList.add('on');
     });
   };
+  /* 手机端底部固定提交条：金额跟随汇总实时同步，点击等同提交订单 */
+  {
+    const barPay = $('#coBarPay'), payEl = $('#payText'), barBtn = $('#coBarSubmit');
+    if (barPay && payEl) {
+      const syncPay = () => { barPay.textContent = payEl.textContent; };
+      syncPay();
+      new MutationObserver(syncPay).observe(payEl, { childList: true, characterData: true, subtree: true });
+    }
+    if (barBtn) barBtn.onclick = () => $('#submitOrder').click();
+  }
   $('#submitOrder').onclick = async () => {
     /* 防重复提交：连点只生成一笔订单 */
     const sbtn = $('#submitOrder');
@@ -910,10 +924,10 @@ function bindCheckout() {
     sbtn.disabled = true; sbtn.textContent = '提交中…';
     const release = () => { sbtn.dataset.busy = ''; sbtn.disabled = false; sbtn.textContent = sbtnOld; };
     if (!co.addressId) { release(); return toast('请选择收货地址'); }
-    const addrObj = addrs.find(a => a.id === co.addressId);
+    const addrObj = (co.addrs || []).find(a => a.id === co.addressId);
     if (addrObj) {
       try {
-        const chk = await api('/api/region/check', { method: 'POST', body: { items: items.map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address: addrObj } });
+        const chk = await api('/api/region/check', { method: 'POST', body: { items: (co.items || []).map(i => ({ productId: i.productId, spec: i.spec, qty: i.qty })), address: addrObj } });
         if (!chk.ok) { release(); return toast(chk.blocked[0].reason); }
       } catch (e) { /* 预校验失败不阻断，交给下单接口兜底 */ }
     }
