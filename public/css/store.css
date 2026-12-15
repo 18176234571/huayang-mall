@@ -95,8 +95,11 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
 .tab.on{color:var(--green);border-color:var(--green);font-weight:600}
 .crumbs{font-size:12.5px;color:var(--muted);margin:18px 0}
 .crumbs a:hover{color:var(--green)}
-.pager{display:flex;gap:8px;justify-content:center;padding:26px 0 8px}
+.pager{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:26px 0 8px}
 .pager button{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:#fff}
+.pager .pg-step{width:auto;padding:0 12px;font-size:13px;color:#42514a}
+.pager .pg-step:disabled{opacity:.45;background:#f6f7f9;cursor:default}
+.pager .pg-dot{padding:0 2px;color:#8a95a3;line-height:36px}
 .pager button.on{background:var(--green);color:#fff;border-color:var(--green)}
 
 /* ---------------- hero ---------------- */

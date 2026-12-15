@@ -263,6 +263,25 @@ function bindHome() {
   reset();
 }
 
+/* 分页条：只显示首尾与当前页附近，避免上百页按钮把页面撑出横向滚动 */
+function pagerHtml(pages, cur) {
+  if (!(pages > 1)) return '';
+  const nums = new Set([1, pages, cur]);
+  [cur - 1, cur + 1].forEach(n => { if (n >= 1 && n <= pages) nums.add(n); });
+  if (cur <= 3) [2, 3, 4].forEach(n => { if (n <= pages) nums.add(n); });
+  if (cur >= pages - 2) [pages - 1, pages - 2, pages - 3].forEach(n => { if (n >= 1) nums.add(n); });
+  const sorted = [...nums].sort((a, b) => a - b);
+  let html = '', prev = 0;
+  for (const n of sorted) {
+    if (n - prev > 1) html += '<span class="pg-dot">…</span>';
+    html += `<button class="${n === cur ? 'on' : ''}" onclick="gotoPage(${n})">${n}</button>`;
+    prev = n;
+  }
+  const prevBtn = `<button class="pg-step" onclick="gotoPage(${Math.max(1, cur - 1)})"${cur === 1 ? ' disabled' : ''}>上一页</button>`;
+  const nextBtn = `<button class="pg-step" onclick="gotoPage(${Math.min(pages, cur + 1)})"${cur === pages ? ' disabled' : ''}>下一页</button>`;
+  return `<div class="pager">${prevBtn}${html}${nextBtn}</div>`;
+}
+
 /* ---------------- 商品列表 ---------------- */
 async function renderList(query) {
   const cat = query.cat || '', keyword = query.q || '', sort = query.sort || 'default';
@@ -297,7 +316,7 @@ async function renderList(query) {
         <span class="toolbar-count">共 ${data.total} 件商品</span>
       </div>
       ${data.list.length ? `<div class="grid-products">${data.list.map(productCard).join('')}</div>` : `<div class="empty card"><span class="ico">🔍</span>没有找到相关商品</div>`}
-      ${pages > 1 ? `<div class="pager">${Array.from({ length: pages }, (_, i) => `<button class="${i + 1 === data.page ? 'on' : ''}" onclick="gotoPage(${i + 1})">${i + 1}</button>`).join('')}</div>` : ''}
+      ${pagerHtml(pages, Number(data.page) || page)}
     </div>
   </div>`;
 }
