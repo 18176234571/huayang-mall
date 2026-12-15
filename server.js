@@ -5395,7 +5395,7 @@ require('./server-ext')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS,
   round, tierOf, promo, addPoints, addFund, afterOrderPaid,
   recalcSpecStock, recalcProductStock, restoreBatches, batchRow, findBatchById,
-  METRICS, trackError, logLine, DATA_DIR, DB_FILE,
+  METRICS, trackError, logLine, DATA_DIR, DB_FILE, UPLOAD_DIR,
   saveStats: () => ({
     saveCount, saveFails, saveStreak, lastSaveAt, lastSaveError,
     bootWarnings: BOOT_WARN.slice(0, 5), disk: diskInfo()

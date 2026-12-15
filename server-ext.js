@@ -1394,6 +1394,19 @@ module.exports = function install(ctx) {
       }
     } catch (e) { /* 忽略 */ }
     const orders = db.orders.length;
+    /* 上传图片占用：卷空间有限，图片是增长最快的一块，必须可见 */
+    let upBytes = 0, upFiles = 0;
+    try {
+      const upd = ctx.UPLOAD_DIR || path.join(DATA_DIR, 'uploads');
+      const walk = p => {
+        for (const f of fs.readdirSync(p, { withFileTypes: true })) {
+          const fp = path.join(p, f.name);
+          if (f.isDirectory()) walk(fp);
+          else { upFiles += 1; try { upBytes += fs.statSync(fp).size; } catch (e) { /* 忽略 */ } }
+        }
+      };
+      if (fs.existsSync(upd)) walk(upd);
+    } catch (e) { /* 忽略 */ }
     const pendingQual = customers().filter(u => u.qualStatus === 'pending').length;
     const pendingReturn = db.returns.filter(r => r.status === 'pending').length;
     const pendingInvoice = db.invoices.filter(i => i.status === 'pending').length;
@@ -1404,7 +1417,7 @@ module.exports = function install(ctx) {
         requests: METRICS.requests, err4xx: METRICS.err4xx, err5xx: METRICS.err5xx,
         slow: METRICS.slow.slice(0, 10), lastErrorAt: METRICS.lastErrorAt
       },
-      storage: { dbSize, orders, snapshots, lastSnapshot, ...st },
+      storage: { dbSize, orders, snapshots, lastSnapshot, uploads: { bytes: upBytes, files: upFiles }, ...st },
       errors: METRICS.errors.slice(0, 20),
       todo: { pendingQual, pendingReturn, pendingInvoice, expiringQual },
       pay: { mode: db.payConfig.mode, wechatReady: wechatReady(), alipayReady: alipayReady() }

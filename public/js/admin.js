@@ -4186,7 +4186,9 @@ async function renderMonitor(page) {
         <span>最近写盘 <b>${st.lastSaveAt ? new Date(st.lastSaveAt).toLocaleTimeString('zh-CN', { hour12: false }) : '-'}</b></span>
         <span>最近快照 <b>${st.lastSnapshot || '暂无'}</b></span>
         ${st.disk ? `<span>磁盘剩余 <b class="${st.disk.freeMB < 200 ? 'warn' : 'good'}">${st.disk.freeMB} MB</b> / ${st.disk.totalMB} MB</span>` : ''}
+        ${st.uploads ? `<span>商品图片 <b>${mb(st.uploads.bytes)}</b> · ${st.uploads.files} 个文件</span>` : ''}
       </div>
+      ${st.disk && st.disk.freeMB < 60 ? `<div class="db-warn" style="margin-top:10px">数据盘只剩 ${st.disk.freeMB} MB，快写满了。写满之后新订单、新图片都存不进去，请尽快扩容数据卷或清理商品图片。</div>` : ''}
       ${st.lastSaveError ? `<div class="db-warn" style="margin-top:10px">最近一次写盘错误：${esc(st.lastSaveError)}</div>` : ''}
       ${(st.bootWarnings || []).length ? `<div class="db-warn" style="margin-top:10px">本次启动告警：${st.bootWarnings.map(esc).join('；')}</div>` : ''}
       <div class="stat-strip" style="margin-top:10px">

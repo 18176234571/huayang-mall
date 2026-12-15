@@ -117,6 +117,8 @@ def main():
         mst = m.get('storage') or {}
         chk('S1 监控暴露磁盘与快照', (mst.get('disk') or {}).get('freeMB', 0) > 0 and mst.get('snapshots', 0) >= 1,
             '磁盘 %s / 快照 %s' % ((mst.get('disk') or {}).get('freeMB'), mst.get('snapshots')))
+        chk('S1 监控统计图片占用', isinstance((mst.get('uploads') or {}).get('bytes'), int),
+            mst.get('uploads'))
     stop(p1)
 
     # ---------- 场景 2：主库损坏 + 有 .bak ----------
