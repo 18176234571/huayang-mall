@@ -4178,13 +4178,17 @@ async function renderMonitor(page) {
       <div class="kpi"><div class="label"><i>💾</i>数据库</div><b>${mb(st.dbSize)}</b><small>${st.orders} 单 · 快照 ${st.snapshots} 份</small></div>
     </div>
     <div class="panel mt16">
-      <div class="panel-head" style="margin-bottom:10px"><h3>存储与待办</h3><span class="sub">原子写入 + 每日快照保留 7 份</span></div>
+      <div class="panel-head" style="margin-bottom:10px"><h3>存储与待办</h3><span class="sub">原子写入 + 每日快照保留 14 份 + 损坏自动降级恢复</span></div>
       <div class="stat-strip">
         <span>写盘成功 <b class="good">${st.saveCount || 0}</b> 次</span>
         <span>写盘失败 <b class="${st.saveFails ? 'warn' : ''}">${st.saveFails || 0}</b> 次</span>
+        <span>连续失败 <b class="${st.saveStreak ? 'warn' : ''}">${st.saveStreak || 0}</b> 次</span>
         <span>最近写盘 <b>${st.lastSaveAt ? new Date(st.lastSaveAt).toLocaleTimeString('zh-CN', { hour12: false }) : '-'}</b></span>
         <span>最近快照 <b>${st.lastSnapshot || '暂无'}</b></span>
+        ${st.disk ? `<span>磁盘剩余 <b class="${st.disk.freeMB < 200 ? 'warn' : 'good'}">${st.disk.freeMB} MB</b> / ${st.disk.totalMB} MB</span>` : ''}
       </div>
+      ${st.lastSaveError ? `<div class="db-warn" style="margin-top:10px">最近一次写盘错误：${esc(st.lastSaveError)}</div>` : ''}
+      ${(st.bootWarnings || []).length ? `<div class="db-warn" style="margin-top:10px">本次启动告警：${st.bootWarnings.map(esc).join('；')}</div>` : ''}
       <div class="stat-strip" style="margin-top:10px">
         <span>待审首营 <b class="${d.todo.pendingQual ? 'warn' : ''}">${d.todo.pendingQual}</b></span>
         <span>待审退货 <b class="${d.todo.pendingReturn ? 'warn' : ''}">${d.todo.pendingReturn}</b></span>

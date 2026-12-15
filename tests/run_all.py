@@ -30,6 +30,7 @@ SUITES = [
     ('test_expiry_watch.py', 18100, DEMO),
     ('test_shift.py', 18101, DEMO),
     ('test_delivery_smart.py', 18102, DEMO),
+    ('test_storage.py', 18115, DEMO),
 ]
 
 

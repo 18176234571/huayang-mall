@@ -265,12 +265,53 @@ function seedDB() {
   };
 }
 
+/* 启动期的数据健康告警，健康检查与后台监控都能看到 */
+const BOOT_WARN = [];
+function readDbFile(file) {
+  try {
+    if (!fs.existsSync(file)) return null;
+    const o = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!o || typeof o !== 'object' || !Array.isArray(o.users) || !Array.isArray(o.products)) return null;
+    return o;
+  } catch (e) { return null; }
+}
 function loadDB() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  const direct = readDbFile(DB_FILE);
+  if (direct) return direct;
+  /* 主库缺失 / 损坏：绝不直接拿种子覆盖，先留证据，再按 .bak → 最近快照 逐级兜底 */
   if (fs.existsSync(DB_FILE)) {
-    try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
-    catch (e) { console.error('[db] 解析失败，使用种子数据：', e.message); }
+    const bad = DB_FILE + '.corrupt-' + new Date().toISOString().replace(/[:.]/g, '').slice(0, 15);
+    try {
+      fs.copyFileSync(DB_FILE, bad);
+      console.error('[db] 主库无法解析，原文件已另存：', bad);
+      BOOT_WARN.push('主库文件损坏，已另存 ' + path.basename(bad));
+    } catch (e) { console.error('[db] 另存损坏文件失败：', e.message); }
   }
+  const bak = readDbFile(DB_FILE + '.bak');
+  if (bak) {
+    console.error('[db] 已从 .bak 恢复');
+    BOOT_WARN.push('主库不可用，已从 .bak 备份恢复');
+    try { fs.writeFileSync(DB_FILE, JSON.stringify(bak, null, 2), 'utf8'); } catch (e) { /* 忽略 */ }
+    return bak;
+  }
+  try {
+    const dir = path.join(DATA_DIR, 'snapshots');
+    if (fs.existsSync(dir)) {
+      const files = fs.readdirSync(dir).filter(f => /^db-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort().reverse();
+      for (const f of files) {
+        const o = readDbFile(path.join(dir, f));
+        if (o) {
+          console.error('[db] 已从快照恢复：', f);
+          BOOT_WARN.push('主库与 .bak 均不可用，已从快照 ' + f + ' 恢复');
+          try { fs.writeFileSync(DB_FILE, JSON.stringify(o, null, 2), 'utf8'); } catch (e) { /* 忽略 */ }
+          return o;
+        }
+      }
+    }
+  } catch (e) { /* 忽略 */ }
+  console.error('[db] 没有任何可用数据，使用初始种子启动');
+  BOOT_WARN.push('未找到任何可用数据，已用初始种子启动；如有数据请用 .corrupt 或快照恢复');
   const seed = seedDB();
   fs.writeFileSync(DB_FILE, JSON.stringify(seed, null, 2), 'utf8');
   return seed;
@@ -280,22 +321,29 @@ function loadDB() {
  * 同时保留 .bak 与每日快照，写失败计数进监控。
  */
 const SAVE_TMP = DB_FILE + '.tmp';
-let saveCount = 0, saveFails = 0, lastSaveAt = null, lastSaveError = '';
+let saveCount = 0, saveFails = 0, lastSaveAt = null, lastSaveError = '', saveStreak = 0;
 function save() {
   try {
     const text = JSON.stringify(db, null, 2);
     fs.writeFileSync(SAVE_TMP, text, 'utf8');
     fs.renameSync(SAVE_TMP, DB_FILE);
     saveCount += 1;
+    saveStreak = 0;
     lastSaveAt = new Date().toISOString();
     if (saveCount % 50 === 0) rotateSnapshots();
   } catch (e) {
     saveFails += 1;
+    saveStreak += 1;
     lastSaveError = e.message;
     console.error('[db] 保存失败：', e.message);
+    /* 主路径写不进去（磁盘满 / 卷只读）时，立刻尝试写一份兜底文件，别让这次改动只留在内存里 */
+    try {
+      fs.writeFileSync(path.join(DATA_DIR, 'db.failsafe.json'), JSON.stringify(db), 'utf8');
+      lastSaveError += '（已写入 db.failsafe.json 兜底）';
+    } catch (e2) { lastSaveError += '（兜底文件也写失败：' + e2.message + '）'; }
   }
 }
-/* 每天留一份快照，最多 7 份；只在 /data 有空间时用 */
+/* 每天留一份快照，保留 14 份；启动后当天补一份，保证新部署也有可回滚的当天数据 */
 function rotateSnapshots() {
   try {
     const dir = path.join(DATA_DIR, 'snapshots');
@@ -304,14 +352,18 @@ function rotateSnapshots() {
     const target = path.join(dir, 'db-' + today + '.json');
     if (!fs.existsSync(target)) fs.copyFileSync(DB_FILE, target);
     const files = fs.readdirSync(dir).filter(f => /^db-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
-    while (files.length > 7) {
+    while (files.length > 14) {
       const old = files.shift();
       try { fs.unlinkSync(path.join(dir, old)); } catch (e) { /* 忽略 */ }
     }
+    /* 顺手更新一份 .bak：主库下次启动解析失败时优先用它 */
+    try { fs.copyFileSync(DB_FILE, DB_FILE + '.bak'); } catch (e) { /* 忽略 */ }
   } catch (e) { console.error('[db] 快照失败：', e.message); }
 }
 
 const db = loadDB();
+/* 启动即补一份当天快照，新部署/换卷当天就有可回滚的数据 */
+try { rotateSnapshots(); } catch (e) { console.error('[db] 启动快照失败：', e.message); }
 db.visits = Array.isArray(db.visits) ? db.visits : [];
 db.seq = db.seq || { order: db.orders.length + 1 };
 db.seq.sales = Number(db.seq.sales || 0);
@@ -1093,7 +1145,26 @@ route('POST', '/api/admin/restore', async (req, res) => {
     fail(res, '恢复失败：' + e.message, 500);
   }
 });
-route('GET', '/api/health', (req, res) => ok(res, { service: 'huayang-mall', time: new Date().toISOString(), dataDir: DATA_DIR, uploadDir: UPLOAD_DIR }));
+/* 数据目录剩余空间：磁盘写满时 save 会失败，提前在监控里看得到 */
+function diskInfo() {
+  try {
+    if (typeof fs.statfsSync === 'function') {
+      const s = fs.statfsSync(DATA_DIR);
+      return {
+        freeMB: Math.round((s.bavail * s.bsize) / 1048576),
+        totalMB: Math.round((s.blocks * s.bsize) / 1048576)
+      };
+    }
+  } catch (e) { /* 忽略 */ }
+  return null;
+}
+route('GET', '/api/health', (req, res) => ok(res, {
+  service: 'huayang-mall', time: new Date().toISOString(), dataDir: DATA_DIR, uploadDir: UPLOAD_DIR,
+  storage: Object.assign({
+    saveCount, saveFails, saveStreak, lastSaveAt, lastSaveError
+  }, diskInfo() || {}),
+  bootWarnings: BOOT_WARN.slice(0, 5)
+}));
 
 /* 首页热销：有成交的按销量排，没有成交历史时按分类轮流补位，
    避免真实品种表导入后整屏都是同一个品类（例如全是氯化钠注射液） */
@@ -5325,7 +5396,10 @@ require('./server-ext')({
   round, tierOf, promo, addPoints, addFund, afterOrderPaid,
   recalcSpecStock, recalcProductStock, restoreBatches, batchRow, findBatchById,
   METRICS, trackError, logLine, DATA_DIR, DB_FILE,
-  saveStats: () => ({ saveCount, saveFails, lastSaveAt, lastSaveError })
+  saveStats: () => ({
+    saveCount, saveFails, saveStreak, lastSaveAt, lastSaveError,
+    bootWarnings: BOOT_WARN.slice(0, 5), disk: diskInfo()
+  })
 });
 
 /* 运营升级模块：常购复购、账期风控、资质到期、采购补货、竞品价库 */
