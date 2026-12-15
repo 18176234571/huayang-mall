@@ -1663,7 +1663,7 @@ const ORDER_TABS = [['all', '全部'], ['pending', '待付款'], ['paid', '待�
   ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'],
   ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']];
 const MEMBER_TABS = [['list', '客户列表'], ['replenish', '补货提醒'], ['credit', '账期风控'], ['quals', '首营审核']];
-const DISPATCH_TABS = [['board', '今日调度'], ['plan', '排班'], ['drivers', '司机管理']];
+const DISPATCH_TABS = [['board', '今日调度'], ['plan', '排班'], ['lines', '市区线路'], ['drivers', '司机管理']];
 const MK_TABS = [['coupons', '优惠券'], ['rebate', '返货款金'], ['gifts', '满额赠品'], ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['tiers', '客户等级价'], ['cash', '现结与复购'], ['compete', '竞品价库'], ['freight', '包邮与运费']];
 const mkPct = x => (Number(x || 0) * 100).toFixed(1).replace(/\.0$/, '') + '%';
 
@@ -2852,6 +2852,7 @@ async function renderDispatch(page) {
   const tab = S.tab.dispatch || 'board';
   if (tab === 'drivers') return renderDrivers(page);
   if (tab === 'plan') return renderPlan(page);
+  if (tab === 'lines') return renderLines(page);
   const day = S.cache.dDay || todayStr();
   const qs = new URLSearchParams({ date: day });
   if (S.cache.dDriver) qs.set('driverId', S.cache.dDriver);
@@ -3129,6 +3130,8 @@ async function renderPlan(page) {
       <input type="date" value="${from}" style="width:158px" onchange="planFromChange(this.value)">
       <button class="btn btn-sm btn-ghost" onclick="planWeek(7)">下一周 →</button>
       <button class="btn btn-sm btn-ghost" onclick="planToday()">回到本周</button>
+      <button class="btn btn-sm btn-primary" onclick="openBulkPlan()">批量排班</button>
+      <button class="btn btn-sm btn-ghost" onclick="openHandover()">临时调岗</button>
       <span class="grow"></span>
       <span class="muted" style="font-size:12.5px">点格子改班次，休息日会拦截派单</span>
     </div>
@@ -3181,6 +3184,143 @@ window.saveShift = async (driverId, date) => {
     await api('/api/admin/schedules', { method: 'POST', body: { driverId, date, shift: el.value, note: ($('#scNote') || {}).value || '' } });
     closeModal(); toast(el.value ? '排班已保存' : '已清除排班'); renderPage();
   } catch (e) { toast(e.message); }
+};
+
+/* ---- 批量排班 / 临时调岗 ---- */
+const SHIFT_OPTS = [['', '不动'], ['full', '全天'], ['am', '上午班'], ['pm', '下午班'], ['off', '休息']];
+window.openBulkPlan = () => {
+  const d = S.cache.planData || { drivers: [] };
+  if (!(d.drivers || []).length) return toast('还没有司机，先到「司机管理」新增');
+  const week = [['1', '周一'], ['2', '周二'], ['3', '周三'], ['4', '周四'], ['5', '周五'], ['6', '周六'], ['7', '周日']];
+  openModal(`<h3>批量排班</h3>
+    <p class="muted" style="margin-bottom:10px">按周模板向下套用；留「不动」的星期保持原样，已排的格子会被覆盖。</p>
+    <div class="field"><label>司机（可多选）</label>
+      <div id="bpDrivers" style="display:flex;flex-wrap:wrap;gap:6px 14px">
+        ${d.drivers.map(x => `<label style="font-size:13px"><input type="checkbox" value="${x.id}" checked> ${esc(x.name)}</label>`).join('')}
+      </div>
+    </div>
+    <div class="field"><label>起始日期</label><input id="bpStart" type="date" value="${S.cache.pFrom || todayStr()}"></div>
+    <div class="field"><label>套用周数</label>
+      <select id="bpWeeks">${[1, 2, 3, 4, 6, 8].map(n => `<option value="${n}">${n} 周</option>`).join('')}</select>
+    </div>
+    <div class="field"><label>每周班次</label><div id="bpPattern">
+      ${week.map(w => `<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+        <b style="width:40px;font-size:13px">${w[1]}</b>
+        <select id="bpD${w[0]}" style="flex:1">${SHIFT_OPTS.map(o => `<option value="${o[0]}"${w[0] !== '7' && o[0] === 'full' ? ' selected' : ''}>${o[1]}</option>`).join('')}</select>
+      </div>`).join('')}
+    </div></div>
+    <div class="field"><label>备注（选填，写入每个格子）</label><input id="bpNote" maxlength="50" placeholder="如「夏季 8:30 出车」"></div>
+    <button class="btn btn-primary" style="width:100%" onclick="submitBulkPlan()">下发排班</button>`);
+};
+window.submitBulkPlan = async () => {
+  const driverIds = Array.from(document.querySelectorAll('#bpDrivers input:checked')).map(x => x.value);
+  if (!driverIds.length) return toast('请选择司机');
+  const pattern = {};
+  ['1', '2', '3', '4', '5', '6', '7'].forEach(k => {
+    const v = ($('#bpD' + k) || {}).value || '';
+    if (v) pattern[k] = v;
+  });
+  if (!Object.keys(pattern).length) return toast('至少给一天选班次');
+  try {
+    const r = await api('/api/admin/schedules/bulk', {
+      method: 'POST',
+      body: {
+        driverIds, startDate: ($('#bpStart') || {}).value || todayStr(),
+        weeks: Number(($('#bpWeeks') || {}).value || 1), pattern,
+        note: ($('#bpNote') || {}).value || '', overwrite: true
+      }
+    });
+    closeModal(); toast(`已写入 ${r.written} 条排班`); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.openHandover = () => {
+  const d = S.cache.planData || { drivers: [] };
+  const ds = d.drivers || [];
+  if (ds.length < 2) return toast('至少需要两名司机才能调岗');
+  const opt = () => ds.map(x => `<option value="${x.id}">${esc(x.name)}${x.driverCode ? ' · ' + esc(x.driverCode) : ''}</option>`).join('');
+  openModal(`<h3>临时调岗 / 替班</h3>
+    <p class="muted" style="margin-bottom:10px">调出司机当天置为休息，接手司机自动设为全天；可把今天的在途订单一起转过去。</p>
+    <div class="field"><label>日期</label><input id="hoDate" type="date" value="${todayStr()}"></div>
+    <div class="field"><label>调出司机（请假 / 休息）</label><select id="hoFrom">${opt()}</select></div>
+    <div class="field"><label>接手司机</label><select id="hoTo">${opt()}</select></div>
+    <label style="font-size:13px;display:block;margin:6px 0 14px"><input type="checkbox" id="hoMove" checked> 转移今天的在途订单（已派单未签收）</label>
+    <button class="btn btn-primary" style="width:100%" onclick="submitHandover()">确认调岗</button>`);
+};
+window.submitHandover = async () => {
+  const fromDriverId = ($('#hoFrom') || {}).value;
+  const toDriverId = ($('#hoTo') || {}).value;
+  if (fromDriverId === toDriverId) return toast('调出与接手不能是同一人');
+  try {
+    const r = await api('/api/admin/schedules/handover', {
+      method: 'POST',
+      body: { date: ($('#hoDate') || {}).value || todayStr(), fromDriverId, toDriverId, moveOrders: !!($('#hoMove') || {}).checked }
+    });
+    closeModal(); toast(r.moved ? `已调岗并转单 ${r.moved} 笔` : '已调整当天班次'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+/* ---- 湛江市区线路 ---- */
+async function renderLines(page) {
+  const d = await api('/api/admin/lines');
+  const list = d.list || [];
+  page.innerHTML = setTabs('dispatch', DISPATCH_TABS, 'lines') + `
+    <div class="toolbar">
+      <button class="btn btn-sm btn-primary" onclick="openLineEdit()">新增线路</button>
+      <span class="grow"></span>
+      <span class="muted" style="font-size:12.5px">按收货地址里的区县关键词自动归属，派单时自动带上线路</span>
+    </div>
+    <div class="panel" style="padding:14px">
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px">
+        ${list.map(l => `<div style="border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;background:#fff">
+          <div style="height:5px;background:${l.color}"></div>
+          <div style="padding:10px 12px">
+            <div style="display:flex;align-items:center;gap:8px">
+              <b style="font-size:14px">${esc(l.name)}</b>
+              ${l.active ? '' : '<span class="tag" style="font-size:11px">已停用</span>'}
+              <span class="grow"></span>
+              <a href="javascript:void 0" onclick="openLineEdit('${l.id}')" style="font-size:12.5px">编辑</a>
+            </div>
+            <div class="muted" style="font-size:12.5px;margin-top:6px">片区：${l.areas.map(a => esc(a)).join(' / ') || '—'}</div>
+            <div class="muted" style="font-size:12.5px;margin-top:2px">司机：${l.driverName ? esc(l.driverName) + (l.driverOnDuty ? '（在岗）' : '（今日休息）') : '未指定'}</div>
+            <div style="font-size:12.5px;margin-top:2px">今日 ${l.todayOrders} 单${l.note ? ' · ' + esc(l.note) : ''}</div>
+          </div>
+        </div>`).join('') || '<div class="empty">还没有线路</div>'}
+      </div>
+    </div>
+    <p class="muted" style="font-size:12.5px;margin-top:12px">市区（赤坎 / 霞山 / 坡头 / 麻章）默认按当日达派；县域干线可自行改司机与备注。派单时若未指定线路，系统按收货地址自动匹配。</p>`;
+  S.cache.linesData = d;
+}
+window.openLineEdit = id => {
+  const d = S.cache.linesData || { list: [], drivers: [] };
+  const l = (d.list || []).find(x => x.id === id) || null;
+  const opt = sel => '<option value="">未指定</option>' + (d.drivers || []).map(x => `<option value="${x.id}"${x.id === sel ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+  openModal(`<h3>${l ? '编辑线路' : '新增线路'}</h3>
+    <div class="field"><label>线路名称</label><input id="lnName" maxlength="12" value="${esc(l ? l.name : '')}" placeholder="如 赤坎线"></div>
+    <div class="field"><label>片区关键词（逗号分隔，按收货地址匹配）</label><input id="lnAreas" value="${esc(l ? l.areas.join('，') : '')}" placeholder="如 赤坎，南桥"></div>
+    <div class="field"><label>默认司机</label><select id="lnDriver">${opt(l ? l.driverId : '')}</select></div>
+    <div class="field"><label>颜色</label><input id="lnColor" type="color" value="${l && l.color ? l.color : '#1E3A5F'}" style="width:64px;height:34px;padding:2px"></div>
+    <div class="field"><label>备注</label><input id="lnNote" maxlength="40" value="${esc(l ? l.note : '')}" placeholder="如 市区当日达"></div>
+    <label style="font-size:13px;display:block;margin:6px 0 14px"><input type="checkbox" id="lnActive" ${!l || l.active ? 'checked' : ''}> 启用该线路</label>
+    <div style="display:flex;gap:8px">
+      ${l ? `<button class="btn btn-ghost" style="flex:0 0 auto" onclick="deleteLine('${l.id}')">删除</button>` : ''}
+      <button class="btn btn-primary" style="flex:1" onclick="saveLine('${l ? l.id : ''}')">保存</button>
+    </div>`);
+};
+window.saveLine = async id => {
+  const body = {
+    name: ($('#lnName') || {}).value || '', areas: ($('#lnAreas') || {}).value || '',
+    driverId: ($('#lnDriver') || {}).value || '', color: ($('#lnColor') || {}).value || '#1E3A5F',
+    note: ($('#lnNote') || {}).value || '', active: !!($('#lnActive') || {}).checked
+  };
+  try {
+    await api(id ? '/api/admin/lines/' + id : '/api/admin/lines', { method: id ? 'PUT' : 'POST', body });
+    closeModal(); toast('线路已保存'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.deleteLine = async id => {
+  if (!confirm('删除该线路？已派单记录不受影响。')) return;
+  try { await api('/api/admin/lines/' + id, { method: 'DELETE' }); closeModal(); toast('已删除'); renderPage(); }
+  catch (e) { toast(e.message); }
 };
 
 /* ---- 签收回单（A4 打印 / 另存 PDF） ---- */

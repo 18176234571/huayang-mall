@@ -28,6 +28,7 @@ SUITES = [
     ('test_biz.py', 18098, DEMO),
     ('test_grow.py', 18099, DEMO),
     ('test_expiry_watch.py', 18100, DEMO),
+    ('test_shift.py', 18101, DEMO),
 ]
 
 

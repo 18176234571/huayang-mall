@@ -319,6 +319,19 @@ db.seq.visit = Number(db.seq.visit || db.visits.length);
 db.losses = Array.isArray(db.losses) ? db.losses : [];
 db.photos = db.photos && typeof db.photos === 'object' ? db.photos : {};
 db.schedules = Array.isArray(db.schedules) ? db.schedules : [];
+/* 湛江市区固定线路：老库首次启动时预置，可在后台「市区线路」里改名称 / 片区关键词 / 默认司机 */
+if (!Array.isArray(db.lines)) {
+  db.lines = [
+    ['赤坎线', ['赤坎']], ['霞山线', ['霞山', '开发区', '东海岛']], ['坡头线', ['坡头']],
+    ['麻章线', ['麻章']], ['遂溪线', ['遂溪']], ['廉江线', ['廉江']],
+    ['雷州线', ['雷州']], ['吴川线', ['吴川']], ['徐闻线', ['徐闻']]
+  ].map((x, i) => ({
+    id: 'ln' + (i + 1), name: x[0], areas: x[1], driverId: '',
+    color: ['#1E3A5F', '#2C5282', '#0F766E', '#7C2D12', '#4338CA', '#B45309', '#9D174D', '#334155', '#4D7C0F'][i % 9],
+    active: true, note: i < 4 ? '市区当日达' : '县域干线', createdAt: new Date().toISOString()
+  }));
+  save();
+}
 /* 老库升级：补齐主体信息，单据抬头统一用公司全称 */
 db.settings = db.settings || {};
 if (!db.settings.companyName) { db.settings.companyName = COMPANY_NAME; save(); }
@@ -453,7 +466,7 @@ const PATH_MENU = [
   [/^\/api\/admin\/(insight|logs|monitor|profit)/, 'dashboard'],
   [/^\/api\/admin\/(products|categories|upload)/, 'products'],
   [/^\/api\/admin\/(orders|statements|returns|invoices|reconcile|refunds)/, 'orders'],
-  [/^\/api\/admin\/(dispatch|drivers|schedules)/, 'dispatch'],
+  [/^\/api\/admin\/(dispatch|drivers|schedules|lines)/, 'dispatch'],
   [/^\/api\/admin\/(inventory|batches|losses|stocktakes|transfers)/, 'inventory'],
   [/^\/api\/admin\/(promotions|bundles|coupons|funds)/, 'marketing'],
   [/^\/api\/admin\/(users|qualifications)/, 'members'],
@@ -2886,6 +2899,192 @@ route('POST', '/api/admin/schedules', async (req, res) => {
   ok(res, { schedule: { driverId: driver.id, date, shift, text: SHIFT_TEXT[shift], note } });
 });
 
+/* 周模板批量排班：把一周 7 天的班次套用到 N 周（1=周一 … 7=周日，未填的星期不动） */
+route('POST', '/api/admin/schedules/bulk', async (req, res) => {
+  const me = adminGuard(req, res); if (!me) return;
+  const b = await readBody(req);
+  const ids = (Array.isArray(b.driverIds) ? b.driverIds : [b.driverId]).map(String).filter(Boolean);
+  const drivers = ids.map(id => driverById(id)).filter(Boolean);
+  if (!drivers.length) return fail(res, '请选择司机');
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(String(b.startDate || '')) ? String(b.startDate) : TZ.today();
+  const weeks = Math.min(8, Math.max(1, Number(b.weeks) || 1));
+  const days = weeks * 7;
+  const pattern = b.pattern && typeof b.pattern === 'object' ? b.pattern : {};
+  const note = String(b.note || '').slice(0, 50);
+  const overwrite = b.overwrite !== false;
+  const pushShift = (drv, date, shift, nt) => {
+    const idx = db.schedules.findIndex(s => s.driverId === drv.id && s.date === date);
+    if (idx >= 0) {
+      if (!overwrite && db.schedules[idx].shift !== shift) return false;
+      db.schedules[idx].shift = shift;
+      if (nt) db.schedules[idx].note = nt;
+      db.schedules[idx].updatedAt = new Date().toISOString();
+      return true;
+    }
+    db.schedules.push({
+      id: 'sc' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'),
+      driverId: drv.id, date, shift, note: nt, createdAt: new Date().toISOString()
+    });
+    return true;
+  };
+  let written = 0, skipped = 0;
+  for (let i = 0; i < days; i++) {
+    const date = TZ.addDaysYmd(start, i);
+    const dow = new Date(date + 'T00:00:00Z').getUTCDay();
+    const shift = String(pattern[String(dow === 0 ? 7 : dow)] || '');
+    if (!shift || !SHIFT_TEXT[shift]) continue;
+    for (const drv of drivers) {
+      if (pushShift(drv, date, shift, note)) written++;
+      else skipped++;
+    }
+  }
+  save();
+  audit(req, 'schedule.bulk', `${drivers.map(d => d.name).join('、')} 自 ${start} 起 ${days} 天，写入 ${written} 条`, me);
+  ok(res, { written, skipped, days, from: start, drivers: drivers.length });
+});
+
+/* 临时调岗 / 替班：把调出司机今天的在途订单转给接手司机，并同步当天班次 */
+route('POST', '/api/admin/schedules/handover', async (req, res) => {
+  const me = adminGuard(req, res); if (!me) return;
+  const b = await readBody(req);
+  const from = driverById(b.fromDriverId), to = driverById(b.toDriverId);
+  if (!from || !to) return fail(res, '请选择调出司机与接手司机');
+  if (from.id === to.id) return fail(res, '调出与接手不能是同一人');
+  if (to.active === false) return fail(res, '接手司机账号已停用');
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || '')) ? String(b.date) : TZ.today();
+  const moveOrders = b.moveOrders === true;
+  let moved = 0;
+  if (moveOrders) {
+    if (date !== TZ.today()) return fail(res, '只能把今天的在途订单转给接手司机', 400);
+    const list = db.orders.filter(o => o.delivery && o.delivery.driverId === from.id
+      && ['assigned', 'delivering', 'exception'].includes(deliveryStatus(o)));
+    for (const o of list) {
+      const keep = { lineId: o.delivery.lineId || '', lineName: o.delivery.lineName || '' };
+      assignOrderToDriver(o, to);
+      if (keep.lineId) { o.delivery.lineId = keep.lineId; o.delivery.lineName = keep.lineName; }
+      else { const ln = matchLine((o.address || {}).region); if (ln) { o.delivery.lineId = ln.id; o.delivery.lineName = ln.name; } }
+      o.timeline.push({ time: new Date().toISOString(), text: `临时调岗：由 ${from.name} 转给 ${to.name}（${date}）` });
+      moved++;
+    }
+  }
+  const setShift = (drv, shift, nt) => {
+    const idx = db.schedules.findIndex(s => s.driverId === drv.id && s.date === date);
+    if (idx >= 0) { db.schedules[idx].shift = shift; db.schedules[idx].note = nt; db.schedules[idx].updatedAt = new Date().toISOString(); }
+    else db.schedules.push({
+      id: 'sc' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'),
+      driverId: drv.id, date, shift, note: nt, createdAt: new Date().toISOString()
+    });
+  };
+  if (b.offFrom !== false) setShift(from, 'off', `临时调岗：${to.name} 接手`);
+  if (b.ensureTo !== false) setShift(to, 'full', `替班：接手 ${from.name} 当日线路`);
+  save();
+  audit(req, 'schedule.handover', `${date} ${from.name} → ${to.name}，转单 ${moved} 笔`, me);
+  ok(res, { moved, date, from: driverBrief(from), to: driverBrief(to) });
+});
+
+/* ---- 湛江市区线路主数据 ---- */
+function lineBrief(l) {
+  return l ? {
+    id: l.id, name: l.name, areas: l.areas || [], driverId: l.driverId || '',
+    color: l.color || '#1E3A5F', active: l.active !== false, note: l.note || ''
+  } : null;
+}
+function matchLine(region) {
+  const text = String(region || '');
+  if (!text) return null;
+  return (db.lines || []).find(l => l.active !== false &&
+    (l.areas || []).some(a => a && text.includes(a))) || null;
+}
+function lineOfOrder(o) {
+  if (o.delivery && o.delivery.lineId) return (db.lines || []).find(l => l.id === o.delivery.lineId) || null;
+  return matchLine((o.address || {}).region);
+}
+
+route('GET', '/api/admin/lines', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const drivers = db.users.filter(u => u.role === 'driver').map(driverBrief);
+  const today = TZ.today();
+  const rows = (db.lines || []).map(l => {
+    const drv = driverById(l.driverId);
+    const todayOrders = db.orders.filter(o => o.status !== 'cancelled' && o.delivery && o.delivery.driverId
+      && dayText(o.delivery.assignedAt || o.createdAt) === today
+      && (o.delivery.lineId === l.id || (!o.delivery.lineId && (matchLine((o.address || {}).region) || {}).id === l.id))).length;
+    return {
+      ...lineBrief(l), driverName: drv ? drv.name : '',
+      driverOnDuty: drv ? driverOnDuty(drv.id, today) : false, todayOrders
+    };
+  });
+  ok(res, { list: rows, drivers, today });
+});
+
+route('POST', '/api/admin/lines', async (req, res) => {
+  const me = adminGuard(req, res); if (!me) return;
+  const b = await readBody(req);
+  const name = String(b.name || '').trim();
+  if (!name) return fail(res, '请填写线路名称');
+  if (name.length > 12) return fail(res, '线路名称不能超过 12 字');
+  if ((db.lines || []).some(l => l.name === name)) return fail(res, '线路名称已存在');
+  const areas = (Array.isArray(b.areas) ? b.areas : String(b.areas || '').split(/[,，、\s]+/))
+    .map(x => String(x).trim()).filter(Boolean).slice(0, 8);
+  if (!areas.length) return fail(res, '请填写片区关键词，如「赤坎」');
+  const rec = {
+    id: 'ln' + Date.now().toString(36), name, areas, driverId: String(b.driverId || ''),
+    color: String(b.color || '#1E3A5F').slice(0, 16), active: b.active !== false,
+    note: String(b.note || '').slice(0, 40), createdAt: new Date().toISOString()
+  };
+  db.lines = db.lines || []; db.lines.push(rec); save();
+  audit(req, 'line.create', `${name}（${areas.join('/')}）`, me);
+  ok(res, { line: lineBrief(rec) });
+});
+
+route('PUT', '/api/admin/lines/:id', async (req, res, p) => {
+  const me = adminGuard(req, res); if (!me) return;
+  const l = (db.lines || []).find(x => x.id === p.id);
+  if (!l) return fail(res, '线路不存在', 404);
+  const b = await readBody(req);
+  if (b.name !== undefined) {
+    const n = String(b.name).trim();
+    if (!n) return fail(res, '请填写线路名称');
+    if ((db.lines || []).some(x => x.id !== l.id && x.name === n)) return fail(res, '线路名称已存在');
+    l.name = n.slice(0, 12);
+  }
+  if (b.areas !== undefined) {
+    const a = (Array.isArray(b.areas) ? b.areas : String(b.areas).split(/[,，、\s]+/))
+      .map(x => String(x).trim()).filter(Boolean).slice(0, 8);
+    if (!a.length) return fail(res, '片区关键词不能为空');
+    l.areas = a;
+  }
+  if (b.driverId !== undefined) l.driverId = String(b.driverId || '');
+  if (b.color !== undefined) l.color = String(b.color).slice(0, 16);
+  if (b.note !== undefined) l.note = String(b.note).slice(0, 40);
+  if (b.active !== undefined) l.active = b.active !== false;
+  l.updatedAt = new Date().toISOString(); save();
+  audit(req, 'line.update', l.name, me);
+  ok(res, { line: lineBrief(l) });
+});
+
+route('DELETE', '/api/admin/lines/:id', (req, res, p) => {
+  const me = adminGuard(req, res); if (!me) return;
+  const idx = (db.lines || []).findIndex(x => x.id === p.id);
+  if (idx < 0) return fail(res, '线路不存在', 404);
+  const name = db.lines[idx].name;
+  db.lines.splice(idx, 1); save();
+  audit(req, 'line.delete', name, me);
+  ok(res, { deleted: true });
+});
+
+/* 按收货地址试算归属线路与推荐司机 */
+route('GET', '/api/admin/lines/match', (req, res, p, query) => {
+  if (!adminGuard(req, res)) return;
+  const line = matchLine(query.region);
+  const drv = line ? driverById(line.driverId) : null;
+  const today = TZ.today();
+  ok(res, {
+    line: lineBrief(line), driver: drv ? driverBrief(drv) : null,
+    onDuty: drv ? driverOnDuty(drv.id, today) : false, today
+  });
+});
+
 /* ---- 线路规划：按收货片区聚类排站序 ---- */
 function areaOf(order) {
   const region = String((order.address || {}).region || '').trim();
@@ -2946,6 +3145,7 @@ function buildRoute(driverId, originOverride) {
     const geo = deliveryGeo(o);
     const addr = o.address || {};
     const cust = db.users.find(u => u.id === o.userId) || {};
+    const ln = lineOfOrder(o);
     let legM = null;
     if (geo) {
       mapped++;
@@ -2957,6 +3157,7 @@ function buildRoute(driverId, originOverride) {
       id: o.id, orderNo: o.orderNo, seq: o.delivery.seq || (i + 1), status: deliveryStatus(o),
       customer: addr.name || cust.name || '', company: cust.company || '',
       region: addr.region || '', detail: addr.detail || '', qty: orderPackQty(o),
+      lineName: ln ? ln.name : '', lineColor: ln ? ln.color : '',
       lat: geo ? Number(geo.lat.toFixed(5)) : null,
       lng: geo ? Number(geo.lng.toFixed(5)) : null,
       precision: geo ? geo.precision : 'none', geoLabel: geo ? (geo.label || '') : '',
@@ -2973,6 +3174,11 @@ function buildRoute(driverId, originOverride) {
     summary: {
       stops: stops.length, mapped, unmapped: stops.length - mapped,
       straightKm, roadKm, etaMin,
+      lines: (() => {
+        const m = {};
+        stops.forEach(s => { if (s.lineName) m[s.lineName] = (m[s.lineName] || 0) + 1; });
+        return Object.keys(m).map(k => ({ name: k, stops: m[k] }));
+      })(),
       factor: ROAD_FACTOR, speed: CITY_SPEED, perStopMin: STOP_MIN,
       legend: 'roadKm = 直线里程 × 1.35（未接路网 API 时的估算口径）'
     }
@@ -3239,7 +3445,10 @@ route('POST', '/api/admin/orders/:id/assign', async (req, res, p) => {
   if (order.status === 'pending') return fail(res, '未付款订单不能派单');
   if (order.status === 'cancelled') return fail(res, '已取消订单不能派单');
   assignOrderToDriver(order, driver);
-  save(); ok(res, { task: taskView(order, true) });
+  /* 线路归属：显式指定优先，否则按收货片区自动匹配（湛江市区固定线路） */
+  const line = (b.lineId && (db.lines || []).find(l => l.id === b.lineId)) || matchLine((order.address || {}).region);
+  if (line) { order.delivery.lineId = line.id; order.delivery.lineName = line.name; }
+  save(); ok(res, { task: taskView(order, true), line: lineBrief(line) });
 });
 
 route('POST', '/api/admin/dispatch/assign', async (req, res) => {
