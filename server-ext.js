@@ -483,6 +483,35 @@ module.exports = function install(ctx) {
   /* ================================================================
      4. 售后退货
      ================================================================ */
+  /* 已退数量（含在途，rejected 不计）：部分退货要按累计口径管控，避免重复申请超额退款 */
+  function returnedQty(orderId, productId, spec) {
+    return (db.returns || [])
+      .filter(r => r.orderId === orderId && r.status !== 'rejected')
+      .reduce((s, r) => s + (r.items || [])
+        .filter(i => i.productId === productId && i.spec === spec)
+        .reduce((a, i) => a + (Number(i.qty) || 0), 0), 0);
+  }
+  /* 在途退货金额：已提交未完成的退款单 */
+  function pendingReturnAmount(orderId) {
+    return round((db.returns || [])
+      .filter(r => r.orderId === orderId && r.kind !== 'exchange' && (r.status === 'pending' || r.status === 'approved'))
+      .reduce((s, r) => s + (Number(r.amount) || 0), 0));
+  }
+  /* 部分退货：按退货数量从原批次分配里顺序截取，绝不能整行复制（否则库存按整行回滚会虚增） */
+  function sliceAllocs(allocs, qty) {
+    let left = Number(qty) || 0;
+    const out = [];
+    for (const a of (allocs || [])) {
+      if (left <= 0) break;
+      const take = Math.min(Math.round(Number(a.qty) || 0), left);
+      if (take <= 0) continue;
+      out.push({ ...a, qty: take });
+      left -= take;
+    }
+    if (left > 0) out.push({ batchNo: '退货', expireDate: null, qty: left });
+    return out;
+  }
+
   function orderReturnable(order) {
     if (!order || order.status === 'cancelled' || order.status === 'pending') return '订单未生效';
     if (Number(order.returnedAmount || 0) >= Number(order.pay || 0)) return '该订单已全额退货';
@@ -514,10 +543,17 @@ module.exports = function install(ctx) {
       const qty = Math.round(Number(r.qty));
       if (!Number.isFinite(qty) || qty <= 0) return fail(res, '退货数量不正确', 400);
       if (qty > line.qty) return fail(res, `退货数量超过购买数量：${line.name}`, 400);
-      items.push({ productId: line.productId, name: line.name, spec: line.spec, price: line.price, qty, amount: round(line.price * qty), allocs: line.allocs || [] });
+      const already = returnedQty(order.id, line.productId, line.spec);
+      if (already + qty > line.qty) {
+        return fail(res, `退货数量超过可退数量：${line.name}（已退 ${already} 件，最多还能退 ${line.qty - already} 件）`, 400);
+      }
+      items.push({ productId: line.productId, name: line.name, spec: line.spec, price: line.price, qty, amount: round(line.price * qty), allocs: sliceAllocs(line.allocs, qty) });
     }
     if (!items.length) return fail(res, '请选择退货商品');
     const amount = round(items.reduce((s, i) => s + i.amount, 0));
+    /* 累计退款不得超过实付（已退 + 在途 + 本次） */
+    const cap = round(Number(order.pay || 0) - Number(order.returnedAmount || 0) - pendingReturnAmount(order.id));
+    if (amount > cap + 0.005) return fail(res, `退货金额超出可退余额（最多可退 ${Math.max(0, cap).toFixed(2)} 元）`, 400);
     const rec = {
       id: uid('r'), no: 'TH' + Date.now().toString().slice(-10), orderId: order.id, orderNo: order.orderNo,
       userId: u.id, userName: u.name, company: u.company || '', items, amount, reason,
@@ -618,6 +654,7 @@ module.exports = function install(ctx) {
     }
     if (order) {
       refund = await refundOrder(order, rec.amount, `退货 ${rec.no} 入库`, admin.name);
+      order.returnedAmount = round(Number(order.returnedAmount || 0) + Number(rec.amount || 0));
       order.timeline.push({ time: nowStr(), text: `退货 ${rec.no} 已收货入库，退款 ${rec.amount.toFixed(2)} 元` });
     }
     rec.status = 'done'; rec.refundStatus = refund ? refund.status : ''; rec.doneAt = nowStr(); rec.operator = admin.name;
