@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 BASE = (sys.argv[1] if len(sys.argv) > 1
@@ -57,14 +58,20 @@ ids = [x['id'] for x in drivers]
 # ---------------- 线路主数据
 s, d = call('GET', '/api/admin/lines', T)
 lines = d.get('list') or []
-chk('线路列表已预置', s == 200 and len(lines) >= 9, '%d 条' % len(lines))
-chk('含赤坎线', any(x['name'] == '赤坎线' for x in lines), [x['name'] for x in lines][:4])
-chk('含县域干线', any(x['name'] == '雷州线' for x in lines), '')
+names = [x['name'] for x in lines]
+COMPANY = ['赤坎线', '官渡线', '霞山线', '遂溪线', '雷州线', '徐闻线', '太平线', '茂名线', '廉江线', '坡头线']
+chk('线路已预置 10 条', s == 200 and len(lines) == 10, '、'.join(names))
+chk('公司线路齐全', all(n in names for n in COMPANY), '缺 ' + '、'.join([n for n in COMPANY if n not in names]))
 
-s, d = call('GET', '/api/admin/lines/match?region=%E5%B9%BF%E4%B8%9C%E7%9C%81%20%E6%B9%9B%E6%B1%9F%E5%B8%82%20%E8%B5%A4%E5%9D%8E%E5%8C%BA', T)
-chk('赤坎地址匹配赤坎线', s == 200 and (d.get('line') or {}).get('name') == '赤坎线', (d.get('line') or {}).get('name'))
-s, d = call('GET', '/api/admin/lines/match?region=%E5%B9%BF%E4%B8%9C%E7%9C%81%20%E6%B9%9B%E6%B1%9F%E5%B8%82%20%E9%9C%9E%E5%B1%B1%E5%8C%BA', T)
-chk('霞山地址匹配霞山线', (d.get('line') or {}).get('name') == '霞山线', (d.get('line') or {}).get('name'))
+for region, want in [('广东省 湛江市 赤坎区', '赤坎线'), ('广东省 湛江市 坡头区 官渡镇', '官渡线'),
+                     ('广东省 湛江市 霞山区', '霞山线'), ('广东省 湛江市 麻章区 太平镇', '太平线'),
+                     ('广东省 湛江市 麻章区', '太平线'), ('广东省 茂名市 茂南区', '茂名线'),
+                     ('广东省 湛江市 遂溪县', '遂溪线'), ('广东省 湛江市 雷州市', '雷州线'),
+                     ('广东省 湛江市 徐闻县', '徐闻线'), ('广东省 湛江市 廉江市', '廉江线'),
+                     ('广东省 湛江市 坡头区', '坡头线')]:
+    s, d = call('GET', '/api/admin/lines/match?region=' + urllib.parse.quote(region), T)
+    got = (d.get('line') or {}).get('name')
+    chk('地址匹配：' + want, got == want, '%s -> %s' % (region.split()[-1], got))
 
 s, d = call('POST', '/api/admin/lines', T, {'name': '测试线', 'areas': '赤坎，南桥', 'driverId': ids[-1], 'note': '单元测试'})
 chk('新增线路', s == 200, d.get('message', ''))
@@ -145,6 +152,11 @@ if oid and lk:
     chk('派单可指定线路', s == 200 and (d.get('line') or {}).get('name') == '赤坎线', (d.get('line') or {}).get('name'))
 else:
     chk('派单可指定线路', False, '缺少已付款订单或线路')
+
+other = [o for o in paid if o['id'] != oid]
+if other and lk:
+    s, d = call('POST', '/api/admin/dispatch/assign', T, {'orderIds': [other[0]['id']], 'driverId': ids[1], 'lineId': lk['id']})
+    chk('批量派单可指定线路', s == 200 and d.get('assigned') == 1, 'assigned=%s' % d.get('assigned'))
 
 # 司机端路线带线路名
 s, dl = call('POST', '/api/auth/login', body={'phone': drivers[1]['phone'], 'password': '123456'})

@@ -322,13 +322,20 @@ db.schedules = Array.isArray(db.schedules) ? db.schedules : [];
 /* 湛江市区固定线路：老库首次启动时预置，可在后台「市区线路」里改名称 / 片区关键词 / 默认司机 */
 if (!Array.isArray(db.lines)) {
   db.lines = [
-    ['赤坎线', ['赤坎']], ['霞山线', ['霞山', '开发区', '东海岛']], ['坡头线', ['坡头']],
-    ['麻章线', ['麻章']], ['遂溪线', ['遂溪']], ['廉江线', ['廉江']],
-    ['雷州线', ['雷州']], ['吴川线', ['吴川']], ['徐闻线', ['徐闻']]
+    ['赤坎线', ['赤坎'], '市区当日达'],
+    ['官渡线', ['官渡'], '市区当日达'],
+    ['霞山线', ['霞山', '开发区', '东海岛'], '市区当日达'],
+    ['遂溪线', ['遂溪'], '县域干线'],
+    ['雷州线', ['雷州'], '县域干线'],
+    ['徐闻线', ['徐闻'], '县域干线'],
+    ['太平线', ['太平', '麻章'], '市区当日达'],
+    ['茂名线', ['茂名', '吴川'], '跨市干线'],
+    ['廉江线', ['廉江'], '县域干线'],
+    ['坡头线', ['坡头'], '市区当日达']
   ].map((x, i) => ({
     id: 'ln' + (i + 1), name: x[0], areas: x[1], driverId: '',
-    color: ['#1E3A5F', '#2C5282', '#0F766E', '#7C2D12', '#4338CA', '#B45309', '#9D174D', '#334155', '#4D7C0F'][i % 9],
-    active: true, note: i < 4 ? '市区当日达' : '县域干线', createdAt: new Date().toISOString()
+    color: ['#1E3A5F', '#2C5282', '#0F766E', '#7C2D12', '#4338CA', '#B45309', '#9D174D', '#334155', '#4D7C0F', '#0E7490'][i % 10],
+    active: true, note: x[2], createdAt: new Date().toISOString()
   }));
   save();
 }
@@ -3460,6 +3467,7 @@ route('POST', '/api/admin/dispatch/assign', async (req, res) => {
   if (!driverOnDuty(driver.id, dayText(Date.now()))) return fail(res, '该司机今日排班为休息，先改排班再派单');
   const ids = Array.isArray(b.orderIds) ? b.orderIds.map(Number) : [];
   if (!ids.length) return fail(res, '请选择要派单的订单');
+  const batchLine = b.lineId ? (db.lines || []).find(l => l.id === b.lineId) : null;
   let count = 0;
   const skipped = [];
   ids.forEach(id => {
@@ -3469,9 +3477,11 @@ route('POST', '/api/admin/dispatch/assign', async (req, res) => {
       skipped.push({ id, orderNo: order.orderNo, reason: '订单状态不可派单' }); return;
     }
     assignOrderToDriver(order, driver);
+    const ln = batchLine || matchLine((order.address || {}).region);
+    if (ln) { order.delivery.lineId = ln.id; order.delivery.lineName = ln.name; }
     count++;
   });
-  save(); ok(res, { assigned: count, skipped });
+  save(); ok(res, { assigned: count, skipped, line: lineBrief(batchLine) });
 });
 
 route('GET', '/api/admin/dispatch', (req, res, p, query) => {

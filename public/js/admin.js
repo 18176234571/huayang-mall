@@ -2933,6 +2933,8 @@ window.openAssign = async ids => {
   const picks = orderIds.map(x => cache.find(o => o.id === x)).filter(Boolean);
   const d = await api('/api/admin/drivers');
   const active = d.list.filter(x => x.active);
+  let lines = [];
+  try { lines = (await api('/api/admin/lines')).list || []; } catch (e) { }
   if (!active.length) return openModal(`<h3>派单</h3><p class="muted">还没有可用的司机账号，请先到「司机管理」新增。</p>
     <button class="btn btn-primary" onclick="closeModal();go('dispatch');S.tab.dispatch='drivers';renderPage()">去新增司机</button>`);
   openModal(`<h3>派单给司机</h3>
@@ -2943,16 +2945,21 @@ window.openAssign = async ids => {
         <div><b>${esc(x.name)}</b> <small class="muted">${esc(x.driverCode || '')}</small><br>
         <small class="muted">${esc(x.vehicle || '未登记车辆')} · 手上 ${x.pending} 单</small></div></label>`).join('')}
     </div>
+    ${lines.length ? `<div class="field" style="margin-top:14px"><label>线路（不选则按收货地址自动匹配）</label>
+      <select id="dpLine"><option value="">自动按地址匹配</option>
+        ${lines.filter(l => l.active).map(l => `<option value="${l.id}">${esc(l.name)}${l.driverName ? ' · ' + esc(l.driverName) : ''}</option>`).join('')}
+      </select></div>` : ''}
     <button class="btn btn-primary" style="width:100%;margin-top:14px" onclick='doAssign(${JSON.stringify(orderIds)})'>确认派单</button>`);
 };
 window.doAssign = async orderIds => {
   const el = document.querySelector('#driverPick input[name="dpDriver"]:checked');
   if (!el) return toast('请选择司机');
   const driverId = el.value;
+  const lineId = ($('#dpLine') || {}).value || '';
   try {
-    if (orderIds.length === 1) await api('/api/admin/orders/' + orderIds[0] + '/assign', { method: 'POST', body: { driverId } });
+    if (orderIds.length === 1) await api('/api/admin/orders/' + orderIds[0] + '/assign', { method: 'POST', body: { driverId, lineId } });
     else {
-      const r = await api('/api/admin/dispatch/assign', { method: 'POST', body: { orderIds, driverId } });
+      const r = await api('/api/admin/dispatch/assign', { method: 'POST', body: { orderIds, driverId, lineId } });
       if (r.skipped && r.skipped.length) toast(`已派 ${r.assigned} 单，${r.skipped.length} 单状态不符已跳过`);
     }
     S.cache.dSel = [];
@@ -3287,7 +3294,7 @@ async function renderLines(page) {
         </div>`).join('') || '<div class="empty">还没有线路</div>'}
       </div>
     </div>
-    <p class="muted" style="font-size:12.5px;margin-top:12px">市区（赤坎 / 霞山 / 坡头 / 麻章）默认按当日达派；县域干线可自行改司机与备注。派单时若未指定线路，系统按收货地址自动匹配。</p>`;
+    <p class="muted" style="font-size:12.5px;margin-top:12px">片区关键词按收货地址模糊匹配，命中顺序＝列表顺序（如「官渡」要排在「坡头」前面）。派单时可手动指定线路，不指定则自动匹配。</p>`;
   S.cache.linesData = d;
 }
 window.openLineEdit = id => {
