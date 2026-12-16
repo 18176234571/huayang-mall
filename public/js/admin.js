@@ -1849,12 +1849,14 @@ const ORDER_TABS = [['all', '全部'], ['pending', '待付款'], ['paid', '待�
   ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']];
 const MEMBER_TABS = [['list', '客户列表'], ['replenish', '补货提醒'], ['credit', '账期风控'], ['quals', '首营审核'], ['tickets', '客服工单'], ['referral', '老带新']];
 const DISPATCH_TABS = [['board', '今日调度'], ['plan', '排班'], ['lines', '市区线路'], ['drivers', '司机管理'], ['live', '实时位置']];
-const MK_TABS = [['coupons', '优惠券'], ['rebate', '返货款金'], ['gifts', '满额赠品'], ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['tiers', '客户等级价'], ['cash', '现结与复购'], ['compete', '竞品价库'], ['freight', '包邮与运费'], ['broadcast', '群发消息']];
+const MK_TABS = [['coupons', '优惠券'], ['flash', '限时秒杀'], ['promo', '会员日'], ['rebate', '返货款金'], ['gifts', '满额赠品'], ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['tiers', '客户等级价'], ['cash', '现结与复购'], ['compete', '竞品价库'], ['freight', '包邮与运费'], ['broadcast', '群发消息']];
 const mkPct = x => (Number(x || 0) * 100).toFixed(1).replace(/\.0$/, '') + '%';
 
 async function renderMarketing(page) {
   const tab = S.tab.marketing || 'coupons';
   const tabs = setTabs('marketing', MK_TABS, tab);
+  if (tab === 'flash') return renderFlashAdmin(page, tabs);
+  if (tab === 'promo') return renderPromoDays(page, tabs);
   if (tab === 'broadcast') return renderBroadcast(page);
   if (tab === 'compete') {
     const kw = S.cache.cpKeyword || '';
@@ -2798,7 +2800,7 @@ function bnLink(b) {
 function bnLoad(list) {
   S.cache.bn = (list || []).map(b => {
     const p = bnParse(b.link);
-    return { id: b.id, title: b.title || '', sub: b.sub || '', img: b.img || '', cta: b.cta || '立即选购', linkType: p.type, linkValue: p.value };
+    return { id: b.id, title: b.title || '', sub: b.sub || '', img: b.img || '', cta: b.cta || '立即选购', linkType: p.type, linkValue: p.value, start: b.start || '', end: b.end || '' };
   });
   if (!S.cache.bn.length) S.cache.bn = [{ id: 'b1', title: '', sub: '', img: '/images/banner1.jpg', cta: '立即选购', linkType: 'list', linkValue: '' }];
   renderBanners();
@@ -2838,6 +2840,10 @@ function renderBanners() {
             <select onchange="bnType(${i},this.value)">${BN_TYPES.map(([v, t]) => `<option value="${v}"${v === b.linkType ? ' selected' : ''}>${t}</option>`).join('')}</select>
           </div>
           <div class="field"><label>目标页面</label>${bnTargetHtml(b, i)}</div>
+        </div>
+        <div class="bn-grid2">
+          <div class="field"><label>定时上线（留空=常驻）</label><input type="date" value="${esc(b.start || '')}" onchange="bnSet(${i},'start',this.value)"></div>
+          <div class="field"><label>定时下线</label><input type="date" value="${esc(b.end || '')}" onchange="bnSet(${i},'end',this.value)"></div>
         </div>
         <div class="bn-foot">
           <span class="bn-link">实际跳转：<b data-bn-link="${i}">${link || '不跳转'}</b></span>
@@ -2904,10 +2910,10 @@ window.saveBanners = async () => {
       const link = bnLink(b);
       if (!String(b.title || '').trim()) throw new Error(`第 ${i + 1} 张缺少标题`);
       if (link && !/^(?:#\/|https?:\/\/)/.test(link)) throw new Error(`第 ${i + 1} 张跳转地址需以 #/ 或 http(s):// 开头`);
-      return { id: b.id || 'b' + (i + 1), title: b.title.trim(), sub: (b.sub || '').trim(), img: b.img, link, cta: (b.cta || '').trim() || '立即选购' };
+      return { id: b.id || 'b' + (i + 1), title: b.title.trim(), sub: (b.sub || '').trim(), img: b.img, link, cta: (b.cta || '').trim() || '立即选购', start: b.start || '', end: b.end || '' };
     });
     const r = await api('/api/admin/settings', { method: 'PUT', body: { settings: {}, banners: list } });
-    S.cache.bn = (r.banners || list).map(b => { const p = bnParse(b.link); return { id: b.id, title: b.title, sub: b.sub, img: b.img, cta: b.cta, linkType: p.type, linkValue: p.value }; });
+    S.cache.bn = (r.banners || list).map(b => { const p = bnParse(b.link); return { id: b.id, title: b.title, sub: b.sub, img: b.img, cta: b.cta, linkType: p.type, linkValue: p.value, start: b.start || '', end: b.end || '' }; });
     renderBanners();
     toast('轮播已保存，前台首页立即生效');
   } catch (e) { toast(e.message); }
@@ -4923,12 +4929,13 @@ window.sendBroadcast = async function () {
 
 /* ================= v7：运营中心（客户分层 / 流失唤醒 / 动销 / 日报 / 动作清单） ================= */
 
-const OPS_TABS = [['today', '今日动作'], ['seg', '客户分层'], ['slow', '动销看板'], ['daily', '运营日报'], ['demand', '求购登记']];
+const OPS_TABS = [['today', '今日动作'], ['seg', '客户分层'], ['slow', '动销看板'], ['priceband', '价格带'], ['daily', '运营日报'], ['demand', '求购登记']];
 
 async function renderOps(page) {
   const tab = S.tab.ops || 'today';
   if (tab === 'seg') return renderOpsSeg(page);
   if (tab === 'slow') return renderOpsSlow(page);
+  if (tab === 'priceband') return renderOpsPriceBand(page);
   if (tab === 'daily') return renderOpsDaily(page);
   if (tab === 'demand') return renderOpsDemand(page);
   return renderOpsToday(page);
@@ -4959,7 +4966,8 @@ async function renderOpsToday(page) {
   </div>
 
   <div class="panel">
-    <div class="panel-head" style="margin-bottom:10px"><h3>今天该打的电话</h3><span class="sub">${calls.length ? '按影响金额与紧急度排序' : '今天没有必须跟进的客户'}${d.callsMore ? ' · 另有 ' + d.callsMore + ' 位' : ''}</span></div>
+    <div class="panel-head" style="margin-bottom:10px"><h3>今天该打的电话</h3><span class="sub">${calls.length ? '按影响金额与紧急度排序' : '今天没有必须跟进的客户'}${d.callsMore ? ' · 另有 ' + d.callsMore + ' 位' : ''}</span>
+      <span class="grow"></span><button class="btn btn-sm btn-ghost" onclick="pushChurn()">流失客户推给业务员</button></div>
     ${calls.length ? `<table><thead><tr><th>客户</th><th>类型</th><th>原因</th><th>建议动作</th><th>业务员</th><th></th></tr></thead><tbody>
       ${calls.map(x => `<tr>
         <td><b>${esc(x.display)}</b><br><small class="muted">${esc(x.phone || '')}</small></td>
@@ -5124,7 +5132,7 @@ async function renderOpsDemand(page) {
   const rows = d.list || [];
   page.innerHTML = setTabs('ops', OPS_TABS, 'demand') + `
   <div class="toolbar">
-    <select id="dmSt">
+    <select id="dmSt" onchange="dmFilter()">
       <option value="open" ${st === 'open' ? 'selected' : ''}>待找货 (${s.open || 0})</option>
       <option value="sourcing" ${st === 'sourcing' ? 'selected' : ''}>找货中 (${s.sourcing || 0})</option>
       <option value="found" ${st === 'found' ? 'selected' : ''}>已到货 (${s.found || 0})</option>
@@ -5147,7 +5155,7 @@ async function renderOpsDemand(page) {
     <td><span class="badge ${x.status === 'found' ? 'b-green' : x.status === 'closed' ? 'b-gray' : 'b-gold'}">${esc(x.statusText)}</span></td>
     <td><small>${new Date(x.createdAt).toLocaleString('zh-CN', { hour12: false })}</small></td>
     <td style="text-align:right"><button class="btn btn-sm btn-primary" onclick="openDemandReply('${x.id}')">处理</button></td>
-  </tr>`).join('') || '<tr><td colspan="7"><div class="empty">暂无求购登记</div></td></tr>'}
+  </tr>`).join('') || `<tr><td colspan="7"><div class="empty">${st === 'open' ? '暂无待找货的登记，客户在前台「求购登记」提交后会出现在这里' : '暂无该状态的记录'}</div></td></tr>`}
   </tbody></table></div>`;
 }
 
@@ -5333,3 +5341,200 @@ async function renderOpsDaily(page) {
   ${(t.topSales || []).map(x => `<tr><td>${esc(x.name)}</td><td>${x.orders}</td><td>${money(x.amount)}</td></tr>`).join('') || '<tr><td colspan="3"><div class="empty">当天没有成交</div></td></tr>'}
   </tbody></table></div>`;
 }
+
+/* ================= 运营加速包 v9：限时秒杀 / 会员日 / 价格带 / 流失推送 ================= */
+
+async function renderFlashAdmin(page, tabs) {
+  const d = await api('/api/admin/flash');
+  const rows = d.list || [];
+  page.innerHTML = tabs + `
+  <div class="stat-strip">
+    <span>活动 <b>${d.count}</b> 个</span>
+    <span>进行中 <b class="good">${d.running}</b> 个</span>
+    <span class="grow"></span>
+  </div>
+  <div class="toolbar">
+    <button class="btn btn-sm btn-primary" onclick="openFlashForm()">+ 新建秒杀</button>
+    <span class="muted" style="font-size:12.5px">活动时段内客户下单自动按秒杀价结算；活动库存卖完自动置为「已售完」，前台不再露出</span>
+  </div>
+  <div class="panel" style="padding:0;overflow:hidden"><table><thead><tr>
+    <th>商品</th><th>挂牌价</th><th>秒杀价</th><th>让利</th><th>活动库存</th><th>时段</th><th>状态</th><th style="text-align:right">操作</th>
+  </tr></thead><tbody>
+  ${rows.map(x => {
+    const off = x.listPrice > x.price ? (1 - x.price / x.listPrice) * 100 : 0;
+    return `<tr>
+      <td><b>${esc(x.product)}</b><br><small class="muted">${esc(x.spec || '—')}</small></td>
+      <td>${money(x.listPrice)}</td>
+      <td class="price">${money(x.price)}</td>
+      <td>${off > 0 ? `<span class="badge b-green">-${off.toFixed(1)}%</span>` : '—'}</td>
+      <td>${x.quota ? `${x.sold}/${x.quota}` : '不限（按库存）'}</td>
+      <td><small>${esc(x.startText || '—')}<br>${esc(x.endText || '—')}</small></td>
+      <td><span class="badge ${x.status === 'running' ? 'b-green' : (x.status === 'upcoming' ? 'b-gold' : 'b-gray')}">${esc(x.statusText)}</span></td>
+      <td style="text-align:right">
+        <button class="btn btn-sm btn-ghost" onclick="openFlashForm('${x.id}')">改</button>
+        <button class="btn btn-sm btn-ghost" onclick="flashToggle('${x.id}')">${x.enabled ? '停用' : '启用'}</button>
+        <button class="btn btn-sm btn-danger" onclick="flashDel('${x.id}')">删</button>
+      </td></tr>`;
+  }).join('') || '<tr><td colspan="8"><div class="empty">还没有秒杀活动，点「+ 新建秒杀」配一场</div></td></tr>'}
+  </tbody></table></div>`;
+}
+
+window.openFlashForm = async function (id) {
+  S.cache.fsPick = null;
+  const list = id ? await api('/api/admin/flash') : null;
+  const cur = id && list ? (list.list || []).find(x => x.id === id) : null;
+  if (cur) S.cache.fsPick = { id: cur.productId, name: cur.product, price: cur.listPrice };
+  openModal(`<h3>${cur ? '修改秒杀' : '新建秒杀'}</h3>
+  <p class="muted" style="font-size:12.5px">秒杀价必须低于挂牌价；活动最长 30 天；客户下单按秒杀价结算</p>
+  <label style="display:block;margin-top:10px">商品</label>
+  <div style="display:flex;gap:8px"><input id="fsKw" placeholder="输入商品名称搜索" style="flex:1;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+    <button class="btn btn-sm btn-ghost" onclick="fsSearch()">搜索</button></div>
+  <div id="fsResult" style="margin-top:8px;max-height:180px;overflow:auto"></div>
+  <div id="fsPicked" style="margin-top:6px;font-size:13px">${cur ? `已选：${esc(cur.product)}（挂牌 ¥${Number(cur.listPrice).toFixed(2)}）` : '未选择商品'}</div>
+  <label style="display:block;margin-top:10px">秒杀价</label>
+  <input id="fsPrice" value="${cur ? cur.price : ''}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+  <label style="display:block;margin-top:10px">活动库存（留空=按商品库存）</label>
+  <input id="fsQuota" value="${cur ? (cur.quota || '') : ''}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+  <label style="display:block;margin-top:10px">开始时间（北京时间，如 2026-12-16 20:00）</label>
+  <input id="fsStart" value="${cur ? cur.startText : ''}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+  <label style="display:block;margin-top:10px">结束时间</label>
+  <input id="fsEnd" value="${cur ? cur.endText : ''}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+  <label style="display:block;margin-top:10px">备注（可选）</label>
+  <input id="fsNote" value="${cur ? esc(cur.note || '') : ''}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+  <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+    <button class="btn btn-ghost" onclick="closeModal()">取消</button>
+    <button class="btn btn-primary" onclick="flashSave('${cur ? cur.id : ''}')">保存</button></div>`);
+};
+
+window.fsSearch = async function () {
+  const kw = ($('#fsKw').value || '').trim();
+  if (kw.length < 1) return;
+  const d = await api('/api/admin/products?keyword=' + encodeURIComponent(kw) + '&pageSize=20');
+  const rows = d.list || d.products || [];
+  $('#fsResult').innerHTML = rows.length ? rows.map(p => `<div style="padding:6px 8px;border-bottom:1px solid #f1f4f9;cursor:pointer" onclick="fsPick('${p.id}','${esc(p.name).replace(/'/g, '')}',${Number(p.price) || 0})">
+      <b>${esc(p.name)}</b> <small class="muted">${money(p.price)} · 库存 ${p.stock}</small></div>`).join('')
+    : '<div class="muted" style="font-size:13px;padding:6px">没有匹配商品</div>';
+};
+
+window.fsPick = function (id, name, price) {
+  S.cache.fsPick = { id, name, price };
+  $('#fsPicked').textContent = `已选：${name}（挂牌 ¥${Number(price).toFixed(2)}）`;
+};
+
+window.flashSave = async function (id) {
+  const pick = S.cache.fsPick;
+  if (!pick) return alert('请先搜索并选择商品');
+  const body = {
+    id: id || undefined,
+    productId: pick.id,
+    price: Number($('#fsPrice').value || 0),
+    quota: Number($('#fsQuota').value || 0),
+    startAt: ($('#fsStart').value || '').trim(),
+    endAt: ($('#fsEnd').value || '').trim(),
+    note: ($('#fsNote').value || '').trim()
+  };
+  try {
+    await api('/api/admin/flash', { method: 'POST', body });
+    closeModal(); toast('已保存'); renderPage();
+  } catch (e) { alert(e.message || '保存失败'); }
+};
+
+window.flashToggle = async function (id) {
+  await api('/api/admin/flash/' + id + '/toggle', { method: 'POST', body: {} });
+  renderPage();
+};
+
+window.flashDel = async function (id) {
+  if (!confirm('确定删除这场秒杀？')) return;
+  await api('/api/admin/flash/' + id, { method: 'DELETE' });
+  toast('已删除'); renderPage();
+};
+
+async function renderPromoDays(page, tabs) {
+  const d = await api('/api/admin/promo-days');
+  const c = d.config || {};
+  const wd = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const opts = (sel) => wd.map((n, i) => `<option value="${i}"${Number(sel) === i ? ' selected' : ''}>${n}</option>`).join('');
+  const catOpts = ['<option value="">不设品类日</option>'].concat((d.cats || []).map(x => `<option value="${x.id}"${c.catId === x.id ? ' selected' : ''}>${esc(x.name)}</option>`)).join('');
+  page.innerHTML = tabs + `
+  <div class="panel">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="pdOn" ${c.on ? 'checked' : ''}> 开启周期折扣</label>
+      <span class="muted" style="font-size:12.5px">今天是${d.weekdayText}（${d.today}）；折扣只影响结算价，客户看到的原价不变，下单自动让利</span>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:16px">
+      <div><label>会员日</label><select id="pdWeek" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">${opts(c.memberWeekday)}</select></div>
+      <div><label>会员日折扣（0.95 = 95 折）</label><input id="pdRate" value="${c.memberRate}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px"></div>
+      <div><label>品类日</label><select id="pdCatWeek" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">${opts(c.catWeekday)}</select></div>
+      <div><label>品类</label><select id="pdCat" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">${catOpts}</select></div>
+      <div><label>品类折扣（0.9 = 9 折）</label><input id="pdCatRate" value="${c.catRate}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px"></div>
+    </div>
+    <div style="margin-top:16px"><button class="btn btn-primary" onclick="savePromoDays()">保存</button></div>
+    <p class="muted" style="font-size:12.5px;margin-top:12px">规则：会员日与品类日同一天时取更低折扣，不叠加；与协议价、等级价比较后取最低，客户不会因为活动反而变贵。</p>
+  </div>`;
+}
+
+window.savePromoDays = async function () {
+  const body = {
+    on: $('#pdOn').checked,
+    memberWeekday: Number($('#pdWeek').value),
+    memberRate: Number($('#pdRate').value),
+    catWeekday: Number($('#pdCatWeek').value),
+    catId: $('#pdCat').value,
+    catRate: Number($('#pdCatRate').value)
+  };
+  try {
+    await api('/api/admin/promo-days', { method: 'PUT', body });
+    toast('已保存'); renderPage();
+  } catch (e) { alert(e.message || '保存失败'); }
+};
+
+async function renderOpsPriceBand(page) {
+  const days = S.cache.pbDays || 90;
+  const d = await api('/api/admin/ops/priceband?days=' + days);
+  const bands = d.bands || [];
+  const maxSku = Math.max(1, ...bands.map(b => b.sku));
+  const maxAmt = Math.max(1, ...bands.map(b => b.amount));
+  page.innerHTML = setTabs('ops', OPS_TABS, 'priceband') + `
+  <div class="toolbar">
+    <select id="pbDays" onchange="pbDaysChange()">
+      ${[30, 90, 180, 365].map(n => `<option value="${n}"${n === days ? ' selected' : ''}>近 ${n} 天</option>`).join('')}
+    </select>
+    <span class="muted" style="font-size:12.5px">看在售 SKU 与成交落在哪些价位段，找没覆盖的价格带</span>
+  </div>
+  <div class="panel" style="padding:0;overflow:hidden"><table><thead><tr>
+    <th>价格带</th><th>SKU</th><th>零动销</th><th>库存金额</th><th>销量</th><th>销售额</th><th>毛利率</th><th style="width:26%">销售额分布</th>
+  </tr></thead><tbody>
+  ${bands.map(b => `<tr>
+    <td><b>${esc(b.label)}</b></td>
+    <td>${b.sku}<br><small class="muted">在售 ${b.onSale}</small></td>
+    <td>${b.zero}${b.zeroRate != null ? `<br><small class="muted">${b.zeroRate}%</small>` : ''}</td>
+    <td>${money(b.stockCost)}</td>
+    <td>${b.qty}</td>
+    <td>${money(b.amount)}</td>
+    <td>${b.rate == null ? '<span class="muted">—</span>' : `<span class="badge ${b.rate >= 15 ? 'b-green' : (b.rate >= 5 ? 'b-gold' : 'b-red')}">${b.rate}%</span>`}</td>
+    <td><div style="height:8px;background:#eef1f6;border-radius:4px"><i style="display:block;height:8px;width:${Math.round((b.amount / maxAmt) * 100)}%;background:#1b2a4a;border-radius:4px"></i></div>
+      <small class="muted">SKU 占 ${Math.round((b.sku / maxSku) * 100)}%</small></td>
+  </tr>`).join('')}
+  </tbody></table></div>
+  <div class="panel" style="margin-top:14px">
+    <h3>成交品类结构</h3>
+    <div style="margin-top:10px">${(d.cats || []).map(c => `<div style="display:flex;gap:10px;align-items:center;margin-bottom:6px">
+      <span style="width:120px">${esc(c.name)}</span>
+      <div style="flex:1;height:8px;background:#eef1f6;border-radius:4px"><i style="display:block;height:8px;width:${Math.round((c.amount / Math.max(1, d.cats[0].amount)) * 100)}%;background:#b8860b;border-radius:4px"></i></div>
+      <span style="width:110px;text-align:right">${money(c.amount)}</span></div>`).join('') || '<span class="muted">近 ' + days + ' 天没有成交</span>'}</div>
+  </div>`;
+}
+
+window.pbDaysChange = function () {
+  S.cache.pbDays = Number($('#pbDays').value) || 90;
+  renderPage();
+};
+
+window.pushChurn = async function () {
+  if (!confirm('把流失客户按归属业务员推送到他们的站内消息？')) return;
+  try {
+    const r = await api('/api/admin/ops/churn/push', { method: 'POST', body: { days: 45, minAmount: 3000 } });
+    toast(r.customers ? `已推送 ${r.customers} 家客户给 ${r.sent} 名业务员` + (r.unassigned ? `，${r.unassigned} 家未分配业务员` : '') : (r.message || '没有需要推送的客户'));
+  } catch (e) { alert(e.message || '推送失败'); }
+};

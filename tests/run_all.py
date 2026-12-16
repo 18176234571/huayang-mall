@@ -37,11 +37,12 @@ SUITES = [
     ('test_plus.py', 18120, DEMO),
     ('test_ops.py', 18121, DEMO),
     ('test_grow2.py', 18122, DEMO),
+    ('test_grow3.py', 18123, DEMO),
     ('check_front_boot.py', 0, DEMO),
 ]
 
 # 这些套件自己建库、自己起服务，run_all 不再预起，只透传端口
-SELF_BOOT = {'test_access_gate.py', 'test_monthly_plan.py', 'test_plus.py', 'test_ops.py', 'test_grow2.py'}
+SELF_BOOT = {'test_access_gate.py', 'test_monthly_plan.py', 'test_plus.py', 'test_ops.py', 'test_grow2.py', 'test_grow3.py'}
 
 
 def wait_up(port, timeout=25):

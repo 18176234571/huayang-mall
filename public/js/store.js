@@ -232,6 +232,9 @@ function renderHome() {
       .map(([i, t, s]) => `<div class="service"><div class="ico">${i}</div><div><b>${t}</b><small>${s}</small></div></div>`).join('')}
   </section>
 
+  <div id="promoBar" hidden></div>
+  <section class="section" id="flashZone" hidden></section>
+
   <section class="section">
     <div class="section-head"><h2>商品分类<span class="sub">按需求快速找到合适的商品</span></h2><a class="more" href="#/list">查看全部 ›</a></div>
     <div class="cat-grid">${cats}</div>
@@ -254,6 +257,8 @@ function renderHome() {
 }
 
 function bindHome() {
+  loadPromoBar();
+  loadFlashZone();
   const main = $('#heroMain'); if (!main) return;
   const slides = [...main.querySelectorAll('.hero-slide')];
   const dots = [...main.querySelectorAll('.hero-dots i')];
@@ -1344,6 +1349,7 @@ async function renderMine(query = {}) {
          ['#/tickets', '💬', '客服工单', '问批号库存 · 售后处理进度'],
          ['#/invite', '🎁', '推荐有礼', '邀请同行开户 · 双方得积分'],
          ['#/demands', '🔎', '求购登记', '搜不到的药，到货通知你'],
+         ['#/flash', '⏱️', '限时秒杀', '到点结束 · 售完即止'],
          ['#/orders', '📋', '全部订单', '查看历史购物记录']]
         .map(([href, ico, title, sub]) => `<a class="mine-tile" href="${href}"><div class="ico">${ico}</div><div><b>${title}</b><small>${sub}</small></div></a>`).join('')}
     </div>
@@ -1626,6 +1632,7 @@ async function render() {
     else if (seg[0] === 'tickets') html = await renderTickets(seg[1]);
     else if (seg[0] === 'invite') html = await renderInvite();
     else if (seg[0] === 'demands') html = await renderDemands();
+    else if (seg[0] === 'flash') html = await renderFlash();
     else html = `<div class="empty">页面不存在</div>`;
   } catch (e) {
     /* 切页过快时旧请求失败，不再打扰用户 */
@@ -2548,4 +2555,94 @@ async function renderDemands() {
       ${x.reply ? `<div style="margin-top:8px;padding:8px 10px;background:#f4f7fb;border-radius:8px;font-size:13px">回复：${esc(x.reply)}</div>` : ''}
     </div>`).join('') : '<div class="empty" style="padding:30px 0">还没有登记记录</div>'}
   </section>`;
+}
+
+/* ================= 运营加速包 v9：限时秒杀 / 会员日 ================= */
+function flashCard(x) {
+  const inRun = x.status === 'running';
+  const pct = x.quota ? Math.min(100, Math.round((x.sold / x.quota) * 100)) : 0;
+  const priceHtml = x.priceVisible
+    ? `<span class="price"><small>¥</small>${Number(x.price).toFixed(2)}</span>${x.original > x.price ? `<span class="market">${money(x.original)}</span>` : ''}`
+    : '<span class="price-locked">🔒 资质通过后可见价</span>';
+  return `<a class="pcard" href="#/product/${x.productId}">
+    <div class="pic"><img src="${x.img || '/images/noimg.svg'}" alt="${esc(x.name)}" loading="lazy">
+      <span class="badge gold">${inRun ? '秒杀中' : (x.status === 'upcoming' ? '即将开始' : '已售完')}</span>
+    </div>
+    <div class="body">
+      <h3>${esc(x.name)}</h3>
+      <div class="sub">${esc(x.spec || '')}</div>
+      <div class="flash-timer" data-end="${x.endAt || ''}" data-start="${x.startAt || ''}" data-status="${x.status}" style="font-size:12.5px;color:#b8860b;margin-top:2px">${inRun ? '倒计时' : (x.status === 'upcoming' ? '开抢倒计时' : '本场已结束')}</div>
+      <div class="foot"><div>${priceHtml}</div>
+        <span class="sales">${x.quota ? `已抢 ${x.sold}/${x.quota}` : `库存 ${x.stock}`}</span></div>
+      ${x.quota ? `<div style="height:4px;background:#eef1f6;border-radius:3px;margin-top:6px"><i style="display:block;height:4px;width:${pct}%;background:#b8860b;border-radius:3px"></i></div>` : ''}
+    </div>
+  </a>`;
+}
+
+function flashTick() {
+  document.querySelectorAll('.flash-timer').forEach(el => {
+    const st = el.dataset.status;
+    const target = st === 'upcoming' ? el.dataset.start : el.dataset.end;
+    if (!target) return;
+    let ms = new Date(target).getTime() - Date.now();
+    if (ms <= 0) {
+      el.textContent = st === 'upcoming' ? '已开抢，刷新看看' : '本场已结束';
+      return;
+    }
+    const d = Math.floor(ms / 86400e3); ms -= d * 86400e3;
+    const h = Math.floor(ms / 3600e3); ms -= h * 3600e3;
+    const m = Math.floor(ms / 60000); const s = Math.floor((ms - m * 60000) / 1000);
+    el.textContent = (st === 'upcoming' ? '开抢还有 ' : '距结束 ') + (d ? d + ' 天 ' : '') +
+      String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  });
+}
+let flashTimer = null;
+function flashStartTick() {
+  if (flashTimer) clearInterval(flashTimer);
+  flashTick();
+  flashTimer = setInterval(flashTick, 1000);
+}
+
+async function loadFlashZone() {
+  const zone = $('#flashZone');
+  if (!zone) return;
+  try {
+    const r = await api('/api/flash');
+    const list = (r.list || []).filter(x => x.status !== 'soldout').slice(0, 4);
+    if (!list.length) { zone.hidden = true; return; }
+    zone.hidden = false;
+    zone.innerHTML = `<div class="section-head"><h2>限时秒杀<span class="sub">到点结束，售完即止</span></h2><a class="more" href="#/flash">全部活动 ›</a></div>
+      <div class="grid-products">${list.map(flashCard).join('')}</div>`;
+    flashStartTick();
+  } catch (e) { zone.hidden = true; }
+}
+
+async function loadPromoBar() {
+  const bar = $('#promoBar');
+  if (!bar) return;
+  try {
+    const r = await api('/api/promo-days');
+    const act = r.active || [];
+    if (!act.length) { bar.hidden = true; return; }
+    bar.hidden = false;
+    bar.innerHTML = `<div class="panel" style="padding:12px 16px;margin-bottom:14px;background:linear-gradient(90deg,#1b2a4a,#263a63);color:#fff;border-radius:10px">
+      ${act.map(a => `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b style="font-size:15px">${esc(a.title)}</b><span style="opacity:.85;font-size:13px">${esc(a.sub)}</span></div>`).join('')}
+    </div>`;
+  } catch (e) { bar.hidden = true; }
+}
+
+async function renderFlash() {
+  const r = await api('/api/flash');
+  const list = r.list || [];
+  const running = list.filter(x => x.status === 'running');
+  const soon = list.filter(x => x.status === 'upcoming');
+  const block = (title, arr, sub) => arr.length ? `<section class="section">
+    <div class="section-head"><h2>${title}<span class="sub">${sub}</span></h2></div>
+    <div class="grid-products">${arr.map(flashCard).join('')}</div>
+  </section>` : '';
+  if (!list.length) return `<div class="empty card"><span class="ico">⏱️</span>暂时没有秒杀活动，先看看其他优惠<div style="margin-top:18px"><a class="btn btn-primary" href="#/list">去逛商品</a></div></div>`;
+  setTimeout(flashStartTick, 0);
+  return `${block('正在秒杀', running, '下单自动按秒杀价结算')}
+    ${block('即将开始', soon, '开场提醒会发到消息通知')}
+    ${!running.length && !soon.length ? '<div class="empty">当前没有进行中的活动</div>' : ''}`;
 }

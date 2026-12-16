@@ -517,6 +517,8 @@ const PATH_MENU = [
   [/^\/api\/admin\/ops\//, 'ops'],
   [/^\/api\/admin\/demands/, 'ops'],
   [/^\/api\/admin\/referral/, 'members'],
+  /* 运营加速包：限时秒杀 / 会员日与品类日 */
+  [/^\/api\/admin\/(flash|promo)/, 'marketing'],
   /* 后加模块的接口：必须显式映射，否则子账号会绕过菜单权限 */
   [/^\/api\/admin\/(agreements|competitor-prices|credit|radar)/, 'sales'],
   [/^\/api\/admin\/(expiry-report|expiry-tasks|expiry-watch|purchase|replenish)/, 'inventory'],
@@ -1318,7 +1320,13 @@ route('GET', '/api/home', (req, res) => {
     : hotPick(onSale, 8);
   const body = {
     settings: db.settings,
-    banners: db.banners,
+    /* 运营位排期：设了上线/下线日期的轮播，只在区间内露出 */
+    banners: (db.banners || []).filter(b => {
+      const d = TZ.today();
+      if (b.start && b.start > d) return false;
+      if (b.end && b.end < d) return false;
+      return true;
+    }),
     categories: shown.length ? shown : catView,
     hot: lock ? lockPrices(hot) : hot,
     pinned: pinned.map(p => p.id),
@@ -4821,7 +4829,9 @@ route('PUT', '/api/admin/settings', async (req, res) => {
         if (link.length > 240) return fail(res, `第 ${no} 张跳转地址过长`);
         if (!/^(?:#\/|https?:\/\/)/.test(link)) return fail(res, `第 ${no} 张跳转地址需以 #/ 开头（站内页面）或 http(s):// 开头（外部链接）`);
       }
-      list.push({ id: String(raw.id || ('b' + no)).slice(0, 20), title, sub, img, link, cta });
+      list.push({ id: String(raw.id || ('b' + no)).slice(0, 20), title, sub, img, link, cta,
+        start: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.start || '')) ? String(raw.start) : '',
+        end: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.end || '')) ? String(raw.end) : '' });
     }
     db.banners = list;
   }
@@ -5602,6 +5612,9 @@ require('./server-ops')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, round, HOOKS
 });
 require('./server-grow2')({
+  db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, round, HOOKS
+});
+require('./server-grow3')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, round, HOOKS
 });
 
