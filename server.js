@@ -524,6 +524,10 @@ const PATH_MENU = [
   [/^\/api\/admin\/(expiry-report|expiry-tasks|expiry-watch|purchase|replenish)/, 'inventory'],
   [/^\/api\/admin\/(sla|statement-receipts|pickup|presales)/, 'orders'],
   [/^\/api\/admin\/(alerts|dunning)/, 'dashboard'],
+  /* 客服工单 / 站内群发：后台客服台与营销群发，须按菜单隔离，避免子账号越权群发 */
+  [/^\/api\/admin\/tickets/, 'members'],
+  [/^\/api\/admin\/inbox\//, 'marketing'],
+  [/^\/api\/admin\/auto-cancel/, 'settings'],
   [/^\/api\/admin\/(notify|shop-docs)/, 'settings'],
   [/^\/api\/admin\/(product-docs|sale-regions)/, 'products'],
   [/^\/api\/admin\/members\//, 'members'],
@@ -1211,9 +1215,29 @@ function pinList(onSale) {
   return cfg.ids.map(id => map.get(id)).filter(Boolean);
 }
 
+/* 近 N 天真实成交件数（按有效订单聚合）。商品的 sales 字段是导入时带进来的累计值，
+   首页热销位必须按真实成交排，否则榜单会被导入数据带偏 */
+function recentSalesMap(days) {
+  const since = Date.now() - Number(days || 30) * 864e5;
+  const m = new Map();
+  (db.orders || []).forEach(o => {
+    if (!['paid', 'shipped', 'completed'].includes(o.status)) return;
+    if (!o.createdAt || Date.parse(o.createdAt) < since) return;
+    (o.items || []).forEach(it => {
+      const k = it.productId;
+      if (!k) return;
+      m.set(k, (m.get(k) || 0) + Number(it.qty || 0));
+    });
+  });
+  return m;
+}
+
 function hotPick(onSale, n) {
   const picked = [];
   const seen = new Set();
+  const real = recentSalesMap(30);
+  /* 用浅拷贝承载真实销量，绝不回写 db.products.sales */
+  onSale = onSale.map(p => ({ ...p, sales: Number(real.get(p.id) || 0), sales30: Number(real.get(p.id) || 0) }));
   const push = p => { if (p && !seen.has(p.id)) { seen.add(p.id); picked.push(p); } };
   onSale.slice().sort((a, b) => (b.sales || 0) - (a.sales || 0)).forEach(p => { if ((p.sales || 0) > 0 && picked.length < n) push(p); });
   const byCat = new Map();
@@ -1299,14 +1323,17 @@ route('GET', '/api/home', (req, res) => {
   const shown = catView.filter(c => c.count > 0);
   /* 特惠位：以「整件让利」为主（真实可见的优惠额），不足 4 个再补真实划线价的品种 */
   const dealList = (() => {
+    const real30 = recentSalesMap(30);
     const packOnes = onSale.filter(p => {
       const sp = p.specs[0] || {};
       const q = Number(sp.packQty || 1);
       const oneBox = Number(sp.price) * q;
       /* 件装量离谱、库存不够一件、或整件金额过大（贵重生物制品）的都不进特惠位 */
       return q > 1 && q <= 300 && Number(sp.stock) >= q && oneBox >= 30 && oneBox <= 3000;
-    }).sort((a, b) => (b.sales || 0) - (a.sales || 0) || Number(b.specs[0].stock) - Number(a.specs[0].stock));
+    }).map(p => ({ ...p, sales: Number(real30.get(p.id) || 0) }))
+      .sort((a, b) => (b.sales || 0) - (a.sales || 0) || Number(b.specs[0].stock) - Number(a.specs[0].stock));
     const market = onSale.filter(p => p.marketPrice > p.price)
+      .map(p => ({ ...p, sales: Number(real30.get(p.id) || 0) }))
       .sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price));
     return packOnes.concat(market).slice(0, 4);
   })();
@@ -2153,7 +2180,17 @@ route('GET', '/api/admin/overview', (req, res) => {
     return { name: c.name, amount: round(amount), qty };
   });
 
-  const top = db.products.slice().sort((a, b) => b.sales - a.sales).slice(0, 5).map(p => ({ name: p.name, sales: p.sales, stock: p.stock, img: p.img, price: p.price, cost: p.cost }));
+  /* 看板热销按所选区间的真实成交件数排，不用导入时带进来的 sales 累计值 */
+  const soldInRange = new Map();
+  valid.forEach(o => (o.items || []).forEach(it => {
+    if (!it.productId) return;
+    soldInRange.set(it.productId, (soldInRange.get(it.productId) || 0) + Number(it.qty || 0));
+  }));
+  const topPool = db.products.slice().map(p => ({ ...p, realQty: Number(soldInRange.get(p.id) || 0) }));
+  const topWithSales = topPool.filter(p => p.realQty > 0).sort((a, b) => b.realQty - a.realQty);
+  const topRest = topPool.filter(p => p.realQty === 0).sort((a, b) => Number(b.stock || 0) - Number(a.stock || 0));
+  const top = topWithSales.concat(topRest).slice(0, 5)
+    .map(p => ({ name: p.name, sales: p.realQty, stock: p.stock, img: p.img, price: p.price, cost: p.cost }));
 
   ok(res, {
     cards: {
@@ -4217,6 +4254,8 @@ route('POST', '/api/driver/upload', async (req, res) => {
 
 route('GET', '/api/admin/inventory', (req, res) => {
   if (!adminGuard(req, res)) return;
+  /* 偏低阈值以「店铺设置 → 库存分档」为准，避免各处硬编码 100 造成预警虚高 */
+  const lowLine = Number((db.settings.stock || {}).low || 10);
   const list = db.products.map(p => {
     const specs = p.specs.map((s, si) => ({
       name: s.name, price: s.price, stock: s.stock,
@@ -4227,7 +4266,7 @@ route('GET', '/api/admin/inventory', (req, res) => {
     }));
     return {
       id: p.id, name: p.name, img: p.img, stock: p.stock, sales: p.sales, status: p.status,
-      warn: p.stock < 100,
+      warn: p.stock < lowLine,
       expiredQty: specs.reduce((s, x) => s + x.expiredQty, 0),
       expiringQty: specs.reduce((s, x) => s + x.expiringQty, 0),
       specs
@@ -5690,6 +5729,101 @@ function serveStatic(req, res, pathname) {
     });
   });
 }
+
+/* ------------------------------------------------------------------ 订单超时自动取消 */
+/* 待付款订单长期挂着会一直占住库存与额度；到点自动取消、释放批次库存、退回货款金与积分。
+   月结单不走这里（月结单的待付款是账期问题，由催收处理）。 */
+function autoCancelCfg() {
+  const c = (db.settings && db.settings.autoCancel) || {};
+  return {
+    enabled: c.enabled !== false,
+    hoursOnline: Math.max(1, Number(c.hoursOnline || 24)),
+    hoursOffline: Math.max(1, Number(c.hoursOffline || 72))
+  };
+}
+function cancelTimeoutOrders(nowMs) {
+  const cfg = autoCancelCfg();
+  if (!cfg.enabled) return 0;
+  const t = Number(nowMs || Date.now());
+  let n = 0;
+  db.orders.forEach(o => {
+    if (o.status !== 'pending') return;
+    if (o.paymentMethod === 'monthly') return;
+    const hours = o.paymentMethod === 'offline' ? cfg.hoursOffline : cfg.hoursOnline;
+    const created = Date.parse(o.createdAt || '');
+    if (!Number.isFinite(created)) return;
+    if (t - created <= hours * 3600e3) return;
+    o.status = 'cancelled';
+    o.cancelReason = '超时未付款，系统自动取消';
+    o.timeline = o.timeline || [];
+    o.timeline.push({ time: new Date().toISOString(), text: `超过 ${hours} 小时未付款，系统自动取消并释放库存` });
+    try { refundFundForOrder(o); } catch (e) { console.error('[auto-cancel] 退款处置失败', o.orderNo, e.message); }
+    (o.items || []).forEach(it => {
+      const pr = db.products.find(x => x.id === it.productId);
+      if (!pr) return;
+      const spec = (pr.specs || []).find(s => s.name === it.spec);
+      if (spec && it.allocs && it.allocs.length) restoreBatches(pr, spec, it.allocs);
+      pr.sales = Math.max(0, Number(pr.sales || 0) - Number(it.qty || 0));
+    });
+    db.messages.unshift({
+      id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      userId: o.userId, title: '订单已自动取消',
+      body: `订单 ${o.orderNo} 超过 ${hours} 小时未付款，已自动取消，库存已释放。需要继续采购请重新下单。`,
+      time: new Date().toISOString(), read: false
+    });
+    n += 1;
+  });
+  if (n) save();
+  return n;
+}
+HOOKS.cancelTimeoutOrders = cancelTimeoutOrders;
+
+route('GET', '/api/admin/auto-cancel', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const cfg = autoCancelCfg();
+  const now = Date.now();
+  const soon = db.orders
+    .filter(o => o.status === 'pending' && o.paymentMethod !== 'monthly')
+    .map(o => {
+      const h = o.paymentMethod === 'offline' ? cfg.hoursOffline : cfg.hoursOnline;
+      const left = h * 3600e3 - (now - Date.parse(o.createdAt || 0));
+      return { orderNo: o.orderNo, customer: o.customerName || '', amount: o.total, paymentMethod: orderPaymentMethod(o), leftHours: Math.round(left / 3600e3 * 10) / 10 };
+    })
+    .sort((a, b) => a.leftHours - b.leftHours)
+    .slice(0, 30);
+  ok(res, { cfg, soon });
+});
+
+route('PUT', '/api/admin/auto-cancel', async (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const body = await readBody(req);
+  const c = (body && body.autoCancel) || body || {};
+  db.settings.autoCancel = {
+    enabled: c.enabled !== false,
+    hoursOnline: Math.min(720, Math.max(1, Number(c.hoursOnline || 24))),
+    hoursOffline: Math.min(720, Math.max(1, Number(c.hoursOffline || 72)))
+  };
+  save();
+  audit(req, '修改订单超时取消规则', JSON.stringify(db.settings.autoCancel));
+  ok(res, { cfg: autoCancelCfg() });
+});
+
+route('POST', '/api/admin/auto-cancel/run', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const n = cancelTimeoutOrders();
+  audit(req, '手动执行订单超时取消', `取消 ${n} 笔`);
+  ok(res, { cancelled: n });
+});
+
+let autoCancelTimer = null;
+function startAutoCancelTimer() {
+  if (autoCancelTimer) return;
+  const run = () => { try { const n = cancelTimeoutOrders(); if (n) console.log('[auto-cancel] 自动取消待付款订单', n, '笔'); } catch (e) { console.error('[auto-cancel]', e.message); } };
+  setTimeout(run, 60e3);
+  autoCancelTimer = setInterval(run, 3600e3);
+  if (autoCancelTimer.unref) autoCancelTimer.unref();
+}
+startAutoCancelTimer();
 
 /* ------------------------------------------------------------------ 主循环 */
 const server = http.createServer(async (req, res) => {

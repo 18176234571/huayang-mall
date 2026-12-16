@@ -69,14 +69,13 @@ function openLogin(mode = 'login') {
   const isLogin = mode === 'login';
   openModal(`
     <h3>${isLogin ? '登录华阳自营商城' : '注册新账号'}</h3>
-    <p class="muted">${isLogin ? '使用手机号登录，体验完整购物流程' : '注册即送 5 元新人券'}</p>
-    <div class="field"><label>手机号</label><input id="mPhone" placeholder="请输入 11 位手机号" value="${isLogin ? '13900000001' : ''}"></div>
+    <p class="muted">${isLogin ? '使用手机号登录，查看专属价格与账期' : '注册后提交资质，审核通过即可下单'}</p>
+    <div class="field"><label>手机号</label><input id="mPhone" placeholder="请输入 11 位手机号"></div>
     ${isLogin ? '' : '<div class="field"><label>昵称</label><input id="mName" placeholder="怎么称呼您"></div>'}
     ${isLogin ? '' : `<div class="field"><label>业务员邀请码（选填）</label><input id="mCode" placeholder="如 S001，填写后客户归属该业务员" value="${esc(localStorage.getItem('hy_ref') || '')}"></div>`}
-    <div class="field"><label>密码</label><input id="mPwd" type="password" placeholder="至少 6 位" value="${isLogin ? '123456' : ''}"></div>
+    <div class="field"><label>密码</label><input id="mPwd" type="password" placeholder="至少 6 位"></div>
     <button class="btn btn-primary" id="mSubmit">${isLogin ? '登录' : '注册并登录'}</button>
     <div class="switch">${isLogin ? '还没有账号？<a href="javascript:;" onclick="openLogin(\'register\')">立即注册</a>' : '已有账号？<a href="javascript:;" onclick="openLogin(\'login\')">去登录</a>'}</div>
-    ${isLogin ? '<div class="switch" style="margin-top:6px">演示账号：13900000001 / 123456</div>' : ''}
   `);
   $('#mSubmit').onclick = async () => {
     const phone = $('#mPhone').value.trim(), password = $('#mPwd').value.trim();
@@ -1107,7 +1106,7 @@ async function renderOrderDetail(id) {
         ${o.status !== 'cancelled' ? `<button class="btn btn-sm btn-ghost" onclick="rebuyOrder(${o.id})">再来一单</button>` : ''}
       </div>
     </div>
-    ${o.status === 'pending' && o.paymentMethod !== 'offline' ? `<p style="margin-top:14px;color:#c0392b;font-size:13px">请在 24 小时内完成支付，超时订单将自动取消（演示环境不会自动取消）。</p>` : ''}
+    ${o.status === 'pending' && o.paymentMethod !== 'offline' ? `<p style="margin-top:14px;color:#c0392b;font-size:13px">请在 24 小时内完成支付，超时订单将自动取消并释放库存。</p>` : ''}
     ${o.paymentMethod === 'monthly' ? `<p class="credit-note">本单为月结订单 · ${o.paymentStatus === 'settled' ? '已完成回款' : `应结日期 ${o.settlementDueAt ? new Date(o.settlementDueAt).toLocaleDateString('zh-CN') : '-'}`}</p>` : ''}
   </div>
   ${o.presale ? `<div class="panel" style="margin-top:18px;border:1px solid #f0dcae">

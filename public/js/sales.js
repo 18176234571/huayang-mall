@@ -590,6 +590,38 @@ window.changeOrderCustomer = id => {
   renderPage();
 };
 window.startOrder = id => { S.orderCustomer = id; S.cache.addr = null; S.payMethod = 'online'; S.cache.orderPhoto = ''; S.cart = []; go('place'); };
+/* 商品选择表按 40 条分页渲染：1500+ 个品种一次性铺开会让手机端卡死 */
+const PICK_PAGE_SIZE = 40;
+function salesPickRow(p) {
+  const hasPack = (p.specs || []).some(s => (s.packQty || 1) > 1 && s.stock >= (s.packQty || 1));
+  return `<tr>
+    <td><div class="product-pick"><img src="${p.img}"><div class="nm"><b>${esc(p.name)}</b><small>${esc(p.sub || '')}</small></div></div></td>
+    <td class="price">${money(p.price)}</td>
+    <td>${p.stock < 100 ? `<span class="stock-low">${p.stock}</span>` : p.stock}</td>
+    <td><select class="pick-select" id="pickSpec-${p.id}">${(p.specs || []).map(s => `<option value="${esc(s.name)}" data-price="${s.price}" data-stock="${s.stock}" data-pack="${s.packQty || 1}">${esc(s.name)} · ¥${s.price}${(s.packQty || 1) > 1 ? `（${s.packQty}${esc(p.unit || '')}/件）` : ''}</option>`).join('')}</select></td>
+    <td><input id="pickQty-${p.id}" type="number" min="1" value="1" style="width:58px;height:30px;border:1px solid #e6eae7;border-radius:7px;text-align:center">${hasPack ? `<select id="pickUnit-${p.id}" style="height:30px;border:1px solid #e6eae7;border-radius:7px;margin-left:4px"><option value="1">散</option><option value="pack">件</option></select>` : ''}</td>
+    <td style="text-align:right"><button class="btn btn-sm btn-primary" onclick="addToCart('${p.id}')">加入</button></td>
+  </tr>`;
+}
+function paintSalesPick() {
+  const body = document.getElementById('pickBody');
+  if (!body) return;
+  const k = String(S.cache.pickKw || '').trim().toLowerCase();
+  const all = (S.cache.products || []).filter(p => p.status === 'on');
+  const list = k ? all.filter(p => (p.name + ' ' + (p.sub || '')).toLowerCase().includes(k)) : all;
+  const pages = Math.max(1, Math.ceil(list.length / PICK_PAGE_SIZE));
+  const pn = Math.min(Math.max(1, Number(S.cache.pickPage || 1)), pages);
+  S.cache.pickPage = pn;
+  const view = list.slice((pn - 1) * PICK_PAGE_SIZE, pn * PICK_PAGE_SIZE);
+  body.innerHTML = view.map(salesPickRow).join('') || '<tr><td colspan="6"><div class="empty-compact">没有匹配的商品，换个关键字试试</div></td></tr>';
+  const info = document.getElementById('pickPageInfo');
+  if (info) info.textContent = `第 ${pn}/${pages} 页 · ${list.length} 个可售`;
+  const pager = document.getElementById('pickPager');
+  if (pager) pager.innerHTML = pages > 1
+    ? `<button class="btn btn-sm btn-ghost" onclick="pickGoPage(${pn - 1})" ${pn <= 1 ? 'disabled' : ''}>上一页</button><button class="btn btn-sm btn-ghost" onclick="pickGoPage(${pn + 1})" ${pn >= pages ? 'disabled' : ''}>下一页</button>`
+    : '';
+}
+window.pickGoPage = n => { S.cache.pickPage = n; paintSalesPick(); };
 window.startOrderProduct = pid => {
   const p = (S.cache.products || []).find(x => x.id === pid);
   if (!p) return;
@@ -649,16 +681,9 @@ async function renderPlace(page) {
     </div>
     <div class="panel mt16" style="padding:0;overflow:hidden">
       <div class="panel-head" style="padding:18px 22px"><h3>选择商品</h3><span class="sub">库存实时同步</span></div>
-      <div class="toolbar" style="padding:0 22px"><input id="pickKeyword" placeholder="搜索商品名称" oninput="filterProductPick(this.value)"><button class="btn btn-sm btn-ghost" onclick="pullFrequent()">带出常购商品</button><span class="grow"></span><span class="muted" style="font-size:12px">选择规格和数量后加入清单</span></div>
+      <div class="toolbar" style="padding:0 22px"><input id="pickKeyword" placeholder="搜索商品名称" value="${esc(S.cache.pickKw || '')}" oninput="filterProductPick(this.value)"><button class="btn btn-sm btn-ghost" onclick="pullFrequent()">带出常购商品</button><span class="grow"></span><span class="muted" id="pickPageInfo" style="font-size:12px">选择规格和数量后加入清单</span><span id="pickPager" style="display:flex;gap:8px"></span></div>
       <table><thead><tr><th>商品</th><th>价格</th><th>库存</th><th>规格</th><th>数量</th><th style="text-align:right">操作</th></tr></thead>
-      <tbody>${prodRes.list.filter(p => p.status === 'on').map(p => `<tr data-pname="${esc((p.name + ' ' + (p.sub || '')).toLowerCase())}">
-        <td><div class="product-pick"><img src="${p.img}"><div class="nm"><b>${esc(p.name)}</b><small>${esc(p.sub || '')}</small></div></div></td>
-        <td class="price">${money(p.price)}</td>
-        <td>${p.stock < 100 ? `<span class="stock-low">${p.stock}</span>` : p.stock}</td>
-        <td><select class="pick-select" id="pickSpec-${p.id}">${p.specs.map(s => `<option value="${esc(s.name)}" data-price="${s.price}" data-stock="${s.stock}" data-pack="${s.packQty || 1}">${esc(s.name)} · ¥${s.price}${(s.packQty || 1) > 1 ? `（${s.packQty}${esc(p.unit || '')}/件）` : ''}</option>`).join('')}</select></td>
-        <td><input id="pickQty-${p.id}" type="number" min="1" value="1" style="width:58px;height:30px;border:1px solid #e6eae7;border-radius:7px;text-align:center">${p.specs.some(s => (s.packQty || 1) > 1 && s.stock >= (s.packQty || 1)) ? `<select id="pickUnit-${p.id}" style="height:30px;border:1px solid #e6eae7;border-radius:7px;margin-left:4px"><option value="1">散</option><option value="pack">件</option></select>` : ''}</td>
-        <td style="text-align:right"><button class="btn btn-sm btn-primary" onclick="addToCart('${p.id}')">加入</button></td>
-      </tr>`).join('')}</tbody></table>
+      <tbody id="pickBody"></tbody></table>
     </div>
     <div class="grid-2" style="grid-template-columns:1.6fr 1fr">
       <div class="panel">
@@ -681,6 +706,7 @@ async function renderPlace(page) {
         <p class="muted" id="soSubmitHint" style="font-size:11.5px;margin-top:10px;text-align:center">${S.payMethod === 'monthly' ? '提交后进入月结待发货，回款后在订单页登记' : '提交后进入待付款，收款后在订单页登记'}</p>
       </div>
     </div>`;
+  paintSalesPick();
 }
 window.previewSla = async region => {
   const box = document.getElementById('soSla');
@@ -691,8 +717,9 @@ window.previewSla = async region => {
   } catch (e) { box.textContent = ''; }
 };
 window.filterProductPick = keyword => {
-  const k = String(keyword || '').trim().toLowerCase();
-  document.querySelectorAll('tbody tr[data-pname]').forEach(tr => { tr.style.display = tr.dataset.pname.includes(k) ? '' : 'none'; });
+  S.cache.pickKw = String(keyword || '');
+  S.cache.pickPage = 1;
+  paintSalesPick();
 };
 window.setSalesPay = method => {
   const customer = (S.cache.customers || []).find(c => c.id === S.orderCustomer);
@@ -918,27 +945,60 @@ async function renderPerformance(page) {
 window.changeMonth = v => { S.cache.month = v; renderPage(); };
 
 /* ---------------- 商品库存 ---------------- */
+const SALES_PROD_PAGE_SIZE = 50;
+function salesProdRow(p) {
+  return `<tr>
+    <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b><br><small class="muted">${esc(p.sub || '')}${p.status !== 'on' ? ' · 已下架' : ''}</small></div></div></td>
+    <td class="price">${money(p.price)}</td>
+    <td>${p.stock < 100 ? `<span class="stock-low">${p.stock}</span>` : p.stock}</td>
+    <td>${p.sales}</td>
+    <td>${(p.specs || []).map(s => `<small class="muted">${esc(s.name)}：${s.stock} · ¥${s.price}</small>`).join('<br>')}</td>
+    <td style="text-align:right">${p.status === 'on' ? `<button class="btn btn-sm btn-primary" onclick="startOrderProduct('${p.id}')">代下单</button>` : '<span class="muted">已下架</span>'}</td>
+  </tr>`;
+}
+function paintSalesProds() {
+  const body = document.getElementById('salesProdBody');
+  if (!body) return;
+  const k = String(S.cache.pProdKw || '').trim().toLowerCase();
+  let list = S.cache.products || [];
+  if (k) list = list.filter(p => (p.name + ' ' + (p.sub || '')).toLowerCase().includes(k));
+  const pages = Math.max(1, Math.ceil(list.length / SALES_PROD_PAGE_SIZE));
+  const pn = Math.min(Math.max(1, Number(S.cache.pProdPage || 1)), pages);
+  S.cache.pProdPage = pn;
+  const view = list.slice((pn - 1) * SALES_PROD_PAGE_SIZE, pn * SALES_PROD_PAGE_SIZE);
+  body.innerHTML = view.map(salesProdRow).join('') || '<tr><td colspan="6"><div class="empty-compact">没有匹配的商品，换个关键字试试</div></td></tr>';
+  const info = document.getElementById('salesProdPage');
+  if (info) info.textContent = `第 ${pn} / ${pages} 页 · 共 ${list.length} 个品种`;
+  const pager = document.getElementById('salesProdPager');
+  if (pager) pager.innerHTML = pages > 1
+    ? `<button class="btn btn-sm btn-ghost" onclick="salesProdsPage(${pn - 1})" ${pn <= 1 ? 'disabled' : ''}>上一页</button>
+       <button class="btn btn-sm btn-ghost" onclick="salesProdsPage(${pn + 1})" ${pn >= pages ? 'disabled' : ''}>下一页</button>`
+    : '';
+}
+window.salesProdsPage = n => { S.cache.pProdPage = n; paintSalesProds(); };
 async function renderProducts(page) {
   const d = await api('/api/sales/products');
   S.cache.products = d.list;
+  S.cache.pProdKw = '';
+  S.cache.pProdPage = 1;
   const onSale = d.list.filter(p => p.status === 'on');
   page.innerHTML = `
     <div class="toolbar"><input id="prodKeyword" placeholder="搜索商品名称" oninput="filterSalesProducts(this.value)"><span class="grow"></span><span class="muted" style="font-size:12.5px">${onSale.length} 个在售商品</span></div>
     <div class="panel" style="padding:0;overflow:hidden">
+      <div style="display:flex;align-items:center;gap:10px;padding:10px 16px">
+        <span class="muted" id="salesProdPage" style="font-size:12.5px"></span>
+        <span class="grow"></span>
+        <span id="salesProdPager" style="display:flex;gap:8px"></span>
+      </div>
       <table><thead><tr><th>商品</th><th>价格</th><th>总库存</th><th>累计销量</th><th>规格库存</th><th style="text-align:right">操作</th></tr></thead>
-      <tbody>${d.list.map(p => `<tr data-name="${esc((p.name + ' ' + (p.sub || '')).toLowerCase())}">
-        <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b><br><small class="muted">${esc(p.sub || '')}${p.status !== 'on' ? ' · 已下架' : ''}</small></div></div></td>
-        <td class="price">${money(p.price)}</td>
-        <td>${p.stock < 100 ? `<span class="stock-low">${p.stock}</span>` : p.stock}</td>
-        <td>${p.sales}</td>
-        <td>${p.specs.map(s => `<small class="muted">${esc(s.name)}：${s.stock} · ¥${s.price}</small>`).join('<br>')}</td>
-        <td style="text-align:right">${p.status === 'on' ? `<button class="btn btn-sm btn-primary" onclick="startOrderProduct('${p.id}')">代下单</button>` : '<span class="muted">已下架</span>'}</td>
-      </tr>`).join('')}</tbody></table>
+      <tbody id="salesProdBody"></tbody></table>
     </div>`;
+  paintSalesProds();
 }
 window.filterSalesProducts = keyword => {
-  const k = String(keyword || '').trim().toLowerCase();
-  document.querySelectorAll('tbody tr[data-name]').forEach(tr => { tr.style.display = tr.dataset.name.includes(k) ? '' : 'none'; });
+  S.cache.pProdKw = String(keyword || '');
+  S.cache.pProdPage = 1;
+  paintSalesProds();
 };
 
 /* ---------------- 拜访记录 ---------------- */

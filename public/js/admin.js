@@ -293,7 +293,7 @@ async function renderDashboard(page) {
         <tbody>${ov.recent.map(o => `<tr><td>${o.orderNo}</td><td>${esc((o.address || {}).name || '-')}</td><td class="price">${money(o.pay)}</td><td><span class="badge ${orderBadgeClass(o)}">${orderStatusText(o)}</span></td><td class="muted">${new Date(o.createdAt).toLocaleString('zh-CN', { hour12: false })}</td></tr>`).join('')}</tbody></table>
       </div>
       <div class="panel">
-        <div class="panel-head"><h3>热销商品 TOP5</h3><span class="sub">累计销量</span></div>
+        <div class="panel-head"><h3>热销商品 TOP5</h3><span class="sub">所选区间真实成交件数</span></div>
         <table><thead><tr><th>商品</th><th>单价</th><th>毛利/件</th><th>销量</th><th>库存</th></tr></thead>
         <tbody>${ov.top.map(p => {
           const gross = Number(p.price || 0) - Number(p.cost || 0);
@@ -1632,7 +1632,7 @@ async function renderStockTable(body) {
   body.innerHTML = `
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
       <div class="kpi"><div class="label"><i>📦</i>商品总数</div><b>${d.list.length}</b><small>含下架商品</small></div>
-      <div class="kpi"><div class="label"><i>⚠️</i>库存预警</div><b>${sum.low || 0}</b><small>库存低于 100 件</small></div>
+      <div class="kpi"><div class="label"><i>⚠️</i>库存预警</div><b>${sum.low || 0}</b><small>低于偏低线（见店铺设置）</small></div>
       <div class="kpi"><div class="label"><i>⏳</i>近效期批次</div><b>${sum.expiringBatches || 0}</b><small>180 天内到期 · ${sum.expiringQty || 0} 件</small></div>
       <div class="kpi"><div class="label"><i>🚫</i>过期库存</div><b>${sum.expiredQty || 0}</b><small>已锁定不可售</small></div>
     </div>
@@ -2434,7 +2434,9 @@ window.saveGeo = async id => {
 
 /* ---------------- 店铺设置 ---------------- */
 async function renderSettings(page) {
-  const [d, payRes, erpRes, chk, prodRes] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null), api('/api/admin/integration').catch(() => null), api('/api/admin/pay/check').catch(() => null), api('/api/products?size=50').catch(() => null)]);
+  const [d, payRes, erpRes, chk, prodRes, acRes] = await Promise.all([api('/api/admin/settings'), api('/api/admin/pay').catch(() => null), api('/api/admin/integration').catch(() => null), api('/api/admin/pay/check').catch(() => null), api('/api/products?size=50').catch(() => null), api('/api/admin/auto-cancel').catch(() => null)]);
+  const ac = (acRes && acRes.cfg) || { enabled: true, hoursOnline: 24, hoursOffline: 72 };
+  const acSoon = (acRes && acRes.soon) || [];
   const comp = (d.settings.compliance) || { requireQual: false, enforceScope: false, returnDays: 7, qualWarnDays: 60 };
   const sms = (d.settings.sms) || { enabled: false, provider: 'mock', webhook: '', sign: '' };
   const erp = erpRes && erpRes.key ? erpRes : null;
@@ -2551,6 +2553,24 @@ async function renderSettings(page) {
       <div class="field"><label>给客户的收款说明</label><textarea id="opNote" rows="2" maxlength="120">${esc(op.note || '')}</textarea></div>
       <p class="muted" style="font-size:12px;margin:2px 0 12px">结算页会对客户展示以上信息；客户点「我已转账」后订单进入「待确认收款」，在订单列表点「确认收款」核销，订单才转待发货。</p>
       <button class="btn btn-primary" onclick="saveOfflinePay()">保存线下收款</button>
+    </div>
+    <div class="panel mt16" style="max-width:760px">
+      <div class="panel-head"><h3>订单超时自动取消</h3><span class="sub">待付款订单到点自动取消，释放库存与占用额度</span></div>
+      <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="acOn" style="width:auto;height:auto;margin:0"${ac.enabled !== false ? ' checked' : ''}>启用自动取消（月结订单不参与，由催收处理）</label></div>
+      <div class="row2">
+        <div class="field"><label>线上支付订单超时（小时）</label><input id="acOn1" type="number" min="1" max="720" value="${Number(ac.hoursOnline || 24)}"></div>
+        <div class="field"><label>线下转账/货到付款超时（小时）</label><input id="acOn2" type="number" min="1" max="720" value="${Number(ac.hoursOffline || 72)}"></div>
+      </div>
+      <p class="muted" style="font-size:12px;margin:2px 0 10px">取消时自动：退回该单占用的货款金与积分、按批次把库存加回、给客户发站内消息。转账单留 72 小时，避免客户已转账但财务还没核销就被取消。</p>
+      <div class="stat-strip" style="margin-bottom:10px">
+        <span>待付款待处理 <b class="warn">${acSoon.length}</b> 笔</span>
+        <span>最近到期 <b>${acSoon.length ? esc(acSoon[0].orderNo) + ' · 剩余 ' + acSoon[0].leftHours + ' 小时' : '无'}</b></span>
+      </div>
+      ${acSoon.length ? `<div class="table-wrap" style="max-height:200px;overflow:auto;margin-bottom:10px"><table><thead><tr><th>订单号</th><th>客户</th><th>金额</th><th>方式</th><th>剩余</th></tr></thead><tbody>${acSoon.map(s => `<tr><td>${esc(s.orderNo)}</td><td>${esc(s.customer || '—')}</td><td>${money(s.amount)}</td><td>${s.paymentMethod === 'offline' ? '线下' : '线上'}</td><td class="${s.leftHours <= 6 ? 'warn' : ''}">${s.leftHours} 小时</td></tr>`).join('')}</tbody></table></div>` : ''}
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-primary" style="width:auto" onclick="saveAutoCancel()">保存规则</button>
+        <button class="btn btn-ghost" style="width:auto" onclick="runAutoCancel()">立即执行一次</button>
+      </div>
     </div>
     <div class="panel mt16" style="max-width:760px">
       <div class="panel-head"><h3>合规与短信</h3><span class="sub">首营审核、经营范围管控、到货通知短信</span></div>
@@ -3004,6 +3024,24 @@ window.saveOfflinePay = async () => {
       note: $('#opNote').value.trim()
     } } } });
     toast('线下收款已保存，结算页即时生效');
+  } catch (e) { toast(e.message); }
+};
+window.saveAutoCancel = async () => {
+  try {
+    await api('/api/admin/auto-cancel', { method: 'PUT', body: { autoCancel: {
+      enabled: $('#acOn').checked,
+      hoursOnline: Number($('#acOn1').value || 24),
+      hoursOffline: Number($('#acOn2').value || 72)
+    } } });
+    toast('超时取消规则已保存');
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.runAutoCancel = async () => {
+  try {
+    const r = await api('/api/admin/auto-cancel/run', { method: 'POST', body: {} });
+    toast(r.cancelled ? `已取消 ${r.cancelled} 笔超时订单` : '当前没有超时未付款的订单');
+    renderPage();
   } catch (e) { toast(e.message); }
 };
 window.saveOrg = async () => {
