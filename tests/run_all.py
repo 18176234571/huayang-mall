@@ -31,6 +31,7 @@ SUITES = [
     ('test_shift.py', 18101, DEMO),
     ('test_delivery_smart.py', 18102, DEMO),
     ('test_storage.py', 18115, DEMO),
+    ('check_front_boot.py', 0, DEMO),
 ]
 
 
@@ -47,6 +48,13 @@ def wait_up(port, timeout=25):
 def main():
     results = []
     for name, port, seed in SUITES:
+        # check_ 开头的是纯静态自检，不需要起服务
+        if name.startswith('check_'):
+            p = subprocess.run([sys.executable, os.path.join(ROOT, 'tests', name)],
+                               capture_output=True, text=True, encoding='utf-8', errors='replace')
+            tail = [l for l in (p.stdout or '').split('\n') if '通过' in l]
+            results.append((name, 'PASS' if p.returncode == 0 else 'FAIL', tail[-1] if tail else ''))
+            continue
         if not os.path.exists(seed):
             results.append((name, 'SKIP', '缺少种子库 %s' % seed))
             continue
