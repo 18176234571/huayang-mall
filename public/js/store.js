@@ -1850,7 +1850,7 @@ function frequentTabBody(freq, orders, repl) {
         <label style="display:flex;align-items:center;gap:10px;flex:1;min-width:0">
           <input type="checkbox" class="rp-chk" checked data-pid="${x.productId}" data-spec="${esc(x.spec)}" data-price="${x.price}" data-max="${x.stock}" style="width:18px;height:18px;flex:0 0 auto">
           <img src="${x.img}" style="width:42px;height:42px;border-radius:8px;object-fit:cover;flex:0 0 auto">
-          <span style="min-width:0"><b style="font-size:13.5px">${esc(x.name)}</b><br><small class="muted">${esc(x.spec)} · ${due.length ? '约 ' + x.cycle + ' 天一次 · ' + (x.daysLeft <= 0 ? '已到最后补货日' : '还有 ' + x.daysLeft + ' 天') : '买过 ' + x.times + ' 次 / 累计 ' + x.qty + ' 件'}</small></span>
+          <span style="min-width:0"><b style="font-size:13.5px">${esc(x.name)}${x.source === 'monthly' ? ' <span class="tag" style="transform:scale(.85);background:#eef4ff;color:#1e3a5f">月度固定</span>' : ''}</b><br><small class="muted">${esc(x.spec)} · ${x.source === 'monthly' ? `每月 ${x.planDay} 号补货 · 建议 ${x.qty} 件 · ${x.daysLeft <= 0 ? '已到提醒日' : '还有 ' + x.daysLeft + ' 天'}` : (due.length ? '约 ' + x.cycle + ' 天一次 · ' + (x.daysLeft <= 0 ? '已到最后补货日' : '还有 ' + x.daysLeft + ' 天') : '买过 ' + x.times + ' 次 / 累计 ' + x.qty + ' 件')}</small></span>
         </label>
         <span style="display:flex;align-items:center;gap:6px">
           <button class="btn btn-ghost btn-sm" onclick="rpStep(${i},-1)">－</button>

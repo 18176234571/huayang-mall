@@ -2224,7 +2224,7 @@ async function renderMembers(page) {
     <div class="panel" style="padding:0;overflow:hidden">
       <table><thead><tr><th>会员</th><th>手机号</th><th>角色</th><th>客户类型</th><th>订单数</th><th>累计消费</th><th>货款金</th><th>积分</th><th>账期</th><th>最近下单</th><th>注册时间</th></tr></thead>
       <tbody>${view.map(u => `<tr>
-        <td><div class="goods-cell"><div style="width:34px;height:34px;border-radius:50%;background:#e8eef7;color:#16325b;display:flex;align-items:center;justify-content:center">${esc(String(u.name || '?').slice(0, 1))}</div><div><b>${esc(u.name)}</b>${u.company ? `<br><small class="muted">${esc(u.company)}</small>` : ''}</div></div></td>
+        <td><div class="goods-cell"><div style="width:34px;height:34px;border-radius:50%;background:#e8eef7;color:#16325b;display:flex;align-items:center;justify-content:center">${esc(String(u.name || '?').slice(0, 1))}</div><div><b>${esc(u.name)}</b>${u.company ? `<br><small class="muted">${esc(u.company)}</small>` : ''}</div></div>${u.role === 'user' ? `<button class="btn btn-sm btn-ghost" style="margin-top:6px" onclick="openPlan('${u.id}','')">月度用量</button>` : ''}</td>
         <td>${u.phone}</td><td><span class="badge ${u.role === 'admin' ? 'b-gold' : (u.role === 'sales' ? 'b-blue' : 'b-green')}">${u.role === 'admin' ? '管理员' : (u.role === 'sales' ? '业务员' : '会员')}</span>${u.role === 'user' ? `<br><small class="muted">${esc(u.salesName || '未分配业务员')}</small>` : ''}</td>
         <td>${u.role === 'user' ? `<select class="biz-select" onchange="setMemberBizType('${u.id}', this.value)"><option value="terminal" ${u.bizType !== 'commercial' ? 'selected' : ''}>第三终端</option><option value="commercial" ${u.bizType === 'commercial' ? 'selected' : ''}>商业公司</option></select>` : '-'}</td>
         <td>${u.orderCount}${u.orderCount >= 2 ? ' <span class="badge b-green">复购</span>' : ''}</td>
@@ -4038,6 +4038,7 @@ async function renderReplenish(page) {
           <span class="muted" style="font-size:12.5px">预计 ${money(x.amount)}</span>
           <span style="flex:1"></span>
           <button class="btn btn-sm btn-ghost" onclick="copyPhone('${esc(x.phone)}')">复制手机号</button>
+          <button class="btn btn-sm btn-ghost" onclick="openPlan('${x.userId}','')">月度用量</button>
         </div>
         <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
           ${x.items.map(i => `<span class="tag" title="${esc(i.spec)} · ${i.daysLeft <= 0 ? '已到补货日' : i.daysLeft + ' 天后'}">${esc(i.name)} ${i.qty}件 · ${i.daysLeft <= 0 ? '已到期' : i.daysLeft + '天'}</span>`).join('')}
@@ -4048,6 +4049,95 @@ async function renderReplenish(page) {
 window.copyPhone = phone => {
   if (!phone) return;
   navigator.clipboard.writeText(phone).then(() => toast('已复制 ' + phone)).catch(() => toast(phone));
+};
+
+/* ---------------- 客户月度固定用量：到点自动进补货提醒 ---------------- */
+function planTable(list) {
+  if (!list.length) return '<div class="empty" style="padding:16px 0">还没有设置月度用量。可点「按历史自动生成」，或搜商品逐个添加。</div>';
+  return `<table><thead><tr><th>品种</th><th>规格</th><th>每月用量</th><th>提醒日</th><th>下次提醒</th><th>状态</th><th></th></tr></thead>
+  <tbody>${list.map(x => `<tr>
+    <td><b>${esc(x.name)}</b>${x.note ? `<br><small class="muted">${esc(x.note)}</small>` : ''}</td>
+    <td class="muted">${esc(x.spec)}</td>
+    <td><b>${x.qty}</b> 件</td>
+    <td>每月 ${x.day} 号</td>
+    <td>${x.dueAt}${x.daysLeft <= 0 ? ' <span class="badge b-gold">已到</span>' : ` <small class="muted">${x.daysLeft}天后</small>`}</td>
+    <td>${x.available ? '<span class="badge b-green">可下单</span>' : '<span class="badge b-gray">缺货/下架</span>'}</td>
+    <td><button class="btn btn-sm btn-ghost" onclick="planDel('${x.id}')">删除</button></td>
+  </tr>`).join('')}</tbody></table>`;
+}
+window.openPlan = async (uid, name) => {
+  const d = await api('/api/admin/customers/' + uid + '/monthly-plan');
+  window.PLAN = { uid: uid, name: d.user.name || name, list: d.list || [] };
+  drawPlan();
+};
+function drawPlan() {
+  const c = window.PLAN;
+  openModal(`
+    <h3 style="margin-bottom:6px">月度固定用量 · ${esc(c.name)}</h3>
+    <p class="muted" style="font-size:12.5px;margin-bottom:12px">给固定品种设好每月用量和提醒日，到点自动出现在客户的「常购复购」和业务员的「该补货了」里，不必等历史单量攒够 2 次。</p>
+    <div id="plBody">${planTable(c.list)}</div>
+    <div class="toolbar" style="margin-top:14px;flex-wrap:wrap">
+      <input id="plKw" placeholder="搜商品名，如 氯化钠" style="flex:1;min-width:180px">
+      <button class="btn btn-sm btn-ghost" onclick="planSearch()">搜商品</button>
+      <button class="btn btn-sm btn-ghost" onclick="planImport()">按历史自动生成</button>
+    </div>
+    <div id="plPick" style="margin-top:10px"></div>
+  `);
+}
+window.planSearch = async () => {
+  const kw = ($('#plKw').value || '').trim();
+  if (!kw) return toast('先输入商品名关键词');
+  const d = await api('/api/admin/products?keyword=' + encodeURIComponent(kw) + '&status=on');
+  const list = (d.list || []).slice(0, 8);
+  $('#plPick').innerHTML = list.length ? `<div class="panel" style="padding:10px 12px"><b style="font-size:13px">选择品种</b>
+    ${list.map(p => `<div style="padding:8px 0;border-bottom:1px dashed #eef0ee;display:flex;align-items:center;gap:10px">
+      <span style="flex:1">${esc(p.name)}<br><small class="muted">${esc((p.specs || []).map(s => s.name).join(' / ').slice(0, 60))}</small></span>
+      <button class="btn btn-sm btn-primary" onclick="planPick('${p.id}')">选择</button>
+    </div>`).join('')}</div>` : '<div class="empty">没搜到在售商品</div>';
+};
+window.planPick = async (pid) => {
+  const d = await api('/api/admin/products/' + pid);
+  const p = d.product || d;
+  window.PLAN.pick = p;
+  $('#plPick').innerHTML = `<div class="panel" style="padding:14px 16px">
+    <b>${esc(p.name)}</b>
+    <div class="field" style="margin-top:10px"><label>规格</label>
+      <select id="plSpec">${(p.specs || []).map(s => `<option value="${esc(s.name)}">${esc(s.name)} · ¥${s.price} · 库存 ${s.stock}</option>`).join('')}</select></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+      <div class="field" style="flex:1;min-width:120px"><label>每月用量（件）</label><input id="plQty" type="number" min="1" value="10"></div>
+      <div class="field" style="flex:1;min-width:120px"><label>每月几号提醒（1-28）</label><input id="plDay" type="number" min="1" max="28" value="25"></div>
+    </div>
+    <div class="field" style="margin-top:10px"><label>备注（选填）</label><input id="plNote" placeholder="如：诊所输液固定用量"></div>
+    <div style="margin-top:12px;display:flex;gap:8px"><button class="btn btn-primary btn-sm" onclick="planSave()">保存</button>
+      <button class="btn btn-sm btn-ghost" onclick="$('#plPick').innerHTML=''">取消</button></div>
+  </div>`;
+};
+window.planSave = async () => {
+  const c = window.PLAN;
+  const body = {
+    productId: c.pick.id, spec: $('#plSpec').value,
+    qty: Number($('#plQty').value), day: Number($('#plDay').value), note: $('#plNote').value
+  };
+  try {
+    const d = await api('/api/admin/customers/' + c.uid + '/monthly-plan', { method: 'POST', body });
+    c.list = d.list; drawPlan(); toast('已保存月度用量');
+  } catch (e) { toast(e.message); }
+};
+window.planDel = async (id) => {
+  const c = window.PLAN;
+  if (!confirm('删除这条月度用量？')) return;
+  try {
+    const d = await api('/api/admin/customers/' + c.uid + '/monthly-plan/' + id, { method: 'DELETE' });
+    c.list = d.list; drawPlan(); toast('已删除');
+  } catch (e) { toast(e.message); }
+};
+window.planImport = async () => {
+  const c = window.PLAN;
+  try {
+    const d = await api('/api/admin/customers/' + c.uid + '/monthly-plan/import', { method: 'POST' });
+    c.list = d.list; drawPlan();
+    toast(d.added ? '已按历史生成 ' + d.added + ' 项，可按需调整用量与提醒日' : '历史品种都已设置过');
+  } catch (e) { toast(e.message); }
 };
 window.exportReplenish = async () => {
   try {

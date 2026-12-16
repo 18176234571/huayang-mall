@@ -168,6 +168,8 @@ window.addEventListener('resize', () => { if (window.innerWidth > 900) document.
 /* ---------------- 工作台 ---------------- */
 async function renderDashboard(page) {
   const d = await api('/api/sales/overview');
+  let rep = { horizon: 7, count: 0, list: [] };
+  try { rep = await api('/api/sales/replenish?horizon=7'); } catch (e) { }
   const c = d.cards;
   const max = Math.max(1, ...d.recent.map(o => o.pay));
   page.innerHTML = `
@@ -209,8 +211,19 @@ async function renderDashboard(page) {
       <div style="flex:1;min-width:220px"><b>我的专属分享码</b><p class="muted" style="font-size:12.5px;margin:4px 0 0">客户扫码进店后自动带上你的邀请码，注册即归属你的客户池。</p></div>
       <span class="badge b-green" style="font-size:14px">${esc(S.user.salesCode || '未设置')}</span>
       <button class="btn btn-primary btn-sm" onclick="openShare()">生成分享海报</button>
+    </div>
+    <div class="panel mt16">
+      <div class="panel-head"><h3>我的客户该补货了</h3><span class="sub">未来 ${rep.horizon || 7} 天 · ${rep.count || 0} 家</span></div>
+      ${(rep.list || []).length ? `<table><thead><tr><th>客户</th><th>该补品种</th><th>预计金额</th><th></th></tr></thead>
+      <tbody>${rep.list.map(x => `<tr>
+        <td><b>${esc(x.name)}</b><br><small class="muted">${esc(x.phone)}</small></td>
+        <td style="max-width:340px">${x.items.map(i => `<span class="tag" title="${esc(i.spec)}">${esc(i.name)} ${i.qty}件${i.source === 'monthly' ? ' · 月度' : (i.daysLeft <= 0 ? ' · 已到' : ' · ' + i.daysLeft + '天')}</span>`).join(' ')}</td>
+        <td class="price">${money(x.amount)}</td>
+        <td><button class="btn btn-sm btn-primary" onclick="placeFor('${x.userId}')">代客下单</button></td>
+      </tr>`).join('')}</tbody></table>` : '<div class="empty-compact">未来 7 天没有需要补货的客户。客户同一品种买过 2 次、或后台设了月度用量后，这里会自动出现。</div>'}
     </div>`;
 }
+window.placeFor = id => { S.orderCustomer = id; go('place'); };
 window.openShare = () => {
   const code = S.user.salesCode || '';
   if (!code) return toast('账号还没有邀请码，请联系管理员设置');

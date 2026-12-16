@@ -271,6 +271,72 @@ module.exports = function install(ctx) {
     ok(res, { added, skipped, cartCount: cart.length, fromOrder: order.orderNo });
   });
 
+  /* 月度固定用量：诊所/药店固定品种（如输液）每月用量，不依赖历史单量也能提醒补货 */
+  function planOf(u) { if (!Array.isArray(u.monthlyPlan)) u.monthlyPlan = []; return u.monthlyPlan; }
+  function planDay(v) { const n = Math.round(num(v)); return Math.max(1, Math.min(28, n || 1)); }
+  /** 该提醒日在本月还没过就取本月，过了取下月，返回 YYYY-MM-DD（北京） */
+  function nextPlanYmd(day) {
+    const t = planDay(day);
+    const now = today();
+    const y = Number(now.slice(0, 4)), m = Number(now.slice(5, 7)), d = Number(now.slice(8, 10));
+    const pad = n => String(n).padStart(2, '0');
+    if (d <= t) return y + '-' + pad(m) + '-' + pad(t);
+    const nm = m === 12 ? [y + 1, 1] : [y, m + 1];
+    return nm[0] + '-' + pad(nm[1]) + '-' + pad(t);
+  }
+  function planRow(u, pl, horizon) {
+    if (pl.active === false) return null;
+    const p = db.products.find(x => x.id === pl.productId);
+    const sp = p && (p.specs || []).find(s => s.name === pl.spec);
+    const dueYmd = nextPlanYmd(pl.day);
+    const daysLeft = daysBetween(today(), dueYmd);
+    if (daysLeft > horizon) return null;
+    return {
+      productId: pl.productId, spec: pl.spec, name: p ? p.name : (pl.name || pl.productId),
+      img: p ? p.img : '', price: sp ? sp.price : 0, stock: sp ? sp.stock : 0,
+      available: Boolean(p && p.status === 'on' && sp && sp.stock > 0),
+      cycle: 0, lastAt: '', dueAt: dueYmd, daysLeft,
+      qty: Math.max(1, Math.round(num(pl.qty) || 1)),
+      source: 'monthly', planId: pl.id, planDay: planDay(pl.day)
+    };
+  }
+  function planView(u) {
+    return planOf(u).map(pl => {
+      const p = db.products.find(x => x.id === pl.productId);
+      const sp = p && (p.specs || []).find(s => s.name === pl.spec);
+      const dueYmd = nextPlanYmd(pl.day);
+      return {
+        id: pl.id, productId: pl.productId, spec: pl.spec,
+        name: p ? p.name : (pl.name || pl.productId), img: p ? p.img : '',
+        price: sp ? sp.price : 0, stock: sp ? sp.stock : 0,
+        available: Boolean(p && p.status === 'on' && sp && sp.stock > 0),
+        qty: Math.max(1, Math.round(num(pl.qty) || 1)), day: planDay(pl.day),
+        note: pl.note || '', active: pl.active !== false,
+        dueAt: dueYmd, daysLeft: daysBetween(today(), dueYmd)
+      };
+    }).sort((a, b) => a.day - b.day);
+  }
+  function savePlan(u, body, planId) {
+    const b = body || {};
+    const p = db.products.find(x => x.id === String(b.productId || ''));
+    if (!p) return { err: '商品不存在' };
+    const spec = String(b.spec || '').trim();
+    const sp = (p.specs || []).find(s => s.name === spec);
+    if (!sp) return { err: '规格不存在' };
+    const list = planOf(u);
+    const hit = planId ? list.find(x => x.id === planId) : list.find(x => x.productId === p.id && x.spec === spec);
+    const data = {
+      productId: p.id, spec, name: p.name,
+      qty: Math.max(1, Math.round(num(b.qty) || 1)),
+      day: planDay(b.day), note: String(b.note || '').trim().slice(0, 60),
+      active: b.active !== false, updatedAt: nowStr()
+    };
+    if (hit) { Object.assign(hit, data); return { plan: hit }; }
+    const pl = Object.assign({ id: 'mp' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4), createdAt: nowStr() }, data);
+    list.push(pl);
+    return { plan: pl };
+  }
+
   /* 补货提醒：按同一商品的历史购买间隔推算“该补货了”，到点前 N 天放进提醒 */
   function purchaseSeries(userId) {
     const map = {};
@@ -310,8 +376,16 @@ module.exports = function install(ctx) {
         price: sp ? sp.price : 0, stock: sp ? sp.stock : 0,
         available: Boolean(p && p.status === 'on' && sp && sp.stock > 0),
         cycle, lastAt: lastAt.toISOString(), dueAt: due.toISOString(), daysLeft,
-        qty: Math.max(1, Math.round(avgQty))
+        qty: Math.max(1, Math.round(avgQty)), source: 'history'
       });
+    });
+    /* 合入月度固定用量：同品种取更早的那个提醒日 */
+    planOf(user).forEach(pl => {
+      const row = planRow(user, pl, horizon);
+      if (!row) return;
+      const i = out.findIndex(x => x.productId === row.productId && x.spec === row.spec);
+      if (i < 0) out.push(row);
+      else if (row.daysLeft < out[i].daysLeft) out[i] = row;
     });
     return out.sort((a, b) => a.daysLeft - b.daysLeft);
   }
@@ -358,6 +432,57 @@ module.exports = function install(ctx) {
     const mine = db.users.filter(u => u.role === 'user' && u.salesId === me.id).map(u => u.id);
     const list = board.list.filter(x => mine.includes(x.userId));
     ok(res, { horizon: board.horizon, count: list.length, list });
+  });
+
+  /* 后台：客户的月度固定用量（到点自动进补货提醒，不依赖历史单量） */
+  function planOwner(req, res, id) {
+    if (!adminGuard(req, res)) return null;
+    const u = db.users.find(x => x.id === id && x.role === 'user');
+    if (!u) { fail(res, '客户不存在', 404); return null; }
+    return u;
+  }
+  route('GET', '/api/admin/customers/:id/monthly-plan', (req, res, p) => {
+    const u = planOwner(req, res, p.id); if (!u) return;
+    ok(res, { user: { id: u.id, name: u.name, phone: u.phone }, list: planView(u) });
+  });
+  route('POST', '/api/admin/customers/:id/monthly-plan', async (req, res, p) => {
+    const u = planOwner(req, res, p.id); if (!u) return;
+    const b = await readBody(req);
+    const r = savePlan(u, b, b.id || '');
+    if (r.err) return fail(res, r.err);
+    audit(req, 'customer.monthlyPlan', `${u.name} 月度用量 ${r.plan.name} ${r.plan.qty}件/月 每月${r.plan.day}号`);
+    const view = planView(u).find(x => x.id === r.plan.id) || r.plan;
+    save(); ok(res, { plan: view, list: planView(u) });
+  });
+  route('DELETE', '/api/admin/customers/:id/monthly-plan/:planId', (req, res, p) => {
+    const u = planOwner(req, res, p.id); if (!u) return;
+    const list = planOf(u);
+    const i = list.findIndex(x => x.id === p.planId);
+    if (i < 0) return fail(res, '该用量不存在', 404);
+    const name = list[i].name;
+    list.splice(i, 1);
+    audit(req, 'customer.monthlyPlan.del', `${u.name} 删除月度用量 ${name}`);
+    save(); ok(res, { list: planView(u) });
+  });
+  /* 一键按历史购买生成：把买过的品种按月均用量填好，提醒日取最近一次下单的日 */
+  route('POST', '/api/admin/customers/:id/monthly-plan/import', (req, res, p) => {
+    const u = planOwner(req, res, p.id); if (!u) return;
+    const map = purchaseSeries(u.id);
+    let added = 0;
+    Object.keys(map).forEach(k => {
+      const rows = map[k];
+      const [pid, spec] = k.split('|');
+      const p2 = db.products.find(x => x.id === pid);
+      if (!p2 || !(p2.specs || []).some(s => s.name === spec)) return;
+      if (planOf(u).some(pl => pl.productId === pid && pl.spec === spec)) return;
+      const last = rows[rows.length - 1];
+      const lastDay = Number(tz.ymd(last.at).slice(8, 10));
+      const avgQty = rows.reduce((s, r) => s + r.qty, 0) / rows.length;
+      const r2 = savePlan(u, { productId: pid, spec, qty: Math.max(1, Math.round(avgQty)), day: lastDay, note: '按历史自动生成' });
+      if (!r2.err) added += 1;
+    });
+    audit(req, 'customer.monthlyPlan.import', `${u.name} 按历史生成月度用量 ${added} 项`);
+    save(); ok(res, { added, list: planView(u) });
   });
 
   /* ================================================================
