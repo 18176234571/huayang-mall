@@ -4089,15 +4089,16 @@ window.planSearch = async () => {
   if (!kw) return toast('先输入商品名关键词');
   const d = await api('/api/admin/products?keyword=' + encodeURIComponent(kw) + '&status=on');
   const list = (d.list || []).slice(0, 8);
+  window.PLAN.search = list;
   $('#plPick').innerHTML = list.length ? `<div class="panel" style="padding:10px 12px"><b style="font-size:13px">选择品种</b>
-    ${list.map(p => `<div style="padding:8px 0;border-bottom:1px dashed #eef0ee;display:flex;align-items:center;gap:10px">
+    ${list.map((p, i) => `<div style="padding:8px 0;border-bottom:1px dashed #eef0ee;display:flex;align-items:center;gap:10px">
       <span style="flex:1">${esc(p.name)}<br><small class="muted">${esc((p.specs || []).map(s => s.name).join(' / ').slice(0, 60))}</small></span>
-      <button class="btn btn-sm btn-primary" onclick="planPick('${p.id}')">选择</button>
+      <button class="btn btn-sm btn-primary" onclick="planPick(${i})">选择</button>
     </div>`).join('')}</div>` : '<div class="empty">没搜到在售商品</div>';
 };
-window.planPick = async (pid) => {
-  const d = await api('/api/admin/products/' + pid);
-  const p = d.product || d;
+window.planPick = i => {
+  const p = (window.PLAN.search || [])[i];
+  if (!p) return;
   window.PLAN.pick = p;
   $('#plPick').innerHTML = `<div class="panel" style="padding:14px 16px">
     <b>${esc(p.name)}</b>
