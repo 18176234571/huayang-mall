@@ -1257,6 +1257,18 @@ function gateUser(req, res) {
   return user;
 }
 
+/* 店铺名片：公开接口，只给店名/客服电话等非敏感信息，供登录页显示联系方式 */
+route('GET', '/api/public/shop', (req, res) => {
+  const s = db.settings || {};
+  ok(res, {
+    shopName: s.shopName || '华阳自营商城',
+    servicePhone: s.servicePhone || '',
+    serviceTime: s.serviceTime || '周一至周六 08:30-17:30',
+    slogan: s.slogan || '正品直供 健康到家',
+    company: s.company || '广东华阳药业有限公司'
+  });
+});
+
 route('GET', '/api/home', (req, res) => {
   const cu = gateUser(req, res); if (!cu) return;
   const lock = customerGate(cu).priceLocked;

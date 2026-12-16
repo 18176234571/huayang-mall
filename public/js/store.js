@@ -33,7 +33,7 @@ async function api(path, opt = {}) {
 
 function svcPhone() {
   const s = (state.home && state.home.settings) || {};
-  return s.servicePhone || '0759-0000000（待开通）';
+  return s.servicePhone || (state.shop && state.shop.servicePhone) || '0759-3126078';
 }
 /* 页头页脚客服电话跟随后台「店铺设置 → 客服电话」，避免两处不一致 */
 function syncSvcPhone() {
@@ -1793,7 +1793,10 @@ function boot() {
   window.addEventListener('hashchange', render);
   (async () => {
     await loadUser();
-    if (!state.user) { syncHeader(); renderGuestWall(); return; }
+    if (!state.user) {
+      try { state.shop = await api('/api/public/shop'); } catch { state.shop = null; }
+      syncHeader(); syncSvcPhone(); renderGuestWall(); return;
+    }
     await bootAfterLogin();
   })();
 }

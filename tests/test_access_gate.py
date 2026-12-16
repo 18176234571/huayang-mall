@@ -138,6 +138,9 @@ def main():
             chk('未登录拦截' + name, s == 401, '%s %s' % (s, d.get('message', '')))
         s, d = call('GET', '/api/health')
         chk('健康检查仍公开', s == 200, s)
+        s, d = call('GET', '/api/public/shop')
+        chk('店铺名片公开可读', s == 200 and d.get('shopName') == '华阳自营商城', s)
+        chk('店铺名片只给联系方式不含商品', s == 200 and 'products' not in d and 'hot' not in d, list(d)[:6])
 
         # ---------- 2. 正常客户 ----------
         t = login('13900000001')
