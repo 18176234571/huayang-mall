@@ -303,8 +303,8 @@ async function renderList(query) {
   const crumbTail = keyword ? '搜索“' + esc(keyword) + '”' : (catName ? esc(catName) : (isHot ? '热销榜单' : (isNew ? '最新上架' : '全部商品')));
   return `
   <div class="crumbs"><a href="#/">首页</a> / ${crumbTail}</div>
-  ${isHot ? `<div class="board-head"><div><h2>🔥 热销榜单</h2><p>按近 30 天累计销量排序 · 共 ${data.total} 个在售品种，可在左侧按分类缩小范围</p></div><span class="board-tag">销量优先</span></div>` : ''}
-  ${isNew ? `<div class="board-head"><div><h2>🆕 最新上架</h2><p>最近上架的品种排在前面 · 共 ${data.total} 个</p></div><span class="board-tag">新品</span></div>` : ''}
+  ${isHot ? `<div class="board-head"><div><h2>🔥 热销榜单</h2><p>按近 30 天累计销量排序，可在左侧按分类缩小范围</p></div><span class="board-tag">销量优先</span></div>` : ''}
+  ${isNew ? `<div class="board-head"><div><h2>🆕 最新上架</h2><p>最近上架的品种排在前面</p></div><span class="board-tag">新品</span></div>` : ''}
   <div class="list-layout">
     <aside class="filter">
       <h4>商品分类</h4>
