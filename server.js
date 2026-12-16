@@ -1382,6 +1382,11 @@ route('GET', '/api/products', (req, res, params, query) => {
   }
   if (query.min) list = list.filter(p => p.price >= Number(query.min));
   if (query.max) list = list.filter(p => p.price <= Number(query.max));
+  /* 列表展示的销量按近 30 天真实成交件数给，导入时的累计值不再直接对外 */
+  {
+    const realSales = recentSalesMap(30);
+    list = list.map(p => ({ ...p, sales: Number(realSales.get(p.id) || 0) }));
+  }
   const sort = query.sort || 'default';
   if (sort === 'priceAsc') list.sort((a, b) => a.price - b.price);
   else if (sort === 'priceDesc') list.sort((a, b) => b.price - a.price);
@@ -1413,7 +1418,11 @@ route('GET', '/api/products/:id', (req, res, p) => {
   if (!product) return fail(res, '商品不存在', 404);
   const related = db.products.filter(x => x.status === 'on' && x.catId === product.catId && x.id !== product.id).slice(0, 4);
   const lock = customerGate(cu).priceLocked;
-  const out = { product: lock ? lockPrices(product) : product, related: lock ? lockPrices(related) : related };
+  const realSales = recentSalesMap(30);
+  const withReal = x => ({ ...x, sales: Number(realSales.get(x.id) || 0) });
+  const pv = withReal(product);
+  const rv = related.map(withReal);
+  const out = { product: lock ? lockPrices(pv) : pv, related: lock ? lockPrices(rv) : rv };
   if (lock) out.priceLocked = true;
   ok(res, out);
 });

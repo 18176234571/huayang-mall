@@ -379,10 +379,10 @@ function renderProduct(p, related) {
         ${locked
           ? '<span class="price-locked-lg">🔒 资质通过后可见价格</span>'
           : `<span class="price now"><small>¥</small>${Number(p.price).toFixed(2)}</span>
-        <span class="market">${money(p.marketPrice)}</span>
+        ${p.marketPrice > p.price ? `<span class="market">${money(p.marketPrice)}</span>` : ''}
         <span class="off">${off ? off + ' 折' : '自营价'}</span>`}
       </div>
-      <div class="meta-row"><span>累计销量 ${p.sales} 件</span>${stockChip(p.stock)}<span class="chip">发货地 广东湛江</span>${p.coldChain ? '<span class="chip line">冷链配送</span>' : ''}${p.traceRequired ? '<span class="chip line">批号可追溯</span>' : ''}</div>
+      <div class="meta-row">${Number(p.sales) > 0 ? `<span>近 30 天售 ${p.sales} 件</span>` : '<span>现货可发</span>'}${stockChip(p.stock)}<span class="chip">发货地 广东湛江</span>${p.coldChain ? '<span class="chip line">冷链配送</span>' : ''}${p.traceRequired ? '<span class="chip line">批号可追溯</span>' : ''}</div>
       <div id="stockBoard" class="scope-note" style="display:none"></div>
       <div id="agPriceNote" class="scope-note" style="display:none"></div>
       ${saleScopeText(p) ? `<div class="scope-note">📍 销售限制：${esc(saleScopeText(p))}，下单时按收货地址与客户类型校验</div>` : ''}
