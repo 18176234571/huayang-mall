@@ -1232,6 +1232,15 @@ function recentSalesMap(days) {
   return m;
 }
 
+/* 多规格商品对外展示「起价」：取最低可售规格价，主价高于它时标起价 */
+function displayPrice(p) {
+  const prices = (p.specs || []).map(s => Number(s.price)).filter(n => Number.isFinite(n) && n > 0);
+  if (!prices.length) return { price: p.price, fromPrice: false };
+  const min = Math.min(...prices);
+  if (min < Number(p.price || 0) - 0.0001) return { price: min, fromPrice: true };
+  return { price: p.price, fromPrice: false };
+}
+
 function hotPick(onSale, n) {
   const picked = [];
   const seen = new Set();
@@ -1380,13 +1389,14 @@ route('GET', '/api/products', (req, res, params, query) => {
     list = list.filter(p => p.name.includes(k) || p.sub.includes(k) || p.tags.join(' ').includes(k)
       || (p.barcode && p.barcode.includes(k)));   /* 支持扫码枪把内部编码打进搜索框 */
   }
-  if (query.min) list = list.filter(p => p.price >= Number(query.min));
-  if (query.max) list = list.filter(p => p.price <= Number(query.max));
-  /* 列表展示的销量按近 30 天真实成交件数给，导入时的累计值不再直接对外 */
+  /* 列表展示的销量按近 30 天真实成交件数给，导入时的累计值不再直接对外；
+     展示价取最低可售规格价（多规格商品标「起」），避免主价与规格价不一致误导客户 */
   {
     const realSales = recentSalesMap(30);
-    list = list.map(p => ({ ...p, sales: Number(realSales.get(p.id) || 0) }));
+    list = list.map(p => ({ ...p, sales: Number(realSales.get(p.id) || 0), ...displayPrice(p) }));
   }
+  if (query.min) list = list.filter(p => p.price >= Number(query.min));
+  if (query.max) list = list.filter(p => p.price <= Number(query.max));
   const sort = query.sort || 'default';
   if (sort === 'priceAsc') list.sort((a, b) => a.price - b.price);
   else if (sort === 'priceDesc') list.sort((a, b) => b.price - a.price);
@@ -1419,7 +1429,7 @@ route('GET', '/api/products/:id', (req, res, p) => {
   const related = db.products.filter(x => x.status === 'on' && x.catId === product.catId && x.id !== product.id).slice(0, 4);
   const lock = customerGate(cu).priceLocked;
   const realSales = recentSalesMap(30);
-  const withReal = x => ({ ...x, sales: Number(realSales.get(x.id) || 0) });
+  const withReal = x => ({ ...x, sales: Number(realSales.get(x.id) || 0), ...displayPrice(x) });
   const pv = withReal(product);
   const rv = related.map(withReal);
   const out = { product: lock ? lockPrices(pv) : pv, related: lock ? lockPrices(rv) : rv };

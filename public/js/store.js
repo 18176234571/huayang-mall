@@ -157,7 +157,7 @@ function productCard(p, rank) {
       <div class="foot">
         <div>${noPrice
           ? '<span class="price-locked">🔒 资质通过后可见价</span>'
-          : `<span class="price"><small>¥</small>${Number(p.price).toFixed(2)}</span>${p.marketPrice > p.price ? `<span class="market">${money(p.marketPrice)}</span>` : ''}`}</div>
+          : `<span class="price"><small>¥</small>${Number(p.price).toFixed(2)}${p.fromPrice ? '<em style="font-size:11px;font-style:normal;margin-left:1px">起</em>' : ''}</span>${p.marketPrice > p.price ? `<span class="market">${money(p.marketPrice)}</span>` : ''}`}</div>
         <span class="sales">${Number(p.sales) > 0 ? `已售 ${p.sales}` : '现货可发'}</span>
       </div>
     </div>
@@ -378,7 +378,7 @@ function renderProduct(p, related) {
       <div class="price-row">
         ${locked
           ? '<span class="price-locked-lg">🔒 资质通过后可见价格</span>'
-          : `<span class="price now"><small>¥</small>${Number(p.price).toFixed(2)}</span>
+          : `<span class="price now"><small>¥</small>${Number(p.price).toFixed(2)}${p.fromPrice ? '<em style="font-size:12px;font-style:normal;margin-left:2px">起</em>' : ''}</span>
         ${p.marketPrice > p.price ? `<span class="market">${money(p.marketPrice)}</span>` : ''}
         <span class="off">${off ? off + ' 折' : '自营价'}</span>`}
       </div>
