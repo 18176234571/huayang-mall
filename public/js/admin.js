@@ -1462,6 +1462,16 @@ async function renderInventory(page) {
 async function renderStockTable(body) {
   const d = await api('/api/admin/inventory');
   const sum = d.summary || {};
+  /* 1556 个品种全量渲染会卡（每行还带图），改前端分页 + 搜索 + 只看预警 */
+  const q = String(S.cache.invQ || '').trim().toLowerCase();
+  const onlyLow = !!S.cache.invLow;
+  let rows = d.list;
+  if (q) rows = rows.filter(p => (p.name + ' ' + (p.specs || []).map(s => s.name).join(' ')).toLowerCase().includes(q));
+  if (onlyLow) rows = rows.filter(p => p.warn);
+  const size = 40;
+  const totalPages = Math.max(1, Math.ceil(rows.length / size));
+  const pageNo = Math.min(Math.max(1, Number(S.cache.invPage || 1)), totalPages);
+  const view = rows.slice((pageNo - 1) * size, pageNo * size);
   body.innerHTML = `
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
       <div class="kpi"><div class="label"><i>📦</i>商品总数</div><b>${d.list.length}</b><small>含下架商品</small></div>
@@ -1471,8 +1481,15 @@ async function renderStockTable(body) {
     </div>
     <div class="panel mt16" style="padding:0;overflow:hidden">
       <div style="padding:18px 22px" class="panel-head"><h3>库存明细</h3><span class="sub">出库按有效期先进先出，过期批次自动不计入可售</span></div>
+      <div class="toolbar" style="padding:0 22px 12px">
+        <input id="invQ" placeholder="搜商品名或规格" value="${esc(S.cache.invQ || '')}" style="width:240px" onkeydown="if(event.key==='Enter')invSearch()">
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px"><input type="checkbox" ${onlyLow ? 'checked' : ''} onchange="invLow(this.checked)">只看库存预警</label>
+        <button class="btn btn-sm btn-primary" onclick="invSearch()">查询</button>
+        <span class="grow"></span>
+        <span class="muted" style="font-size:12px">共 ${rows.length} 个品种</span>
+      </div>
       <table><thead><tr><th>商品</th><th>规格库存</th><th>批次</th><th>总库存</th><th>累计销量</th><th style="text-align:right">操作</th></tr></thead>
-      <tbody>${d.list.map(p => `<tr>
+      <tbody>${view.map(p => `<tr>
         <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b><br><small class="muted">${p.status === 'on' ? '在售' : '已下架'}</small></div></div></td>
         <td>${p.specs.map(s => `<small class="muted">${esc(s.name)}：${s.stock}</small>`).join('<br>')}</td>
         <td><small class="muted">${p.specs.reduce((n, s) => n + (s.batches || []).length, 0)} 个批次</small>
@@ -1481,9 +1498,20 @@ async function renderStockTable(body) {
         <td><input id="st-${p.id}" type="number" value="${p.stock}" style="width:90px;height:32px;border:1px solid #e6eae7;border-radius:7px;padding:0 8px"> ${p.warn ? '<span class="badge b-red">预警</span>' : ''}</td>
         <td>${p.sales}</td>
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="showBatches('${p.id}')">批次</button><button class="btn btn-sm btn-primary" onclick="saveStock('${p.id}')">保存</button></td>
-      </tr>`).join('')}</tbody></table>
+      </tr>`).join('') || '<tr><td colspan="6"><div class="empty">没有符合条件的品种</div></td></tr>'}</tbody></table>
+      <div class="pager"><span class="muted">共 ${rows.length} 个品种 · 第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
+        <button class="btn btn-sm btn-ghost" ${pageNo <= 1 ? 'disabled' : ''} onclick="invPage(${pageNo - 1})">上一页</button>
+        <button class="btn btn-sm btn-ghost" ${pageNo >= totalPages ? 'disabled' : ''} onclick="invPage(${pageNo + 1})">下一页</button>
+      </div>
     </div>`;
 }
+window.invPage = n => { S.cache.invPage = n; renderPage(); };
+window.invSearch = () => {
+  S.cache.invQ = $('#invQ').value || '';
+  S.cache.invPage = 1;
+  renderPage();
+};
+window.invLow = v => { S.cache.invLow = v; S.cache.invPage = 1; renderPage(); };
 window.saveStock = async id => {
   const v = $('#st-' + id).value;
   const p = (await api('/api/admin/inventory')).list.find(x => x.id === id);
@@ -1767,7 +1795,7 @@ async function renderMarketing(page) {
         <div class="panel-head"><h3>满额赠品（按成本价赠送，不计销售额）</h3></div>
         <div class="field"><label>启停</label><select id="gfEn"><option value="1" ${p.gifts.enabled ? 'selected' : ''}>启用</option><option value="0" ${!p.gifts.enabled ? 'selected' : ''}>停用</option></select></div>
         <div class="field"><label>规则（每行：门槛金额:商品ID:规格:数量）</label><textarea id="gfRules" rows="4" placeholder="199:p6:50只/盒（蓝色）:1">${rules}</textarea></div>
-        <p class="muted" style="font-size:12.5px">可用商品：${prods.map(x => `${x.id} ${x.name}`).join('　')}</p>
+        <details class="muted" style="font-size:12.5px"><summary>可用商品（共 ${prods.length} 个，点开看前 50 个）</summary><div style="margin-top:6px;line-height:1.9">${prods.slice(0, 50).map(x => `${x.id} ${esc(x.name)}`).join('　')}<br>其余商品请到「商品管理」搜索后复制商品 ID</div></details>
         <button class="btn btn-primary" onclick="savePromoGifts()">保存赠品规则</button>
         <div style="margin-top:16px" class="muted">生效后下单将自动追加赠品行（价格 0，不参与金额与优惠计算，库存不足自动跳过）。</div>
       </div>
@@ -1947,7 +1975,7 @@ window.newBundle = async () => {
     <div class="row2"><div class="field"><label>套餐价（元）</label><input id="bdPrice" type="number" value="99"></div>
       <div class="field"><label>状态</label><select id="bdStatus"><option value="on">在售</option><option value="off">停用</option></select></div></div>
     <div class="field"><label>套餐内容（每行：商品ID:规格:数量）</label><textarea id="bdItems" rows="4" placeholder="p1:0.3g×20粒/盒:2"></textarea></div>
-    <div class="muted" style="font-size:12px;margin-bottom:10px">可用商品：${prods.map(x => `${x.id} ${x.name}`).join('　')}</div>
+    <details class="muted" style="font-size:12px;margin-bottom:10px"><summary>可用商品（共 ${prods.length} 个，点开看前 50 个）</summary><div style="margin-top:6px;line-height:1.9">${prods.slice(0, 50).map(x => `${x.id} ${esc(x.name)}`).join('　')}<br>其余商品请到「商品管理」搜索后复制商品 ID</div></details>
     <button class="btn btn-primary" onclick="saveBundle()">创建套餐</button>`);
 };
 window.editBundle = async id => {
@@ -4096,10 +4124,12 @@ async function renderTransfers(body) {
     <div class="panel" style="margin-bottom:14px">
       <div class="panel-head" style="margin-bottom:10px"><h3>新建调拨</h3><span class="sub">按批次从当前仓调到目标仓，数量不得超过批次余量</span></div>
       <div class="toolbar">
-        <select id="tfBatch" style="min-width:340px">${batches.map(b => `<option value="${b.id}">${esc(b.label)}</option>`).join('') || '<option value="">暂无可调拨批次</option>'}</select>
+        <input id="tfFilter" placeholder="输入商品名或批号筛选" style="width:200px" oninput="tfFilterBatches()">
+        <select id="tfBatch" style="min-width:340px">${batches.slice(0, 300).map(b => `<option value="${b.id}">${esc(b.label)}</option>`).join('') || '<option value="">暂无可调拨批次</option>'}</select>
         <input id="tfQty" type="number" placeholder="数量" min="1" style="width:100px">
         <input id="tfTo" placeholder="目标仓库，如 冷库/二分仓" style="width:200px">
         <button class="btn btn-sm btn-primary" onclick="tfGo()">确认调拨</button>
+        <span class="muted" style="font-size:12px">在库批次 ${batches.length} 个，列表先显示前 300 个，可输入关键词筛选</span>
       </div>
     </div>
     <div class="panel" style="padding:0;overflow:hidden">
@@ -4116,6 +4146,12 @@ async function renderTransfers(body) {
       </tr>`).join('') || '<tr><td colspan="8"><div class="empty">还没有调拨记录</div></td></tr>'}</tbody></table>
     </div>`;
 }
+window.__tfBatches = batches;
+window.tfFilterBatches = () => {
+  const kw = ($('#tfFilter').value || '').trim().toLowerCase();
+  const hit = (window.__tfBatches || []).filter(b => !kw || b.label.toLowerCase().includes(kw)).slice(0, 300);
+  $('#tfBatch').innerHTML = hit.map(b => `<option value="${b.id}">${esc(b.label)}</option>`).join('') || '<option value="">没有匹配的批次</option>';
+};
 window.tfGo = async () => {
   const batchId = $('#tfBatch').value, qty = Number($('#tfQty').value), toWarehouse = $('#tfTo').value.trim();
   if (!batchId) return toast('没有可调拨批次');
