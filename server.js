@@ -1232,13 +1232,14 @@ function recentSalesMap(days) {
   return m;
 }
 
-/* 多规格商品对外展示「起价」：取最低可售规格价，主价高于它时标起价 */
+/* 多规格商品对外展示「起价」：按可售规格的最低价格对外报价。
+   导入数据里主价常是最小单位价（如 0.25 元/个），而实际只按盒卖（29.90 元/盒），
+   直接用主价会让客户以为 0.25 元能买，这里统一以规格价为准并标「起」。 */
 function displayPrice(p) {
   const prices = (p.specs || []).map(s => Number(s.price)).filter(n => Number.isFinite(n) && n > 0);
   if (!prices.length) return { price: p.price, fromPrice: false };
   const min = Math.min(...prices);
-  if (min < Number(p.price || 0) - 0.0001) return { price: min, fromPrice: true };
-  return { price: p.price, fromPrice: false };
+  return { price: min, fromPrice: prices.length > 1 || Math.abs(min - Number(p.price || 0)) > 0.0001 };
 }
 
 function hotPick(onSale, n) {
