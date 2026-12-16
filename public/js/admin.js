@@ -4933,7 +4933,7 @@ async function renderOps(page) {
 }
 
 function opsMom(v, label) {
-  if (v == null || !isFinite(v)) return '';
+  if (v == null || !isFinite(v)) return `<small class="muted">无可比基数</small>`;
   const n = Number(v);
   return `<span class="badge ${n >= 0 ? 'b-green' : 'b-gray'}" style="margin-left:6px">${n >= 0 ? '↑' : '↓'}${Math.abs(n).toFixed(1)}%</span><small class="muted">${label || ''}</small>`;
 }
@@ -4967,7 +4967,7 @@ async function renderOpsToday(page) {
   </div>
 
   <div class="panel">
-    <div class="panel-head" style="margin-bottom:10px"><h3>该清的货</h3><span class="sub">近 30 天零动销且占着库存，合计占用 ¥${(d.clearValue || 0).toFixed(0)}</span></div>
+    <div class="panel-head" style="margin-bottom:10px"><h3>该清的货</h3><span class="sub">近 30 天零动销且占着库存，按库存成本合计 ¥${(d.clearValue || 0).toFixed(0)}</span></div>
     ${clear.length ? `<table><thead><tr><th>品种</th><th>库存</th><th>占用金额</th><th>近 90 天日均</th><th>建议</th></tr></thead><tbody>
       ${clear.map(x => `<tr>
         <td><b>${esc(x.name)}</b>${x.spec ? `<br><small class="muted">${esc(x.spec)}</small>` : ''}</td>

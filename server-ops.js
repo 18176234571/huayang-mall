@@ -346,7 +346,8 @@ module.exports = function install(ctx) {
     const cur = dayStat(day);
     const y = dayStat(yest);
     const lw = dayStat(lastWeek);
-    const mom = (a, b) => (b > 0 ? Math.round((a - b) / b * 1000) / 10 : (a > 0 ? 100 : 0));
+    /* 基数为 0 时不给百分比，避免「↑0.0%」「↑100%」这种看着奇怪的数 */
+    const mom = (a, b) => (b > 0 ? Math.round((a - b) / b * 1000) / 10 : null);
     const monthStart = day.slice(0, 7) + '-01';
     const monthOrders = orders().filter(o => isBiz(o) && dayOf(o.createdAt) >= monthStart && dayOf(o.createdAt) <= day);
     const monthGmv = round(monthOrders.reduce((s, o) => s + num(o.pay), 0));
