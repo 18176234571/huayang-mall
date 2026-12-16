@@ -158,7 +158,7 @@ function productCard(p, rank) {
         <div>${noPrice
           ? '<span class="price-locked">🔒 资质通过后可见价</span>'
           : `<span class="price"><small>¥</small>${Number(p.price).toFixed(2)}</span>${p.marketPrice > p.price ? `<span class="market">${money(p.marketPrice)}</span>` : ''}`}</div>
-        <span class="sales">已售 ${p.sales}</span>
+        <span class="sales">${Number(p.sales) > 0 ? `已售 ${p.sales}` : '现货可发'}</span>
       </div>
     </div>
   </a>`;
