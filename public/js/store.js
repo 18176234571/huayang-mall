@@ -379,11 +379,13 @@ function renderProduct(p, related) {
         <span class="off">${off ? off + ' 折' : '自营价'}</span>`}
       </div>
       <div class="meta-row"><span>累计销量 ${p.sales} 件</span>${stockChip(p.stock)}<span class="chip">发货地 广东湛江</span>${p.coldChain ? '<span class="chip line">冷链配送</span>' : ''}${p.traceRequired ? '<span class="chip line">批号可追溯</span>' : ''}</div>
+      <div id="stockBoard" class="scope-note" style="display:none"></div>
       <div id="agPriceNote" class="scope-note" style="display:none"></div>
       ${saleScopeText(p) ? `<div class="scope-note">📍 销售限制：${esc(saleScopeText(p))}，下单时按收货地址与客户类型校验</div>` : ''}
       ${p.status !== 'on' ? '<div class="scope-note" style="background:#fff4e5;border-color:#f0d3a8;color:#a35a12">⚠️ 该商品已下架，暂不可购买，可先看规格或联系业务员补货</div>' : ''}
       <div class="sla-line">🚚 湛江市区每日 17:00 前下单，当日 20:00 前送达；辖县次日达，省内 2 天，省外 3 天</div>
       <div class="spec-block"><div class="label">选择规格</div><div class="spec-opts" id="specOpts">${specs}</div></div>
+      <div id="tierNote" class="scope-note" style="display:none"></div>
       <div class="spec-block" id="packBlock" style="display:none"><div class="label">计价单位</div>
         <div class="spec-opts" id="packOpts">
           <div class="spec-opt on" data-p="0">按${esc(p.unit || '件')}散买</div>
@@ -424,6 +426,7 @@ function renderProduct(p, related) {
       ${p.detail.map(t => `<p>${esc(t)}</p>`).join('')}
     </div>
   </div>
+  <div id="altBlock"></div>
   ${related.length ? `<section class="section"><div class="section-head"><h2>同类商品推荐</h2></div><div class="grid-products">${related.map(productCard).join('')}</div></section>` : ''}`;
 }
 
@@ -1087,6 +1090,7 @@ async function renderOrderDetail(id) {
   const offlineTodo = o.paymentMethod === 'offline' && o.paymentStatus !== 'paid' && o.status !== 'cancelled';
   return `
   <div class="crumbs"><a href="#/orders">我的订单</a> / 订单详情</div>
+  <div class="panel" id="trackPanel" data-oid="${o.id}" style="display:none"></div>
   <div class="panel">
     <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
       <h3 style="margin:0">${orderStatusText(o)}</h3>
@@ -1336,6 +1340,7 @@ async function renderMine(query = {}) {
          ['#/mine?tab=service', '🧾', '售后与发票', '申请退货 · 申请开票'],
          ['#/mine?tab=qual', '📑', '首营资质', '药品经营许可证 / 营业执照'],
          ['#/qual', '🪪', '供货方资质', '查看我司证照与授权文件'],
+         ['#/tickets', '💬', '客服工单', '问批号库存 · 售后处理进度'],
          ['#/orders', '📋', '全部订单', '查看历史购物记录']]
         .map(([href, ico, title, sub]) => `<a class="mine-tile" href="${href}"><div class="ico">${ico}</div><div><b>${title}</b><small>${sub}</small></div></a>`).join('')}
     </div>
@@ -1615,6 +1620,7 @@ async function render() {
     else if (seg[0] === 'bundles') html = await renderBundles();
     else if (seg[0] === 'expiring') html = await renderExpiring();
     else if (seg[0] === 'qual') html = await renderQual();
+    else if (seg[0] === 'tickets') html = await renderTickets(seg[1]);
     else html = `<div class="empty">页面不存在</div>`;
   } catch (e) {
     /* 切页过快时旧请求失败，不再打扰用户 */
@@ -1627,9 +1633,10 @@ async function render() {
   app.innerHTML = html;
   if (!seg.length) bindHome();
   else if (seg[0] === 'list') bindList(r.query);
-  else if (seg[0] === 'product') bindProduct(detail.product);
+  else if (seg[0] === 'product') { bindProduct(detail.product); bindPlusDetail(detail.product); }
   else if (seg[0] === 'checkout' && state.checkout) bindCheckout();
   else if (seg[0] === 'mine') { syncHeader(); bindStatement(); }
+  else if (seg[0] === 'order') loadTrackPanel();
   // 导航高亮
   document.querySelectorAll('.mainnav a[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === (seg[0] || 'home')));
   if (seg[0] === 'list') {
@@ -2242,3 +2249,173 @@ document.addEventListener('click', async e => {
     toast('已提交，等待审核'); render();
   } catch (err) { toast(err.message || '上传失败'); }
 });
+
+
+/* ================= 体验增强 v6：库存看板 / 阶梯量价 / 同类替代 / 配送跟踪 / 客服工单 ================= */
+
+async function loadStockBoard(p) {
+  const box = $('#stockBoard');
+  if (!box) return;
+  try {
+    const s = await api('/api/products/' + p.id + '/stock');
+    const unit = p.unit || '件';
+    const bits = ['可售 ' + s.total + ' ' + unit];
+    if (s.packQty > 1) bits.push('整件 ' + s.boxes + ' 件 + 散 ' + s.loose + ' ' + unit + '（每件 ' + s.packQty + unit + '）');
+    if (s.incoming > 0) bits.push('在途 ' + s.incoming + ' ' + unit);
+    if (s.presale) bits.push('可缺货预订');
+    if (s.batches && s.batches.length) {
+      bits.push('批号 ' + s.batches.slice(0, 2).map(b => b.batchNo + '（效期 ' + b.expireAt + (b.daysLeft != null ? '，剩 ' + b.daysLeft + ' 天' : '') + '）').join('；'));
+    }
+    box.style.display = '';
+    box.innerHTML = '📊 ' + bits.map(x => esc(String(x))).join(' · ');
+  } catch (e) { box.style.display = 'none'; }
+}
+
+async function loadAlternatives(p) {
+  const box = $('#altBlock');
+  if (!box) return;
+  try {
+    const r = await api('/api/products/' + p.id + '/alternatives');
+    const list = r.list || [];
+    if (!list.length) return;
+    box.innerHTML = '<section class="section"><div class="section-head"><h2>同类可选（有货）</h2>'
+      + '<span class="more">该品种暂时缺货，可先看这些</span></div><div class="doc-list">'
+      + list.map(x => '<div class="order-line"><span><b>' + esc(x.name) + '</b><br><small class="muted">'
+        + esc(x.spec || '') + (x.manufacturer ? ' · ' + esc(x.manufacturer) : '') + ' · 库存 ' + x.stock
+        + '</small></span><span><b>¥' + Number(x.price).toFixed(2) + '</b> <a class="btn btn-ghost btn-sm" href="#/product/'
+        + x.id + '">查看</a></span></div>').join('') + '</div></section>';
+  } catch (e) { /* 推荐失败不影响下单 */ }
+}
+
+function bindPlusDetail(p) {
+  loadStockBoard(p);
+  if (Number(p.stock || 0) <= 0) loadAlternatives(p);
+  const box = $('#tierNote');
+  if (!box) return;
+  const curSpec = () => {
+    const opts = $('#specOpts');
+    if (!opts) return (p.specs || [])[0] || {};
+    const i = [...opts.children].findIndex(x => x.classList.contains('on'));
+    return (p.specs || [])[i < 0 ? 0 : i] || {};
+  };
+  const curQty = () => {
+    let n = Number(($('#qNum') || {}).textContent) || 1;
+    const packOn = $('#packOpts') && $('#packOpts').querySelector('.spec-opt.on[data-p="1"]');
+    if (packOn) n = n * Math.max(1, Number(curSpec().packQty || 1));
+    return n;
+  };
+  const paint = () => {
+    const sp = curSpec();
+    const tiers = Array.isArray(sp.tiers) ? sp.tiers.slice().sort((a, b) => Number(a.qty) - Number(b.qty)) : [];
+    if (!tiers.length) { box.style.display = 'none'; return; }
+    const q = curQty();
+    const hit = tiers.filter(t => q >= Number(t.qty)).sort((a, b) => Number(b.qty) - Number(a.qty))[0];
+    box.style.display = '';
+    box.innerHTML = '📦 阶梯量价：' + tiers.map(t => '满 ' + t.qty + ' 件 ¥' + Number(t.price).toFixed(2) + '/件').join('　')
+      + (hit ? '　<b style="color:#c0392b">当前 ' + q + ' 件已享 ¥' + Number(hit.price).toFixed(2) + '/件</b>' : '');
+  };
+  ['#specOpts', '#packOpts', '#qMinus', '#qPlus'].forEach(sel => {
+    const el = $(sel);
+    if (el) el.addEventListener('click', () => setTimeout(paint, 0));
+  });
+  paint();
+}
+
+async function loadTrackPanel() {
+  const box = $('#trackPanel');
+  if (!box || !box.dataset.oid) return;
+  try {
+    const t = await api('/api/me/orders/' + box.dataset.oid + '/track');
+    if (!t.driver && !t.loc) { box.style.display = 'none'; return; }
+    const loc = t.loc;
+    box.style.display = '';
+    box.innerHTML = '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0">配送进度</h3>'
+      + '<span class="badge b-gold">' + esc(t.statusText) + '</span>'
+      + (t.etaMin != null && t.status !== 'signed'
+        ? '<span class="muted" style="font-size:12.5px">预计 ' + t.etaMin + ' 分钟到达'
+          + (t.distanceKm != null ? ' · 距收货点约 ' + t.distanceKm + ' km' : '') + '</span>' : '')
+      + '</div>'
+      + (t.driver ? '<div class="meta-row" style="margin-top:10px"><span>司机 ' + esc(t.driver.name) + '</span>'
+        + (t.driver.vehicle ? '<span>' + esc(t.driver.vehicle) + '</span>' : '')
+        + '<a href="tel:' + esc(t.driver.phone) + '">' + esc(t.driver.phone) + '</a>'
+        + (t.remainingStops ? '<span>前方还有 ' + t.remainingStops + ' 单</span>' : '') + '</div>' : '')
+      + (loc ? '<p class="muted" style="font-size:12.5px;margin-top:8px">司机最后定位 '
+        + (loc.address ? esc(loc.address) + ' · ' : '')
+        + new Date(loc.at).toLocaleTimeString('zh-CN', { hour12: false })
+        + (loc.ageSec > 600 ? '（超过 10 分钟未更新）' : '') + '</p>' : '');
+  } catch (e) { box.style.display = 'none'; }
+}
+
+async function renderTickets(id) {
+  if (!state.user) return '<div class="empty card">请先登录</div>';
+  if (id) {
+    const { ticket: t } = await api('/api/me/tickets/' + id);
+    return '<div class="crumbs"><a href="#/tickets">客服工单</a> / ' + esc(t.no) + '</div>'
+      + '<div class="panel"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
+      + '<h3 style="margin:0">' + esc(t.title) + '</h3><span class="tag">' + esc(t.type) + '</span>'
+      + '<span class="badge ' + (t.status === 'open' ? 'b-gold' : (t.status === 'replied' ? 'b-green' : '')) + '">' + esc(t.statusText) + '</span>'
+      + '<span class="muted" style="font-size:12px;margin-left:auto">' + esc(t.no)
+      + (t.orderNo ? ' · 订单 ' + esc(t.orderNo) : '') + '</span></div>'
+      + '<div class="ticket-thread">' + (t.messages || []).map(m =>
+        '<div class="ticket-msg ' + (m.by === 'admin' ? 'admin' : '') + '"><div class="who">'
+        + (m.by === 'admin' ? '客服' : '我') + ' · ' + new Date(m.at).toLocaleString('zh-CN', { hour12: false })
+        + '</div><div class="txt">' + esc(m.content) + '</div>'
+        + ((m.images || []).map(u => '<img src="' + esc(u) + '" alt="">').join('')) + '</div>').join('') + '</div>'
+      + (t.status === 'closed'
+        ? '<p class="muted" style="margin-top:14px">该工单已关闭，如有新问题请新建工单。</p>'
+        : '<div style="margin-top:16px"><textarea id="tkReply" class="input" rows="3" placeholder="补充说明或回复客服…" style="width:100%"></textarea>'
+          + '<div style="margin-top:10px"><button class="btn btn-primary" onclick="ticketReply(\'' + t.id + '\')">发送回复</button></div></div>')
+      + '</div>';
+  }
+  const [res, ord] = await Promise.all([
+    api('/api/me/tickets'),
+    api('/api/orders').catch(() => ({ list: [] }))
+  ]);
+  const list = res.list || [];
+  return '<div class="crumbs">客服工单</div>'
+    + '<div class="panel"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">'
+    + '<h3 style="margin:0">提问 / 售后</h3><span class="muted" style="font-size:12.5px">问批号效期、库存、配送进度，或申请售后，客服会在这里回复</span></div>'
+    + '<div style="margin-top:14px"><div style="display:flex;gap:10px;flex-wrap:wrap">'
+    + '<select id="tkType" class="input" style="max-width:140px">' + (res.types || ['咨询']).map(t => '<option>' + t + '</option>').join('') + '</select>'
+    + '<input id="tkTitle" class="input" placeholder="一句话说明问题，例如：阿莫西林现在批号是多少" style="flex:1;min-width:220px"></div>'
+    + '<textarea id="tkBody" class="input" rows="3" placeholder="详细描述（品种、数量、订单号）" style="width:100%;margin-top:10px"></textarea>'
+    + '<div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap">'
+    + '<select id="tkOrder" class="input" style="max-width:220px"><option value="">不关联订单</option>'
+    + (ord.list || []).slice(0, 20).map(o => '<option value="' + o.id + '">' + esc(o.orderNo) + '</option>').join('') + '</select>'
+    + '<button class="btn btn-primary" onclick="ticketNew()">提交工单</button>'
+    + '<span class="muted" style="font-size:12px">客服电话 ' + esc(svcPhone()) + '</span></div></div></div>'
+    + '<div class="panel" style="margin-top:18px"><h3 style="margin:0 0 6px">我的工单（' + list.length + '）</h3>'
+    + (list.length ? list.map(t => '<a class="order-line" href="#/tickets/' + t.id + '" style="display:flex;gap:10px;align-items:center">'
+      + '<span style="flex:1"><b>' + esc(t.title) + '</b><br><small class="muted">' + esc(t.no) + ' · ' + esc(t.type) + ' · '
+      + new Date(t.lastAt).toLocaleString('zh-CN', { hour12: false }) + (t.lastText ? ' · ' + esc(t.lastText) : '')
+      + '</small></span><span class="badge ' + (t.status === 'open' ? 'b-gold' : (t.status === 'replied' ? 'b-green' : '')) + '">'
+      + esc(t.statusText) + '</span></a>').join('') : '<p class="muted">还没有工单</p>')
+    + '</div>';
+}
+
+window.ticketNew = async function () {
+  const type = ($('#tkType') || {}).value || '咨询';
+  const title = ((($('#tkTitle') || {}).value) || '').trim();
+  const content = ((($('#tkBody') || {}).value) || '').trim();
+  const orderId = ($('#tkOrder') || {}).value || '';
+  if (title.length < 3) return toast('标题至少 3 个字');
+  if (content.length < 5) return toast('请把问题描述清楚一些');
+  try {
+    const body = { type, title, content };
+    if (orderId) body.orderId = Number(orderId);
+    const r = await api('/api/me/tickets', { method: 'POST', body });
+    toast('工单已提交：' + r.ticket.no);
+    location.hash = '#/tickets/' + r.ticket.id;
+  } catch (e) { toast(e.message || '提交失败'); }
+};
+
+window.ticketReply = async function (id) {
+  const el = $('#tkReply');
+  const content = ((el && el.value) || '').trim();
+  if (content.length < 2) return toast('回复内容太短');
+  try {
+    await api('/api/me/tickets/' + id + '/reply', { method: 'POST', body: { content } });
+    toast('已发送');
+    render();
+  } catch (e) { toast(e.message || '发送失败'); }
+};

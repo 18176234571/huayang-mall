@@ -680,6 +680,17 @@ function packAwarePrice(basePrice, spec, qty) {
   if (pack <= 1 || Number(qty) < pack) return price;
   return round(price * (1 - packDiscountRate()));
 }
+/* 阶梯量价：数量命中 spec.tiers 里最高一档时取该档价，与等级价/整件让利相比取更低者 */
+function tierQtyPrice(basePrice, spec, qty) {
+  const price = Number(basePrice || 0);
+  const tiers = Array.isArray(spec && spec.tiers) ? spec.tiers : [];
+  if (!tiers.length) return round(price);
+  const hit = tiers
+    .map(t => ({ qty: Number(t.qty), price: Number(t.price) }))
+    .filter(t => Number.isFinite(t.qty) && t.qty > 1 && Number.isFinite(t.price) && t.price > 0 && Number(qty) >= t.qty)
+    .sort((a, b) => b.qty - a.qty)[0];
+  return hit && hit.price < price ? round(hit.price) : round(price);
+}
 function orderTotal(items, coupon, opts) {
   const o = opts || {};
   const user = o.user || null;
@@ -1630,6 +1641,7 @@ route('POST', '/api/orders', async (req, res) => {
       expiringDays = hit.days;
     } else {
       price = packAwarePrice(price, spec, qty);
+      price = tierQtyPrice(price, spec, qty);
     }
     items.push({
       productId: p.id, name: p.name, spec: spec.name, price, qty, img: p.img,
@@ -5569,6 +5581,11 @@ require('./server-grow')({
 
 require('./server-notify')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, HOOKS
+});
+
+/* 体验增强：商品证件、客服工单、司机实时位置、找药增强、阶梯量价、库存可视化、群发消息 */
+require('./server-plus')({
+  db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, round, HOOKS
 });
 
 /* ------------------------------------------------------------------ 静态资源 */

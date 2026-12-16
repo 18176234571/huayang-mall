@@ -305,6 +305,7 @@ module.exports = function install(ctx) {
   const DOC_TYPES = ['检验报告', '注册证', '说明书', '授权书', '其他'];
 
   route('GET', '/api/products/:id/docs', (req, res, p) => {
+    if (!currentUser(req)) return fail(res, '请先登录', 401);
     if (!productOf(p.id)) return fail(res, '商品不存在', 404);
     const list = db.productDocs.filter(d => d.productId === p.id)
       .map(d => ({ id: d.id, name: d.name, type: d.type, url: d.url, expireDate: d.expireDate || '', uploadedAt: d.uploadedAt }));

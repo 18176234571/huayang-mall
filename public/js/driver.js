@@ -66,6 +66,7 @@ function enter() {
   if (!S.schedule) {
     api('/api/driver/profile').then(d => { S.schedule = d.schedule || {}; renderShift(); }).catch(() => { });
   }
+  setTimeout(() => reportLoc(true), 1200);
 }
 
 function renderShift() {
@@ -334,6 +335,7 @@ function renderRoute(d) {
       ${(sum.todayLines || []).length ? `<div class="today-lines">${sum.todayLines.map(l => `<span class="tl-chip">${esc(l.name)}${l.stops ? '<b>' + l.stops + ' 单</b>' : ''}</span>`).join('')}<span class="tl-tip">今天归你跑的线</span></div>` : ''}
       <div class="rh-acts">
         <button class="btn btn-primary small" onclick="smartPlan()">一键智能排线</button>
+        <button class="btn btn-ghost small" onclick="reportLoc()">上报位置</button>
         <button class="btn btn-ghost small" onclick="navAll()">全程导航</button>
         <button class="btn btn-ghost small" onclick="routeUseMyPos()">用我的位置</button>
         <button class="btn btn-ghost small" onclick="loadRoute()">刷新</button>
@@ -667,3 +669,14 @@ window.doException = async id => {
 };
 
 boot();
+
+/* v6：当前位置上报，客户订单详情里能看「司机在哪、还有几分钟到」 */
+window.reportLoc = async function (silent) {
+  try {
+    const pos = await getMyPos();
+    if (!pos) { if (!silent) toast('没拿到定位，请在手机设置里允许定位权限'); return; }
+    const g = wgs2gcj(pos.lat, pos.lng);
+    await api('/api/driver/location', { method: 'POST', body: { lat: g.lat, lng: g.lng } });
+    if (!silent) toast('位置已上报，客户能看到预计到达时间');
+  } catch (e) { if (!silent) toast(e.message || '上报失败'); }
+};

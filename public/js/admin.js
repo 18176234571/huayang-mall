@@ -580,6 +580,8 @@ async function renderProducts(page) {
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="pinQuick('${p.id}')">${pinIds.indexOf(p.id) >= 0 ? '取消置顶' : '置顶'}</button>
           <button class="btn btn-sm btn-ghost" onclick="editProduct('${p.id}')">编辑</button>
           <button class="btn btn-sm btn-ghost" onclick="openDocs('${p.id}','${esc(p.name).replace(/'/g, '')}')">资质</button>
+        <button class="btn btn-sm btn-ghost" onclick="openTiers('${p.id}')">阶梯价</button>
+        <button class="btn btn-sm btn-ghost" onclick="openMeta('${p.id}','${esc(p.name).replace(/'/g, '')}')">找药资料</button>
           <button class="btn btn-sm btn-ghost" onclick="toggleProduct('${p.id}','${p.status}')">${p.status === 'on' ? '下架' : '上架'}</button>
           <button class="btn btn-sm btn-danger" onclick="delProduct('${p.id}')">删除</button></td>
       </tr>`;
@@ -1842,14 +1844,15 @@ window.allocatePresales = async () => {
 const ORDER_TABS = [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['presale', '预订待发'], ['monthly', '月结未结'],
   ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'],
   ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']];
-const MEMBER_TABS = [['list', '客户列表'], ['replenish', '补货提醒'], ['credit', '账期风控'], ['quals', '首营审核']];
-const DISPATCH_TABS = [['board', '今日调度'], ['plan', '排班'], ['lines', '市区线路'], ['drivers', '司机管理']];
-const MK_TABS = [['coupons', '优惠券'], ['rebate', '返货款金'], ['gifts', '满额赠品'], ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['tiers', '客户等级价'], ['cash', '现结与复购'], ['compete', '竞品价库'], ['freight', '包邮与运费']];
+const MEMBER_TABS = [['list', '客户列表'], ['replenish', '补货提醒'], ['credit', '账期风控'], ['quals', '首营审核'], ['tickets', '客服工单']];
+const DISPATCH_TABS = [['board', '今日调度'], ['plan', '排班'], ['lines', '市区线路'], ['drivers', '司机管理'], ['live', '实时位置']];
+const MK_TABS = [['coupons', '优惠券'], ['rebate', '返货款金'], ['gifts', '满额赠品'], ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['tiers', '客户等级价'], ['cash', '现结与复购'], ['compete', '竞品价库'], ['freight', '包邮与运费'], ['broadcast', '群发消息']];
 const mkPct = x => (Number(x || 0) * 100).toFixed(1).replace(/\.0$/, '') + '%';
 
 async function renderMarketing(page) {
   const tab = S.tab.marketing || 'coupons';
   const tabs = setTabs('marketing', MK_TABS, tab);
+  if (tab === 'broadcast') return renderBroadcast(page);
   if (tab === 'compete') {
     const kw = S.cache.cpKeyword || '';
     const d = await api('/api/admin/competitor-prices' + (kw ? '?keyword=' + encodeURIComponent(kw) : ''));
@@ -2175,6 +2178,7 @@ window.saveFreight = async () => {
 /* ---------------- 会员管理 ---------------- */
 async function renderMembers(page) {
   const mtab = S.tab.members || 'list';
+  if (mtab === 'tickets') return renderTickets(page);
   if (mtab === 'quals') return renderQuals(page);
   if (mtab === 'replenish') return renderReplenish(page);
   if (mtab === 'credit') return renderCredit(page);
@@ -3030,6 +3034,7 @@ function todayStr() {
 
 async function renderDispatch(page) {
   const tab = S.tab.dispatch || 'board';
+  if (tab === 'live') return renderLiveLocs(page);
   if (tab === 'drivers') return renderDrivers(page);
   if (tab === 'plan') return renderPlan(page);
   if (tab === 'lines') return renderLines(page);
@@ -4726,3 +4731,188 @@ window.cpDel = async id => {
   try { await api('/api/admin/competitor-prices/' + id, { method: 'DELETE' }); toast('已删除'); renderPage(); } catch (e) { toast(e.message); }
 };
 
+
+
+/* ================= v6：客服工单 / 司机实时位置 / 阶梯量价 / 找药资料 / 群发消息 ================= */
+
+async function renderTickets(page) {
+  const tabs = setTabs('members', MEMBER_TABS, 'tickets');
+  const st = S.cache.tkStatus || 'open';
+  const kw = S.cache.tkKw || '';
+  const d = await api('/api/admin/tickets?status=' + st + (kw ? '&kw=' + encodeURIComponent(kw) : ''));
+  const rows = d.list || [];
+  page.innerHTML = tabs + `
+  <div class="toolbar">
+    <select id="tkSt">
+      <option value="all" ${st === 'all' ? 'selected' : ''}>全部状态</option>
+      <option value="open" ${st === 'open' ? 'selected' : ''}>待处理 (${d.stats.open})</option>
+      <option value="replied" ${st === 'replied' ? 'selected' : ''}>已回复 (${d.stats.replied})</option>
+      <option value="closed" ${st === 'closed' ? 'selected' : ''}>已关闭 (${d.stats.closed})</option>
+    </select>
+    <input id="tkKw" placeholder="工单号 / 标题 / 客户姓名或手机" value="${esc(kw)}">
+    <button class="btn btn-sm btn-ghost" onclick="tkFilter()">查询</button>
+    <span class="grow"></span>
+    <button class="btn btn-sm btn-ghost" onclick="openBroadcast()">群发消息</button>
+  </div>
+  <div class="stat-strip">
+    <span>待处理 <b class="bad">${d.stats.open}</b></span>
+    <span>已回复 <b>${d.stats.replied}</b></span>
+    <span>累计 <b>${d.stats.total}</b></span>
+  </div>
+  <div class="panel" style="padding:0;overflow:hidden"><table><thead><tr>
+    <th>工单</th><th>客户</th><th>类型</th><th>标题 / 最后一条</th><th>时间</th><th>状态</th><th></th>
+  </tr></thead><tbody>
+  ${rows.map(t => `<tr>
+    <td><b>${esc(t.no)}</b>${t.orderNo ? `<br><small class="muted">${esc(t.orderNo)}</small>` : ''}</td>
+    <td>${esc(t.customerName)}<br><small class="muted">${esc(t.customerPhone)}</small></td>
+    <td>${esc(t.type)}</td>
+    <td>${esc(t.title)}<br><small class="muted">${esc(t.lastText)}</small></td>
+    <td><small>${new Date(t.lastAt).toLocaleString('zh-CN', { hour12: false })}</small></td>
+    <td><span class="badge ${t.status === 'open' ? 'b-gold' : t.status === 'replied' ? 'b-green' : 'b-gray'}">${esc(t.statusText)}</span></td>
+    <td style="text-align:right"><button class="btn btn-sm btn-primary" onclick="openTicket('${t.id}')">处理</button></td>
+  </tr>`).join('') || '<tr><td colspan="7"><div class="empty">暂无工单</div></td></tr>'}
+  </tbody></table></div>`;
+}
+window.tkFilter = () => {
+  S.cache.tkStatus = $('#tkSt').value;
+  S.cache.tkKw = $('#tkKw').value.trim();
+  renderPage();
+};
+window.openTicket = async function (id) {
+  const { ticket: t } = await api('/api/admin/tickets/' + id);
+  openModal(`<h3>${esc(t.no)} · ${esc(t.title)}</h3>
+    <p class="muted" style="font-size:12.5px">${esc(t.customerName)} ${esc(t.customerPhone)} · ${esc(t.type)}${t.orderNo ? ' · 订单 ' + esc(t.orderNo) : ''} · ${esc(t.statusText)}</p>
+    <div class="ticket-thread">${(t.messages || []).map(m => `<div class="ticket-msg ${m.by === 'admin' ? 'admin' : ''}">
+      <div class="who">${m.by === 'admin' ? esc(m.name || '客服') : esc(t.customerName)} · ${new Date(m.at).toLocaleString('zh-CN', { hour12: false })}</div>
+      <div class="txt">${esc(m.content)}</div></div>`).join('')}</div>
+    ${t.status === 'closed' ? '<p class="muted" style="margin-top:12px">工单已关闭</p>' : `
+    <textarea id="tkAdmReply" rows="3" style="width:100%;margin-top:12px;padding:8px;border:1px solid #dfe6ef;border-radius:8px" placeholder="回复客户…"></textarea>
+    <div style="margin-top:10px;display:flex;gap:10px"><button class="btn btn-primary" onclick="adminTicketReply('${t.id}')">回复</button>
+    <button class="btn btn-ghost" onclick="adminTicketClose('${t.id}')">关闭工单</button></div>`}`);
+};
+window.adminTicketReply = async function (id) {
+  const el = $('#tkAdmReply');
+  const content = (((el || {}).value) || '').trim();
+  if (content.length < 2) return toast('回复内容太短');
+  try {
+    await api('/api/admin/tickets/' + id + '/reply', { method: 'POST', body: { content } });
+    toast('已回复'); closeModal(); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.adminTicketClose = async function (id) {
+  try {
+    await api('/api/admin/tickets/' + id + '/close', { method: 'POST', body: {} });
+    toast('工单已关闭'); closeModal(); renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+async function renderLiveLocs(page) {
+  const tabs = setTabs('dispatch', DISPATCH_TABS, 'live');
+  const d = await api('/api/admin/drivers/locations');
+  const list = d.list || [];
+  page.innerHTML = tabs + `
+  <div class="stat-strip">
+    <span>司机 <b>${list.length}</b></span>
+    <span>已上报位置 <b>${list.filter(x => x.loc).length}</b></span>
+    <span>在途单 <b>${list.reduce((n, x) => n + x.doing, 0)}</b></span>
+    <span>今日已签收 <b>${list.reduce((n, x) => n + x.doneToday, 0)}</b></span>
+  </div>
+  <div class="panel" style="padding:0;overflow:hidden"><table><thead><tr>
+    <th>司机</th><th>车辆</th><th>电话</th><th>最后定位</th><th>更新</th><th>今日已送</th><th>在途</th>
+  </tr></thead><tbody>
+  ${list.map(x => `<tr>
+    <td><b>${esc(x.name)}</b><br><small class="muted">${esc(x.driverCode || '')}</small></td>
+    <td>${esc(x.vehicle || '-')}</td>
+    <td>${esc(x.phone)}</td>
+    <td>${x.loc ? `<a href="https://uri.amap.com/marker?position=${x.loc.lng},${x.loc.lat}&name=${encodeURIComponent(x.name)}" target="_blank" rel="noopener">${x.loc.lat}, ${x.loc.lng}</a>${x.loc.address ? `<br><small class="muted">${esc(x.loc.address)}</small>` : ''}` : '<span class="muted">未上报</span>'}</td>
+    <td>${x.ageSec == null ? '-' : (x.ageSec < 60 ? x.ageSec + ' 秒前' : Math.round(x.ageSec / 60) + ' 分钟前')}</td>
+    <td>${x.doneToday}</td>
+    <td>${x.doing ? `<b class="bad">${x.doing}</b>` : 0}</td>
+  </tr>`).join('') || '<tr><td colspan="7"><div class="empty">还没有司机账号</div></td></tr>'}
+  </tbody></table></div>
+  <p class="muted" style="font-size:12.5px;margin-top:10px">司机在手机端「司机端 → 上报位置」后，这里与客户订单详情的「配送进度」会同步显示最新定位和预计到达分钟数。</p>`;
+}
+
+window.openTiers = async function (id) {
+  const d = await api('/api/admin/products/' + id + '/tiers');
+  openModal(`<h3>阶梯量价 · ${esc(d.name)}</h3>
+    <p class="muted" style="font-size:12.5px;line-height:1.8">按购买数量分档定价，下单时自动取最低价（与等级价、整件让利相比取更低者）。格式：<b>数量:单价</b>，多档用逗号分隔，例 <b>10:8.5, 50:7.9</b>；留空即取消阶梯价。</p>
+    ${d.specs.map((s, i) => `<div class="field" style="margin-top:12px"><label>${esc(s.spec)}（现价 ¥${s.price}${s.packQty > 1 ? ' · 整件 ' + s.packQty : ''}）</label>
+      <input id="tier_${i}" data-spec="${esc(s.spec)}" placeholder="10:8.50, 50:7.90" value="${(s.tiers || []).map(t => t.qty + ':' + t.price).join(', ')}"></div>`).join('')}
+    <div style="margin-top:14px"><button class="btn btn-primary" onclick="saveTiers('${id}')">保存阶梯价</button></div>`);
+};
+window.saveTiers = async function (id) {
+  const inputs = [...document.querySelectorAll('[id^="tier_"]')];
+  try {
+    for (const el of inputs) {
+      const tiers = el.value.split(/[,，;；]/).map(x => x.trim()).filter(Boolean).map(x => {
+        const [q, p] = x.split(/[:：]/);
+        return { qty: Number(q), price: Number(p) };
+      }).filter(t => Number(t.qty) > 0 && Number(t.price) > 0);
+      await api('/api/admin/products/' + id + '/tiers', { method: 'PUT', body: { spec: el.dataset.spec, tiers } });
+    }
+    toast('阶梯价已保存'); closeModal(); renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+window.openMeta = async function (id, name) {
+  const d = await api('/api/admin/products?keyword=' + encodeURIComponent(name) + '&status=on');
+  const p = (d.list || []).find(x => x.id === id) || { name };
+  openModal(`<h3>找药资料 · ${esc(p.name || name)}</h3>
+    <p class="muted" style="font-size:12.5px">别名、条码、拼音用于客户搜索命中：客户按条码扫、按别名或拼音首字母都能搜到这个品种。</p>
+    <div class="field"><label>别名（多个用空格分隔）</label><input id="mtAlias" value="${esc(p.alias || '')}"></div>
+    <div class="field"><label>条形码 / 内部编码</label><input id="mtBarcode" value="${esc(p.barcode || '')}"></div>
+    <div class="field"><label>拼音首字母</label><input id="mtPinyin" value="${esc(p.pinyin || '')}" placeholder="例如 amxl"></div>
+    <div class="field"><label>生产企业</label><input id="mtMfr" value="${esc(p.manufacturer || '')}"></div>
+    <div class="field"><label>批准文号</label><input id="mtAppr" value="${esc(p.approvalNo || '')}"></div>
+    <div style="margin-top:14px"><button class="btn btn-primary" onclick="saveMeta('${id}')">保存</button></div>`);
+};
+window.saveMeta = async function (id) {
+  try {
+    await api('/api/admin/products/' + id + '/meta', { method: 'PUT', body: {
+      alias: $('#mtAlias').value.trim(),
+      barcode: $('#mtBarcode').value.trim(),
+      pinyin: $('#mtPinyin').value.trim(),
+      manufacturer: $('#mtMfr').value.trim(),
+      approvalNo: $('#mtAppr').value.trim()
+    } });
+    toast('已保存'); closeModal(); renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+function bcFormHtml() {
+  return `<div class="field"><label>标题</label><input id="bcTitle" placeholder="例如：明日湛江市区正常配送"></div>
+    <div class="field"><label>内容</label><textarea id="bcBody" rows="3" style="width:100%"></textarea></div>
+    <div class="field"><label>发送对象</label>
+      <select id="bcTarget"><option value="all">全部客户</option><option value="tier">按客户等级</option></select>
+      <select id="bcTier" style="margin-left:8px"><option>A</option><option>B</option><option>C</option></select>
+    </div>
+    <button class="btn btn-primary" onclick="sendBroadcast()">发送</button>`;
+}
+window.openBroadcast = async function () {
+  openModal('<h3>群发消息</h3><p class="muted" style="font-size:12.5px">发到客户站内消息（客户端「我的 → 消息通知」可见）；短信需先配好短信网关。</p>' + bcFormHtml());
+};
+async function renderBroadcast(page) {
+  const tabs = setTabs('marketing', MK_TABS, 'broadcast');
+  const d = await api('/api/admin/inbox/stats').catch(() => null);
+  page.innerHTML = tabs + `<div class="panel">
+    <h3>群发消息</h3>
+    <p class="muted" style="font-size:12.5px;line-height:1.8">发到客户站内消息，客户端「我的 → 消息通知」可见；配送、放假、活动、催缴都可用。短信需先在「店铺设置 → 短信」配好网关，配好后同样会下发。</p>
+    ${bcFormHtml()}
+    ${d ? `<p class="muted" style="margin-top:14px;font-size:12.5px">客户 ${d.customers} 人 · 近 7 天消息 ${d.recent} 条 · 未读 ${d.unread} 条</p>` : ''}
+  </div>`;
+}
+window.sendBroadcast = async function () {
+  const title = ((($('#bcTitle') || {}).value) || '').trim();
+  const content = ((($('#bcBody') || {}).value) || '').trim();
+  if (title.length < 2) return toast('请填写标题');
+  if (content.length < 2) return toast('请填写内容');
+  const target = $('#bcTarget').value;
+  const body = { title, content, target };
+  if (target === 'tier') body.tier = $('#bcTier').value;
+  try {
+    const r = await api('/api/admin/inbox/broadcast', { method: 'POST', body });
+    toast('已发送给 ' + r.count + ' 位客户');
+    if (S.page === 'marketing') renderPage();
+  } catch (e) { toast(e.message); }
+};
