@@ -265,10 +265,11 @@ module.exports = function install(ctx) {
     const target = od.geo && Number.isFinite(Number(od.geo.lat)) ? { lat: Number(od.geo.lat), lng: Number(od.geo.lng) } : null;
     const km = loc && target ? distanceKm(loc, target) : null;
     const ageSec = loc ? Math.max(0, Math.round((Date.now() - new Date(loc.at).getTime()) / 1000)) : null;
-    let etaMin = null;
-    if (km != null) etaMin = Math.max(3, Math.round(km * 1.35 / 25 * 60) + 2);
     const remaining = drv ? orders().filter(o => o.delivery && o.delivery.driverId === drv.id && o.status !== 'cancelled'
       && !['signed'].includes(o.delivery.status || 'assigned')).length : 0;
+    let etaMin = null;
+    if (km != null) etaMin = Math.max(3, Math.round(km * 1.35 / 25 * 60) + 2);
+    else if (remaining > 0) etaMin = remaining * 12;   /* 没有收货坐标时按每站 12 分钟估 */
     ok(res, {
       orderNo: od.orderNo,
       status: dv.status || 'assigned',

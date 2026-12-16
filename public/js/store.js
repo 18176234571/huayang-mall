@@ -2264,7 +2264,13 @@ async function loadStockBoard(p) {
     if (s.incoming > 0) bits.push('在途 ' + s.incoming + ' ' + unit);
     if (s.presale) bits.push('可缺货预订');
     if (s.batches && s.batches.length) {
-      bits.push('批号 ' + s.batches.slice(0, 2).map(b => b.batchNo + '（效期 ' + b.expireAt + (b.daysLeft != null ? '，剩 ' + b.daysLeft + ' 天' : '') + '）').join('；'));
+      const parts = s.batches.slice(0, 2).filter(b => b.batchNo).map(b => {
+        const tail = [];
+        if (b.expireAt) tail.push('效期 ' + b.expireAt);
+        if (b.daysLeft != null) tail.push('剩 ' + b.daysLeft + ' 天');
+        return b.batchNo + (tail.length ? '（' + tail.join('，') + '）' : '');
+      });
+      if (parts.length) bits.push('批号 ' + parts.join('；'));
     }
     box.style.display = '';
     box.innerHTML = '📊 ' + bits.map(x => esc(String(x))).join(' · ');
