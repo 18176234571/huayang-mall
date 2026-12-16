@@ -4145,8 +4145,9 @@ async function renderTransfers(body) {
         <td>${esc(t.operator || '')}</td>
       </tr>`).join('') || '<tr><td colspan="8"><div class="empty">还没有调拨记录</div></td></tr>'}</tbody></table>
     </div>`;
+  /* 批次清单挂到 window 供筛选复用（必须在函数内，batches 是局部变量） */
+  window.__tfBatches = batches;
 }
-window.__tfBatches = batches;
 window.tfFilterBatches = () => {
   const kw = ($('#tfFilter').value || '').trim().toLowerCase();
   const hit = (window.__tfBatches || []).filter(b => !kw || b.label.toLowerCase().includes(kw)).slice(0, 300);
