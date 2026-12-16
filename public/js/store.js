@@ -143,10 +143,11 @@ function productChips(p) {
   return out.join('');
 }
 
-function productCard(p) {
+function productCard(p, rank) {
   const off = p.marketPrice > p.price ? (p.marketPrice - p.price) : 0;
   return `<a class="pcard" href="#/product/${p.id}">
     <div class="pic"><img src="${p.img}" alt="${esc(p.name)}" loading="lazy">
+      ${rank ? `<span class="rank${rank <= 3 ? ' top' + rank : ''}">${rank}</span>` : ''}
       <span class="badge${off ? ' gold' : ''}">${off ? '立省 ' + money(off) : '自营'}</span>
     </div>
     <div class="body">
@@ -296,8 +297,14 @@ async function renderList(query) {
   const sorts = [['default', '综合'], ['sales', '销量'], ['priceAsc', '价格升序'], ['priceDesc', '价格降序'], ['new', '最新']];
   const catName = (cats.find(c => c.id === cat) || {}).name;
   const pages = Math.ceil(data.total / data.size);
+  const isHot = sort === 'sales' && !cat && !keyword;
+  const isNew = sort === 'new' && !cat && !keyword;
+  const pageNo = Number(data.page) || page;
+  const crumbTail = keyword ? '搜索“' + esc(keyword) + '”' : (catName ? esc(catName) : (isHot ? '热销榜单' : (isNew ? '最新上架' : '全部商品')));
   return `
-  <div class="crumbs"><a href="#/">首页</a> / ${keyword ? '搜索“' + esc(keyword) + '”' : (catName ? esc(catName) : '全部商品')}</div>
+  <div class="crumbs"><a href="#/">首页</a> / ${crumbTail}</div>
+  ${isHot ? `<div class="board-head"><div><h2>🔥 热销榜单</h2><p>按近 30 天累计销量排序 · 共 ${data.total} 个在售品种，可在左侧按分类缩小范围</p></div><span class="board-tag">销量优先</span></div>` : ''}
+  ${isNew ? `<div class="board-head"><div><h2>🆕 最新上架</h2><p>最近上架的品种排在前面 · 共 ${data.total} 个</p></div><span class="board-tag">新品</span></div>` : ''}
   <div class="list-layout">
     <aside class="filter">
       <h4>商品分类</h4>
@@ -316,8 +323,8 @@ async function renderList(query) {
         ${sorts.map(([k, t]) => `<a class="sort-item${sort === k ? ' on' : ''}" href="#/list?${new URLSearchParams(Object.assign({}, query, { sort: k, page: 1 })).toString()}">${t}</a>`).join('')}
         <span class="toolbar-count">共 ${data.total} 件商品</span>
       </div>
-      ${data.list.length ? `<div class="grid-products">${data.list.map(productCard).join('')}</div>` : `<div class="empty card"><span class="ico">🔍</span>没有找到相关商品</div>`}
-      ${pagerHtml(pages, Number(data.page) || page)}
+      ${data.list.length ? `<div class="grid-products">${data.list.map((p, i) => productCard(p, sort === 'sales' ? (pageNo - 1) * data.size + i + 1 : 0)).join('')}</div>` : `<div class="empty card"><span class="ico">🔍</span>没有找到相关商品</div>`}
+      ${pagerHtml(pages, pageNo)}
     </div>
   </div>`;
 }
@@ -1574,7 +1581,13 @@ async function render() {
   else if (seg[0] === 'mine') { syncHeader(); bindStatement(); }
   // 导航高亮
   document.querySelectorAll('.mainnav a[data-nav]').forEach(a => a.classList.toggle('active', a.dataset.nav === (seg[0] || 'home')));
-  if (seg[0] === 'list') document.querySelector('.mainnav a[data-nav="list"]').classList.add('active');
+  if (seg[0] === 'list') {
+    const q = state.route.query || {};
+    const navKey = (!q.cat && !q.q && q.sort === 'sales') ? 'hot' : 'list';
+    const navLink = document.querySelector('.mainnav a[data-nav="' + navKey + '"]');
+    if (navLink) navLink.classList.add('active');
+    document.querySelectorAll('.mainnav a[data-nav="list"], .mainnav a[data-nav="hot"]').forEach(a => a.classList.toggle('active', a.dataset.nav === navKey));
+  }
   // 移动端底部导航高亮 + 适配
   const tab = !seg.length ? 'home' : (seg[0] === 'list' ? 'list' : seg[0]);
   document.querySelectorAll('#tabbar a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));

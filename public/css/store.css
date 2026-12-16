@@ -153,6 +153,14 @@ h1,h2,h3,h4{font-weight:600;letter-spacing:.2px}
 .pcard:hover .pic img{transform:scale(1.05)}
 .pcard .badge{position:absolute;left:12px;top:12px;padding:2px 9px;border-radius:20px;background:rgba(22,50,91,.92);color:#fff;font-size:11px}
 .pcard .badge.gold{background:rgba(184,146,74,.94)}
+.pcard .rank{position:absolute;right:12px;top:12px;min-width:24px;height:24px;padding:0 6px;border-radius:8px;background:rgba(30,58,95,.86);color:#fff;font-size:12.5px;font-weight:700;line-height:24px;text-align:center;font-family:inherit}
+.pcard .rank.top1{background:linear-gradient(135deg,#d9ae3c,#f2d97b);color:#3d2c00}
+.pcard .rank.top2{background:linear-gradient(135deg,#9aa7b5,#dbe3ea);color:#232f3c}
+.pcard .rank.top3{background:linear-gradient(135deg,#b5793f,#e0b183);color:#2f1c08}
+.board-head{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#fff;border-radius:16px;box-shadow:var(--shadow);padding:16px 20px;margin-bottom:14px}
+.board-head h2{font-size:19px;margin-bottom:5px}
+.board-head p{color:var(--muted);font-size:12.5px;margin:0}
+.board-tag{padding:5px 12px;border-radius:20px;background:rgba(30,58,95,.08);color:#1e3a5f;font-size:12px;white-space:nowrap}
 .pcard .body{padding:14px 16px 18px;display:flex;flex-direction:column;gap:8px;flex:1}
 .pcard h3{font-size:15px;line-height:1.4;font-weight:600;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
 .pcard .sub{color:var(--muted);font-size:12.5px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
