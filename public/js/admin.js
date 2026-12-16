@@ -313,8 +313,135 @@ window.dashApply = () => {
 window.goTab = (page, tab) => { S.tab[page] = tab; go(page); };
 
 /* ---------------- 商品管理 ---------------- */
+/* ==================== 首页推荐位（手工置顶） ==================== */
+async function renderHomePin(page) {
+  const [d, st] = await Promise.all([api('/api/admin/products'), api('/api/admin/settings')]);
+  S.cache.pinProds = (d && d.list) || [];
+  const cfg = Object.assign({ enabled: true, only: false, ids: [] }, (st.settings || {}).homePin || {});
+  if (!Array.isArray(S.cache.pinIds)) S.cache.pinIds = (cfg.ids || []).slice();
+  if (!S.cache.pinFlags) S.cache.pinFlags = { enabled: cfg.enabled !== false, only: !!cfg.only };
+  page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页推荐'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'home') + '<div id="pinBody"></div>';
+  pinRender();
+}
+
+function pinProductOf(id) {
+  return (S.cache.pinProds || []).find(p => p.id === id) || null;
+}
+
+function pinRender() {
+  const body = $('#pinBody');
+  if (!body) return;
+  const ids = S.cache.pinIds || [];
+  const flags = S.cache.pinFlags || { enabled: true, only: false };
+  const kw = String(S.cache.pinKw || '').trim();
+  const chosen = new Set(ids);
+  const pool = (S.cache.pinProds || []).filter(p => !chosen.has(p.id)
+    && (!kw || String(p.name).includes(kw) || String(p.barcode || '').includes(kw)));
+  const rows = ids.map((id, i) => {
+    const p = pinProductOf(id);
+    const pic = p ? (p.img || '/images/noimg.svg') : '/images/noimg.svg';
+    return `<tr>
+      <td><b>${i + 1}</b></td>
+      <td>${p ? `<div class="goods-cell"><img src="${pic}"><div><b>${esc(p.name)}</b><br><small class="muted">${esc(p.sub || '')}</small></div></div>`
+        : '<span class="muted">该商品已删除或不存在，保存时会被自动去掉</span>'}</td>
+      <td>${p ? money(p.price) : '-'}</td>
+      <td>${p ? (p.stock || 0) : '-'}</td>
+      <td style="text-align:right">
+        <button class="btn btn-sm btn-ghost" ${i === 0 ? 'disabled' : ''} onclick="pinMove('${id}',-1)">上移</button>
+        <button class="btn btn-sm btn-ghost" ${i === ids.length - 1 ? 'disabled' : ''} onclick="pinMove('${id}',1)">下移</button>
+        <button class="btn btn-sm btn-ghost" onclick="pinDel('${id}')">移除</button>
+      </td>
+    </tr>`;
+  }).join('');
+  body.innerHTML = `
+    <div class="panel" style="padding:0;overflow:hidden">
+      <div style="padding:18px 22px 6px" class="panel-head"><h3>首页推荐位</h3><span class="sub">指定商品固定在首页「热销榜单」前几位，顺序就是展示顺序</span></div>
+      <div class="toolbar" style="padding:0 22px 10px">
+        <label><input type="checkbox" ${flags.enabled ? 'checked' : ''} onchange="pinFlag('enabled', this.checked)">启用首页置顶</label>
+        <label><input type="checkbox" ${flags.only ? 'checked' : ''} onchange="pinFlag('only', this.checked)">首页只展示这几个商品</label>
+        <button class="btn btn-sm btn-ghost" onclick="pinAutoFill()">按销量填满 8 个</button>
+        <button class="btn btn-sm btn-ghost" onclick="pinClear()">清空</button>
+        <span class="grow"></span>
+        <button class="btn btn-sm btn-primary" onclick="pinSave()">保存首页推荐</button>
+      </div>
+      <div style="padding:0 22px 10px;font-size:12.5px" class="muted">已选 <b>${ids.length}</b> / 8 个。不足 8 个时，其余位置按销量自动补满；「只展示这几个」打开后首页热销区就只显示这几个。</div>
+      <table><thead><tr><th style="width:56px">位次</th><th>商品</th><th style="width:110px">售价</th><th style="width:90px">库存</th><th style="text-align:right;width:236px">调整</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="5"><div class="empty">还没有指定商品，在下面搜索后加入</div></td></tr>'}</tbody></table>
+    </div>
+    <div class="panel mt16" style="padding:0;overflow:hidden">
+      <div style="padding:16px 22px" class="panel-head"><h3>添加商品</h3><span class="sub">共 ${(S.cache.pinProds || []).length} 个商品，最多显示 20 个匹配</span></div>
+      <div class="toolbar" style="padding:0 22px 12px">
+        <input id="pinKw" placeholder="搜商品名或条码" value="${esc(kw)}" style="width:260px" onkeydown="if(event.key==='Enter')pinSearch()">
+        <button class="btn btn-sm btn-primary" onclick="pinSearch()">搜索</button>
+        <button class="btn btn-sm btn-ghost" onclick="pinSearchClear()">清空条件</button>
+      </div>
+      <table><thead><tr><th>商品</th><th style="width:110px">售价</th><th style="width:90px">库存</th><th style="text-align:right;width:110px">操作</th></tr></thead>
+      <tbody>${pool.slice(0, 20).map(p => `<tr>
+        <td><div class="goods-cell"><img src="${p.img || '/images/noimg.svg'}"><div><b>${esc(p.name)}</b><br><small class="muted">${esc(p.sub || '')}</small></div></div></td>
+        <td>${money(p.price)}</td><td>${p.stock || 0}</td>
+        <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="pinAdd('${p.id}')">加入</button></td>
+      </tr>`).join('') || '<tr><td colspan="4"><div class="empty">没有可添加的商品</div></td></tr>'}</tbody></table>
+    </div>`;
+}
+
+window.pinSearch = () => {
+  const el = $('#pinKw');
+  S.cache.pinKw = el ? el.value : '';
+  pinRender();
+};
+window.pinSearchClear = () => { S.cache.pinKw = ''; pinRender(); };
+window.pinFlag = (k, v) => {
+  S.cache.pinFlags = Object.assign({ enabled: true, only: false }, S.cache.pinFlags || {}, { [k]: !!v });
+  pinRender();
+};
+window.pinAdd = id => {
+  const ids = S.cache.pinIds || [];
+  if (ids.includes(id)) return;
+  if (ids.length >= 8) return toast('最多置顶 8 个商品，先移除一个');
+  ids.push(id);
+  S.cache.pinIds = ids;
+  pinRender();
+};
+window.pinDel = id => {
+  S.cache.pinIds = (S.cache.pinIds || []).filter(x => x !== id);
+  pinRender();
+};
+window.pinMove = (id, dir) => {
+  const ids = (S.cache.pinIds || []).slice();
+  const i = ids.indexOf(id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  ids[i] = ids[j];
+  ids[j] = id;
+  S.cache.pinIds = ids;
+  pinRender();
+};
+window.pinClear = () => { S.cache.pinIds = []; pinRender(); };
+window.pinAutoFill = () => {
+  const top = (S.cache.pinProds || []).slice()
+    .sort((a, b) => Number(b.sales || 0) - Number(a.sales || 0))
+    .slice(0, 8).map(p => p.id);
+  S.cache.pinIds = top;
+  pinRender();
+  toast('已按销量放入 8 个，可再手动调整顺序');
+};
+window.pinSave = async () => {
+  try {
+    const flags = S.cache.pinFlags || { enabled: true, only: false };
+    const d = await api('/api/admin/settings', { method: 'PUT', body: { settings: { homePin: {
+      enabled: !!flags.enabled, only: !!flags.only, ids: (S.cache.pinIds || []).slice()
+    } } } });
+    const saved = (d.settings && d.settings.homePin) || {};
+    S.cache.pinIds = (saved.ids || []).slice();
+    S.cache.pinFlags = { enabled: saved.enabled !== false, only: !!saved.only };
+    pinRender();
+    toast('首页推荐已保存，前台刷新即可看到');
+  } catch (e) { toast(e.message); }
+};
+
 async function renderProducts(page) {
   const tab = S.tab.products || 'list';
+  if (tab === 'home') return renderHomePin(page);
   const qs = new URLSearchParams();
   if (S.cache.pKeyword) qs.set('keyword', S.cache.pKeyword);
   if (S.cache.pCat) qs.set('cat', S.cache.pCat);
@@ -341,7 +468,7 @@ async function renderProducts(page) {
   S.cache.pSel = S.cache.pSel || [];
   const sel = S.cache.pSel;
   if (tab === 'cats') {
-    page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'cats') + `
+    page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页推荐'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'cats') + `
       <div class="panel">
         <div class="panel-head"><h3>商品分类</h3><button class="btn btn-sm btn-primary" onclick="editCategory()">＋ 新增分类</button></div>
         <table><thead><tr><th>图标</th><th>分类名称</th><th>描述</th><th>商品数</th><th style="text-align:right">操作</th></tr></thead>
@@ -354,7 +481,7 @@ async function renderProducts(page) {
   }
   if (tab === 'agreement') {
     const ag = await api('/api/admin/agreements');
-    page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'agreement') + `
+    page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页推荐'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'agreement') + `
       <div class="toolbar">
         <span class="muted" style="font-size:12.5px">协议价按「客户 + 品种 + 规格」设置，下单自动与客户等级价取更低者，到期自动失效</span>
         <span class="grow"></span>
@@ -377,7 +504,7 @@ async function renderProducts(page) {
       </div>`;
     return;
   }
-  page.innerHTML = setTabs('products', [['list', '商品列表'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'list') + `
+  page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页推荐'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'list') + `
     <div class="toolbar">
       <input id="pKeyword" placeholder="搜索商品名称" value="${esc(S.cache.pKeyword || '')}">
       <select id="pCat"><option value="">全部分类</option>${d.categories.map(c => `<option value="${c.id}" ${S.cache.pCat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>

@@ -1174,6 +1174,18 @@ route('GET', '/api/health', (req, res) => ok(res, {
 
 /* 首页热销：有成交的按销量排，没有成交历史时按分类轮流补位，
    避免真实品种表导入后整屏都是同一个品类（例如全是氯化钠注射液） */
+/* 首页置顶（运营手工指定，固定排在最前几位）：settings.homePin = { enabled, only, ids[] } */
+function homePinCfg() {
+  const h = db.settings.homePin || {};
+  return { enabled: h.enabled !== false, only: !!h.only, ids: Array.isArray(h.ids) ? h.ids : [] };
+}
+function pinList(onSale) {
+  const cfg = homePinCfg();
+  if (!cfg.enabled || !cfg.ids.length) return [];
+  const map = new Map(onSale.map(p => [p.id, p]));
+  return cfg.ids.map(id => map.get(id)).filter(Boolean);
+}
+
 function hotPick(onSale, n) {
   const picked = [];
   const seen = new Set();
@@ -1211,11 +1223,20 @@ route('GET', '/api/home', (req, res) => {
       .sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price));
     return packOnes.concat(market).slice(0, 4);
   })();
+  const cfg = homePinCfg();
+  const pinned = pinList(onSale);
+  /* 置顶的排最前（按后台设定顺序），不足 8 个再用热销算法补满；only=true 时只展示置顶这些 */
+  const hot = pinned.length
+    ? (cfg.only
+        ? pinned.slice(0, 8)
+        : pinned.slice(0, 8).concat(hotPick(onSale.filter(p => !cfg.ids.includes(p.id)), Math.max(0, 8 - pinned.length))))
+    : hotPick(onSale, 8);
   ok(res, {
     settings: db.settings,
     banners: db.banners,
     categories: shown.length ? shown : catView,
-    hot: hotPick(onSale, 8),
+    hot,
+    pinned: pinned.map(p => p.id),
     fresh: onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6),
     deals: dealList
   });
@@ -1240,6 +1261,14 @@ route('GET', '/api/products', (req, res, params, query) => {
   else if (sort === 'sales') list.sort((a, b) => b.sales - a.sales);
   else if (sort === 'new') list.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   else list.sort((a, b) => b.sales - a.sales);
+  /* 综合排序 + 无筛选时，把后台指定的置顶商品按设定顺序提到最前（其余仍按销量） */
+  {
+    const cfg = homePinCfg();
+    if (sort === 'default' && !query.cat && !query.keyword && !query.min && !query.max && cfg.enabled && cfg.ids.length) {
+      const rank = new Map(cfg.ids.map((id, i) => [id, i]));
+      list.sort((a, b) => (rank.has(a.id) ? rank.get(a.id) : 1e6) - (rank.has(b.id) ? rank.get(b.id) : 1e6));
+    }
+  }
 
   const page = Math.max(1, Number(query.page || 1));
   const size = Math.min(50, Math.max(1, Number(query.size || 12)));
@@ -4641,6 +4670,20 @@ route('PUT', '/api/admin/settings', async (req, res) => {
     const v = Number(patch.packMinOrder);
     if (!(Number.isFinite(v) && v >= 1 && v <= 99)) return fail(res, '最小起订件数需在 1–99 之间');
     patch.packMinOrder = Math.floor(v);
+  }
+  /* 首页置顶：最多 8 个（首页热销位就 8 个格），自动去重，不存在的商品直接丢弃 */
+  if ('homePin' in patch) {
+    const h = patch.homePin || {};
+    const raw = Array.isArray(h.ids) ? h.ids : [];
+    if (raw.length > 8) return fail(res, '首页置顶最多 8 个商品');
+    const seen = new Set(), ids = [];
+    raw.forEach(v => {
+      const id = String(v || '');
+      if (!id || seen.has(id) || !db.products.some(p => p.id === id)) return;
+      seen.add(id);
+      ids.push(id);
+    });
+    patch.homePin = { enabled: h.enabled !== false, only: !!h.only, ids };
   }
   Object.assign(db.settings, patch);
   /* 首页轮播：每条都要有标题和可用图片，跳转地址只允许站内 hash 路由或外链，避免写入 javascript: 之类的脏链接 */

@@ -31,6 +31,7 @@ SUITES = [
     ('test_shift.py', 18101, DEMO),
     ('test_delivery_smart.py', 18102, DEMO),
     ('test_storage.py', 18115, DEMO),
+    ('test_home_pin.py', 18116, DEMO),
     ('check_front_boot.py', 0, DEMO),
 ]
 
