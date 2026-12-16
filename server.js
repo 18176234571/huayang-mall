@@ -515,6 +515,8 @@ const MENU_KEYS = ['dashboard', 'ops', 'products', 'orders', 'dispatch', 'invent
 const PATH_MENU = [
   /* 运营中心：客户分层 / 流失唤醒 / 动销 / 日报 / 动作清单 */
   [/^\/api\/admin\/ops\//, 'ops'],
+  [/^\/api\/admin\/demands/, 'ops'],
+  [/^\/api\/admin\/referral/, 'members'],
   /* 后加模块的接口：必须显式映射，否则子账号会绕过菜单权限 */
   [/^\/api\/admin\/(agreements|competitor-prices|credit|radar)/, 'sales'],
   [/^\/api\/admin\/(expiry-report|expiry-tasks|expiry-watch|purchase|replenish)/, 'inventory'],
@@ -886,6 +888,7 @@ function publicUserView(user) {
     id: user.id, phone: user.phone, name: user.name, role: user.role, points: user.points,
     fund: fundOf(user), tier: user.tier || 'C', tierName: tierOf(user).name, tierDiscount: tierOf(user).discount,
     salesId: user.salesId || '', salesCode: user.salesCode || '', commissionRate: user.commissionRate || 0,
+    inviteCode: user.inviteCode || '',
     bindings: { wechat: Boolean(bd.wechat && bd.wechat.openid), alipay: Boolean(bd.alipay && bd.alipay.openid) },
     payPref: user.payPref || 'wechat',
     perms: user.role === 'admin' ? (Array.isArray(user.perms) ? user.perms : null) : undefined,
@@ -1382,7 +1385,7 @@ route('GET', '/api/products/:id', (req, res, p) => {
 
 /* ---- 账号 ---- */
 route('POST', '/api/auth/register', async (req, res) => {
-  const { phone, name, password, salesCode } = await readBody(req);
+  const { phone, name, password, salesCode, referralCode } = await readBody(req);
   if (!/^1\d{10}$/.test(phone || '')) return fail(res, '请输入正确的 11 位手机号');
   if (!password || password.length < 6) return fail(res, '密码至少 6 位');
   if (db.users.some(u => u.phone === phone)) return fail(res, '该手机号已注册');
@@ -1391,10 +1394,16 @@ route('POST', '/api/auth/register', async (req, res) => {
     sales = db.users.find(u => u.role === 'sales' && u.salesCode === String(salesCode).trim().toUpperCase() && u.active !== false);
     if (!sales) return fail(res, '业务员邀请码无效');
   }
+  /* 客户推荐码：填了必须有效，否则提示改掉或留空 */
+  if (referralCode && typeof HOOKS.checkReferral === 'function' && !HOOKS.checkReferral(referralCode)) {
+    return fail(res, '推荐码无效，请核对后重试（没有可留空）');
+  }
   const user = { id: 'u' + (db.users.length + 1) + Date.now().toString(36), phone, name: name || '新用户', pwd: hash(password), role: 'user', points: 0, createdAt: new Date().toISOString(), salesId: sales ? sales.id : '',
     qualStatus: 'pending', scopes: ['drug', 'device', 'food', 'cosmetic'] };
   db.users.push(user); save();
-  ok(res, { token: signToken(user), user: { id: user.id, phone, name: user.name, role: 'user', points: 0 } });
+  /* 老带新：双方积分在此发放（模块未加载时静默跳过） */
+  if (typeof HOOKS.onRegister === 'function') { try { HOOKS.onRegister(user, referralCode); } catch (e) { console.error('referral', e.message); } }
+  ok(res, { token: signToken(user), user: { id: user.id, phone, name: user.name, role: 'user', points: user.points } });
 });
 
 route('POST', '/api/auth/login', async (req, res) => {
@@ -5590,6 +5599,9 @@ require('./server-plus')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, round, HOOKS
 });
 require('./server-ops')({
+  db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, round, HOOKS
+});
+require('./server-grow2')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, round, HOOKS
 });
 

@@ -1847,7 +1847,7 @@ window.allocatePresales = async () => {
 const ORDER_TABS = [['all', '全部'], ['pending', '待付款'], ['paid', '待发货'], ['presale', '预订待发'], ['monthly', '月结未结'],
   ['statement', '月度对账单'], ['returns', '售后退货'], ['invoices', '电子发票'], ['reconcile', '支付对账'],
   ['sla', '时效看板'], ['shipped', '已发货'], ['completed', '已完成']];
-const MEMBER_TABS = [['list', '客户列表'], ['replenish', '补货提醒'], ['credit', '账期风控'], ['quals', '首营审核'], ['tickets', '客服工单']];
+const MEMBER_TABS = [['list', '客户列表'], ['replenish', '补货提醒'], ['credit', '账期风控'], ['quals', '首营审核'], ['tickets', '客服工单'], ['referral', '老带新']];
 const DISPATCH_TABS = [['board', '今日调度'], ['plan', '排班'], ['lines', '市区线路'], ['drivers', '司机管理'], ['live', '实时位置']];
 const MK_TABS = [['coupons', '优惠券'], ['rebate', '返货款金'], ['gifts', '满额赠品'], ['bundles', '组合套餐'], ['expiring', '临期特惠'], ['tiers', '客户等级价'], ['cash', '现结与复购'], ['compete', '竞品价库'], ['freight', '包邮与运费'], ['broadcast', '群发消息']];
 const mkPct = x => (Number(x || 0) * 100).toFixed(1).replace(/\.0$/, '') + '%';
@@ -2185,6 +2185,7 @@ async function renderMembers(page) {
   if (mtab === 'quals') return renderQuals(page);
   if (mtab === 'replenish') return renderReplenish(page);
   if (mtab === 'credit') return renderCredit(page);
+  if (mtab === 'referral') return renderReferrals(page);
   const d = await api('/api/admin/users');
   S.cache.members = d.list;
   const kw = S.cache.mKeyword || '';
@@ -4922,13 +4923,14 @@ window.sendBroadcast = async function () {
 
 /* ================= v7：运营中心（客户分层 / 流失唤醒 / 动销 / 日报 / 动作清单） ================= */
 
-const OPS_TABS = [['today', '今日动作'], ['seg', '客户分层'], ['slow', '动销看板'], ['daily', '运营日报']];
+const OPS_TABS = [['today', '今日动作'], ['seg', '客户分层'], ['slow', '动销看板'], ['daily', '运营日报'], ['demand', '求购登记']];
 
 async function renderOps(page) {
   const tab = S.tab.ops || 'today';
   if (tab === 'seg') return renderOpsSeg(page);
   if (tab === 'slow') return renderOpsSlow(page);
   if (tab === 'daily') return renderOpsDaily(page);
+  if (tab === 'demand') return renderOpsDemand(page);
   return renderOpsToday(page);
 }
 
@@ -4941,7 +4943,11 @@ const gapText = g => (g == null ? '—' : g + ' 天');
 
 /* ---------------- 今日动作 ---------------- */
 async function renderOpsToday(page) {
-  const d = await api('/api/admin/ops/actions');
+  const [d, nb] = await Promise.all([
+    api('/api/admin/ops/actions'),
+    api('/api/admin/ops/newbie').catch(() => ({ pending: [], sent: [], days: 3 }))
+  ]);
+  const nbp = nb.pending || [];
   const t = d.todayStat || {}, c = d.chase || {};
   const calls = d.calls || [], clear = d.clear || [], over = c.overShip || [];
   page.innerHTML = setTabs('ops', OPS_TABS, 'today') + `
@@ -4991,7 +4997,158 @@ async function renderOpsToday(page) {
     ${over.length ? `<table style="margin-top:10px"><thead><tr><th>订单</th><th>金额</th><th>已超时</th></tr></thead><tbody>
       ${over.map(o => `<tr><td><b>${esc(o.orderNo)}</b></td><td>${money(o.pay)}</td><td><span class="badge b-gold">${o.hours} 小时</span></td></tr>`).join('')}
     </tbody></table>` : ''}
+  </div>
+
+  <div class="panel">
+    <div class="panel-head" style="margin-bottom:10px"><h3>新客待唤醒</h3><span class="sub">注册满 ${nb.days || 3} 天仍未下单，系统每小时自动推一次，推过不再打扰</span></div>
+    ${nbp.length ? `<table><thead><tr><th>客户</th><th>手机号</th><th>注册时间</th></tr></thead><tbody>
+      ${nbp.map(x => `<tr><td><b>${esc(x.display)}</b></td><td>${esc(x.phone || '')}</td><td><small>${x.createdAt ? new Date(x.createdAt).toLocaleString('zh-CN', { hour12: false }) : ''}</small></td></tr>`).join('')}
+    </tbody></table>
+    <div style="margin-top:10px;display:flex;gap:10px;align-items:center">
+      <button class="btn btn-sm btn-primary" onclick="runNewbie()">立即唤醒 ${nbp.length} 位</button>
+      <button class="btn btn-sm btn-ghost" onclick="newbieDays()">改自动天数</button>
+      <span class="muted" style="font-size:12.5px">消息内容是「首单帮你配好，登录就能下单」</span>
+    </div>` : '<div class="empty">没有待唤醒的新客</div>'}
   </div>`;
+}
+
+window.runNewbie = async function () {
+  try {
+    const r = await api('/api/admin/ops/newbie/run', { method: 'POST', body: {} });
+    toast('已唤醒 ' + r.sent + ' 位客户');
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.newbieDays = function () {
+  openModal(`<h3>新客唤醒天数</h3>
+  <p class="muted" style="font-size:12.5px">注册满这么多天还没有任何成交，就自动推一条唤醒消息。</p>
+  <input id="nbDays" type="number" min="0" max="60" value="${(S.cache.newbieDays || 3)}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+  <div style="margin-top:12px"><button class="btn btn-primary" onclick="saveNewbieDays()">保存</button></div>`);
+};
+window.saveNewbieDays = async function () {
+  const v = Number((($('#nbDays') || {}).value) || 0);
+  if (!(v >= 0)) return toast('请填 0 到 60 之间');
+  try {
+    await api('/api/admin/ops/newbie/config', { method: 'PUT', body: { days: v } });
+    S.cache.newbieDays = v; toast('已保存'); closeModal(); renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+/* ================= 老带新（客户侧推荐码） ================= */
+window.openReferralCfg = function (inviter, invitee) {
+  openModal(`<h3>推荐奖励</h3>
+  <p class="muted" style="font-size:12.5px">按积分计，100 分抵 1 元；2000 分 = 20 元。</p>
+  <label style="display:block;margin-top:10px">邀请人得积分</label>
+  <input id="rfInviter" type="number" min="0" step="500" value="${inviter || 2000}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+  <label style="display:block;margin-top:10px">被邀请人得积分</label>
+  <input id="rfInvitee" type="number" min="0" step="500" value="${invitee || 1000}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+  <div style="margin-top:12px"><button class="btn btn-primary" onclick="saveReferralCfg()">保存</button></div>`);
+};
+window.saveReferralCfg = async function () {
+  const inviter = Number((($('#rfInviter') || {}).value) || 0);
+  const invitee = Number((($('#rfInvitee') || {}).value) || 0);
+  try {
+    await api('/api/admin/referral/config', { method: 'PUT', body: { inviter, invitee } });
+    toast('已保存'); closeModal(); renderPage();
+  } catch (e) { toast(e.message); }
+};
+async function renderReferrals(page) {
+  const d = await api('/api/admin/referrals');
+  const r = d.reward || {};
+  const rows = d.list || [];
+  page.innerHTML = setTabs('members', MEMBER_TABS, 'referral') + `
+  <div class="stat-strip">
+    <span>累计邀请 <b>${d.total || 0}</b> 家</span>
+    <span>已下单 <b class="good">${d.orderedCount || 0}</b> 家</span>
+    <span>发放积分 <b>${d.pointsIssued || 0}</b>（约 ¥${((d.pointsIssued || 0) / 100).toFixed(0)}）</span>
+    <span>邀请人得 <b>${(r.inviter || 0)}</b> 分 · 被邀请人得 <b>${(r.invitee || 0)}</b> 分</span>
+    <span class="grow"></span>
+  </div>
+  <div class="toolbar">
+    <span class="muted" style="font-size:12.5px">客户在「我的 → 推荐有礼」里拿自己的推荐码发给同行，对方注册时填码，双方积分自动到账</span>
+    <span class="grow"></span>
+    <button class="btn btn-sm btn-ghost" onclick="openReferralCfg(${r.inviter || 0},${r.invitee || 0})">改奖励</button>
+  </div>
+  <div class="panel" style="padding:0;overflow:hidden"><table><thead><tr>
+    <th>邀请人</th><th>被邀请客户</th><th>手机号</th><th>注册时间</th><th>状态</th><th>累计消费</th><th>发放积分</th>
+  </tr></thead><tbody>
+  ${rows.map(x => `<tr>
+    <td><b>${esc(x.inviterName || '')}</b></td>
+    <td>${esc(x.inviteeDisplay || x.inviteeName || '')}</td>
+    <td>${esc(x.inviteePhone || '')}</td>
+    <td><small>${x.at ? new Date(x.at).toLocaleString('zh-CN', { hour12: false }) : ''}</small></td>
+    <td><span class="badge ${x.ordered ? 'b-green' : 'b-gray'}">${x.ordered ? '已下单' : '已注册'}</span></td>
+    <td>${money(x.amount || 0)}</td>
+    <td>${x.points || 0}</td>
+  </tr>`).join('') || '<tr><td colspan="7"><div class="empty">还没有邀请记录</div></td></tr>'}
+  </tbody></table></div>`;
+}
+
+/* ================= 求购登记（后台） ================= */
+window.dmFilter = function () {
+  S.cache.dmStatus = $('#dmSt').value;
+  S.cache.dmKw = ($('#dmKw').value || '').trim();
+  renderPage();
+};
+window.openDemandReply = function (id) {
+  const row = (S.cache.dmList || []).find(x => x.id === id) || {};
+  S.cache.dmOpen = id;
+  openModal(`<h3>${esc(row.no || '')} · ${esc(row.productName || '')}</h3>
+  <p class="muted" style="font-size:12.5px">${esc(row.company || row.name || '')} ${esc(row.phone || '')}${row.spec ? ' · ' + esc(row.spec) : ''}${row.qty ? ' · 需要 ' + esc(row.qty) : ''}${row.note ? '<br>备注：' + esc(row.note) : ''}</p>
+  <label style="display:block;margin-top:10px">处理状态</label>
+  <select id="dmNewStatus" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+    <option value="open" ${row.status === 'open' ? 'selected' : ''}>待找货</option>
+    <option value="sourcing" ${row.status === 'sourcing' ? 'selected' : ''}>找货中</option>
+    <option value="found" ${row.status === 'found' ? 'selected' : ''}>已到货</option>
+    <option value="closed" ${row.status === 'closed' ? 'selected' : ''}>已关闭</option>
+  </select>
+  <label style="display:block;margin-top:10px">回复客户（会推站内消息）</label>
+  <textarea id="dmReply" rows="3" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px" placeholder="如：已到货，20 支/盒，整件价 ¥XX，可下单">${esc(row.reply || '')}</textarea>
+  <div style="margin-top:12px"><button class="btn btn-primary" onclick="saveDemandReply()">保存并通知</button></div>`);
+};
+window.saveDemandReply = async function () {
+  const id = S.cache.dmOpen;
+  const status = $('#dmNewStatus').value;
+  const reply = (($('#dmReply') || {}).value || '').trim();
+  try {
+    await api('/api/admin/demands/' + id + '/reply', { method: 'POST', body: { status, reply } });
+    toast('已保存，客户会收到通知'); closeModal(); renderPage();
+  } catch (e) { toast(e.message); }
+};
+async function renderOpsDemand(page) {
+  const st = S.cache.dmStatus || 'open';
+  const kw = S.cache.dmKw || '';
+  const d = await api('/api/admin/demands?status=' + st + (kw ? '&kw=' + encodeURIComponent(kw) : ''));
+  S.cache.dmList = d.list || [];
+  const s = d.stats || {};
+  const rows = d.list || [];
+  page.innerHTML = setTabs('ops', OPS_TABS, 'demand') + `
+  <div class="toolbar">
+    <select id="dmSt">
+      <option value="open" ${st === 'open' ? 'selected' : ''}>待找货 (${s.open || 0})</option>
+      <option value="sourcing" ${st === 'sourcing' ? 'selected' : ''}>找货中 (${s.sourcing || 0})</option>
+      <option value="found" ${st === 'found' ? 'selected' : ''}>已到货 (${s.found || 0})</option>
+      <option value="closed" ${st === 'closed' ? 'selected' : ''}>已关闭 (${s.closed || 0})</option>
+      <option value="all" ${st === 'all' ? 'selected' : ''}>全部 (${s.total || 0})</option>
+    </select>
+    <input id="dmKw" placeholder="品种 / 客户 / 厂家" value="${esc(kw)}">
+    <button class="btn btn-sm btn-ghost" onclick="dmFilter()">查询</button>
+    <span class="grow"></span>
+    <span class="muted" style="font-size:12.5px">客户搜不到药时可自助登记，回复后自动推站内消息</span>
+  </div>
+  <div class="panel" style="padding:0;overflow:hidden"><table><thead><tr>
+    <th>单号</th><th>客户</th><th>求购品种</th><th>数量</th><th>状态</th><th>登记时间</th><th></th>
+  </tr></thead><tbody>
+  ${rows.map(x => `<tr>
+    <td><b>${esc(x.no)}</b></td>
+    <td>${esc(x.company || x.name || '')}<br><small class="muted">${esc(x.phone || '')}</small></td>
+    <td>${esc(x.productName)}${x.spec ? `<br><small class="muted">${esc(x.spec)}</small>` : ''}${x.manufacturer ? `<br><small class="muted">${esc(x.manufacturer)}</small>` : ''}</td>
+    <td>${esc(x.qty || '—')}</td>
+    <td><span class="badge ${x.status === 'found' ? 'b-green' : x.status === 'closed' ? 'b-gray' : 'b-gold'}">${esc(x.statusText)}</span></td>
+    <td><small>${new Date(x.createdAt).toLocaleString('zh-CN', { hour12: false })}</small></td>
+    <td style="text-align:right"><button class="btn btn-sm btn-primary" onclick="openDemandReply('${x.id}')">处理</button></td>
+  </tr>`).join('') || '<tr><td colspan="7"><div class="empty">暂无求购登记</div></td></tr>'}
+  </tbody></table></div>`;
 }
 
 function opsWakeForm(payload, title) {

@@ -326,7 +326,7 @@ async function renderList(query) {
         ${sorts.map(([k, t]) => `<a class="sort-item${sort === k ? ' on' : ''}" href="#/list?${new URLSearchParams(Object.assign({}, query, { sort: k, page: 1 })).toString()}">${t}</a>`).join('')}
         <span class="toolbar-count">共 ${data.total} 件商品</span>
       </div>
-      ${data.list.length ? `<div class="grid-products">${data.list.map((p, i) => productCard(p, sort === 'sales' ? (pageNo - 1) * data.size + i + 1 : 0)).join('')}</div>` : `<div class="empty card"><span class="ico">🔍</span>没有找到相关商品</div>`}
+      ${data.list.length ? `<div class="grid-products">${data.list.map((p, i) => productCard(p, sort === 'sales' ? (pageNo - 1) * data.size + i + 1 : 0)).join('')}</div>` : `<div class="empty card"><span class="ico">🔍</span>没有找到相关商品${(query.q || '').trim() ? `<div style="margin-top:16px"><button class="btn btn-primary btn-sm" onclick="openDemand('${esc(query.q)}')">登记求购，到货通知我</button></div><p class="muted" style="font-size:12px;margin-top:8px">登记后采购会按你的需求找货，到货第一时间推给你</p>` : ''}</div>`}
       ${pagerHtml(pages, pageNo)}
     </div>
   </div>`;
@@ -426,6 +426,7 @@ function renderProduct(p, related) {
       ${p.detail.map(t => `<p>${esc(t)}</p>`).join('')}
     </div>
   </div>
+  <div id="fbtBlock"></div>
   <div id="altBlock"></div>
   ${related.length ? `<section class="section"><div class="section-head"><h2>同类商品推荐</h2></div><div class="grid-products">${related.map(productCard).join('')}</div></section>` : ''}`;
 }
@@ -1341,6 +1342,8 @@ async function renderMine(query = {}) {
          ['#/mine?tab=qual', '📑', '首营资质', '药品经营许可证 / 营业执照'],
          ['#/qual', '🪪', '供货方资质', '查看我司证照与授权文件'],
          ['#/tickets', '💬', '客服工单', '问批号库存 · 售后处理进度'],
+         ['#/invite', '🎁', '推荐有礼', '邀请同行开户 · 双方得积分'],
+         ['#/demands', '🔎', '求购登记', '搜不到的药，到货通知你'],
          ['#/orders', '📋', '全部订单', '查看历史购物记录']]
         .map(([href, ico, title, sub]) => `<a class="mine-tile" href="${href}"><div class="ico">${ico}</div><div><b>${title}</b><small>${sub}</small></div></a>`).join('')}
     </div>
@@ -1621,6 +1624,8 @@ async function render() {
     else if (seg[0] === 'expiring') html = await renderExpiring();
     else if (seg[0] === 'qual') html = await renderQual();
     else if (seg[0] === 'tickets') html = await renderTickets(seg[1]);
+    else if (seg[0] === 'invite') html = await renderInvite();
+    else if (seg[0] === 'demands') html = await renderDemands();
     else html = `<div class="empty">页面不存在</div>`;
   } catch (e) {
     /* 切页过快时旧请求失败，不再打扰用户 */
@@ -1729,7 +1734,8 @@ function renderGuestWall(tip) {
         <label>手机号</label>
         <input id="gPhone" inputmode="numeric" maxlength="11" placeholder="11 位手机号">
         ${isLogin ? '' : '<label>企业 / 门店名称</label><input id="gName" placeholder="如：湛江XX大药房">'}
-        ${isLogin ? '' : `<label>业务员邀请码（选填）</label><input id="gCode" placeholder="如 S001" value="${esc(localStorage.getItem('hy_ref') || '')}">`}
+        ${isLogin ? '' : `<label>业务员邀请码（选填）</label><input id="gCode" placeholder="如 S001" value="${esc(localStorage.getItem('hy_ref') || '')}">
+        <label>老客户推荐码（选填）</label><input id="gRef" placeholder="如 HY123456，双方各得积分" value="${esc(localStorage.getItem('hy_invite') || '')}">`}
         <label>登录密码</label>
         <input id="gPwd" type="password" placeholder="至少 6 位">
         <button class="btn btn-primary btn-lg" id="gSubmit">${isLogin ? '登录' : '注册并登录'}</button>
@@ -1750,7 +1756,7 @@ function renderGuestWall(tip) {
     btn.disabled = true;
     try {
       const body = isLogin ? { phone, password }
-        : { phone, password, name: (($('#gName') || {}).value || '').trim(), salesCode: (($('#gCode') || {}).value || '').trim() };
+        : { phone, password, name: (($('#gName') || {}).value || '').trim(), salesCode: (($('#gCode') || {}).value || '').trim(), referralCode: (($('#gRef') || {}).value || '').trim() };
       const data = await api('/api/auth/' + (isLogin ? 'login' : 'register'), { method: 'POST', body });
       if (data.user.role !== 'user') {
         toast('业务员请从业务员工作台登录');
@@ -2295,6 +2301,7 @@ async function loadAlternatives(p) {
 
 function bindPlusDetail(p) {
   loadStockBoard(p);
+  loadFbt(p);
   if (Number(p.stock || 0) <= 0) loadAlternatives(p);
   const box = $('#tierNote');
   if (!box) return;
@@ -2425,3 +2432,120 @@ window.ticketReply = async function (id) {
     render();
   } catch (e) { toast(e.message || '发送失败'); }
 };
+
+/* ================= 增长 v8：常一起买 / 老带新 / 求购登记 ================= */
+
+async function loadFbt(p) {
+  const box = $('#fbtBlock');
+  if (!box) return;
+  try {
+    const r = await api('/api/products/' + p.id + '/fbt');
+    const list = r.list || [];
+    if (!list.length) return;
+    const head = r.source === 'basket' ? '客户常一起买' : (r.source === 'mixed' ? '常一起买 · 同类热销' : '同类热销');
+    const sub = r.source === 'basket' ? '和这个同单下单最多的品种' : '同类里卖得最好的';
+    box.innerHTML = '<section class="section"><div class="section-head"><h2>' + head + '</h2>'
+      + '<span class="more">' + sub + '</span></div><div class="doc-list">'
+      + list.map(x => '<div class="order-line"><span><b>' + esc(x.name) + '</b><br><small class="muted">'
+        + esc(x.spec || '') + (x.together ? ' · ' + x.together + ' 单一起买' : (x.stock ? ' · 库存 ' + x.stock : ''))
+        + '</small></span><span><b>' + (x.price == null ? '登录可见' : '¥' + Number(x.price).toFixed(2))
+        + '</b> <a class="btn btn-ghost btn-sm" href="#/product/' + x.id + '">查看</a></span></div>').join('')
+      + '</div></section>';
+  } catch (e) { /* 推荐失败不影响下单 */ }
+}
+
+window.openDemand = function (name) {
+  openModal(`<h3>登记求购</h3>
+  <p class="muted" style="font-size:12.5px">按你的需求找货，到货后用站内消息通知你，不用天天来搜。</p>
+  <div class="field"><label>药品名称 *</label><input id="dmName" value="${esc(name || '')}" placeholder="如 人血白蛋白 10g"></div>
+  <div class="field"><label>规格</label><input id="dmSpec" placeholder="如 10g*50ml*50瓶"></div>
+  <div class="field"><label>厂家（选填）</label><input id="dmMfr" placeholder="如 某某生物"></div>
+  <div class="field"><label>需要数量</label><input id="dmQty" placeholder="如 5 瓶 / 2 件"></div>
+  <div class="field"><label>备注</label><input id="dmNote" placeholder="效期要求、可接受替代等"></div>
+  <button class="btn btn-primary" id="dmSubmit">提交登记</button>`);
+  const btn = $('#dmSubmit');
+  const val = sel => ((($(sel) || {}).value) || '').trim();
+  btn.onclick = async () => {
+    const nm = val('#dmName');
+    if (nm.length < 2) return toast('请填写药品名称');
+    btn.disabled = true;
+    try {
+      const r = await api('/api/me/demands', {
+        method: 'POST',
+        body: { productName: nm, spec: val('#dmSpec'), manufacturer: val('#dmMfr'), qty: val('#dmQty'), note: val('#dmNote') }
+      });
+      toast('已登记：' + ((r.demand || {}).no || ''));
+      closeModal();
+      if (location.hash.indexOf('/demands') >= 0) render();
+    } catch (e) { toast(e.message || '提交失败'); }
+    finally { btn.disabled = false; }
+  };
+};
+
+window.copyInvite = function (code) {
+  const done = () => toast('推荐码已复制：' + code);
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(done).catch(() => { localStorage.setItem('hy_invite', code); done(); });
+      return;
+    }
+  } catch (e) { /* 走兜底 */ }
+  localStorage.setItem('hy_invite', code);
+  done();
+};
+
+async function renderInvite() {
+  if (!state.user) return `<div class="empty card"><span class="ico">🎁</span>登录后查看你的推荐码<div style="margin-top:18px"><button class="btn btn-primary" onclick="openLogin()">登录</button></div></div>`;
+  const d = await api('/api/me/invite');
+  const r = d.reward || {};
+  const list = d.list || [];
+  const yuan = n => (Number(n || 0) / 100).toFixed(0);
+  return `<section class="section">
+    <div class="section-head"><h2>推荐有礼</h2><span class="more">同行药店开户，双方都有积分</span></div>
+    <div class="panel" style="padding:16px">
+      <p class="muted" style="margin:0 0 8px;font-size:13px">把推荐码发给同行，对方注册时填在「老客户推荐码」里：</p>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <b style="font-size:26px;letter-spacing:2px;color:#16325b">${esc(d.code)}</b>
+        <button class="btn btn-primary btn-sm" onclick="copyInvite('${esc(d.code)}')">复制推荐码</button>
+      </div>
+      <p class="muted" style="margin:10px 0 0;font-size:12.5px">
+        对方注册成功：你 +${yuan(r.inviter)} 元积分，对方 +${yuan(r.invitee)} 元积分（10 元 = 1 分，100 分抵 1 元）
+      </p>
+    </div>
+    <div class="panel" style="padding:16px;margin-top:14px">
+      <div style="display:flex;gap:20px;flex-wrap:wrap">
+        <span class="muted">已邀请 <b style="color:#16325b;font-size:18px">${d.invitedCount}</b> 家</span>
+        <span class="muted">我的积分 <b style="color:#16325b;font-size:18px">${d.points}</b></span>
+      </div>
+    </div>
+    <section class="section" style="margin-top:18px">
+      <div class="section-head"><h2>邀请记录</h2></div>
+      ${list.length ? list.map(x => `<div class="order-line"><span><b>${esc(x.display)}</b><br><small class="muted">${esc(x.phone || '')} · ${new Date(x.at).toLocaleDateString('zh-CN')}</small></span>
+        <span>${x.ordered ? '<span class="tag tag-green">已下单</span>' : '<span class="tag">已注册</span>'}</span></div>`).join('')
+      : '<div class="empty" style="padding:24px 0">还没有邀请记录，把推荐码发给同行试试</div>'}
+    </section>
+  </section>`;
+}
+
+async function renderDemands() {
+  if (!state.user) return `<div class="empty card"><span class="ico">🔎</span>登录后登记求购<div style="margin-top:18px"><button class="btn btn-primary" onclick="openLogin()">登录</button></div></div>`;
+  const d = await api('/api/me/demands');
+  const list = d.list || [];
+  const tone = s => (s === 'found' ? 'tag-green' : s === 'closed' ? 'tag' : 'tag-green');
+  return `<section class="section">
+    <div class="section-head"><h2>求购登记</h2>
+      <button class="btn btn-primary btn-sm" onclick="openDemand('')">登记新求购</button></div>
+    <p class="muted" style="font-size:12.5px;margin-top:-6px">搜不到、缺货、要特定厂家的品种都可以登记，采购按需求找货，到货用站内消息通知你。</p>
+    ${list.length ? list.map(x => `<div class="panel" style="padding:14px;margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div><b>${esc(x.productName)}</b>${x.spec ? `<br><small class="muted">${esc(x.spec)}</small>` : ''}</div>
+        <span class="tag ${tone(x.status)}">${esc(x.statusText)}</span>
+      </div>
+      <div class="muted" style="font-size:12.5px;margin-top:8px">
+        ${esc(x.no)} · ${new Date(x.createdAt).toLocaleString('zh-CN', { hour12: false })}
+        ${x.manufacturer ? ' · ' + esc(x.manufacturer) : ''}${x.qty ? ' · 需要 ' + esc(x.qty) : ''}
+      </div>
+      ${x.reply ? `<div style="margin-top:8px;padding:8px 10px;background:#f4f7fb;border-radius:8px;font-size:13px">回复：${esc(x.reply)}</div>` : ''}
+    </div>`).join('') : '<div class="empty" style="padding:30px 0">还没有登记记录</div>'}
+  </section>`;
+}
