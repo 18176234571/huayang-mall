@@ -34,6 +34,8 @@ module.exports = function install(ctx) {
   db.settings = db.settings || {};
   const comp = db.settings.compliance = db.settings.compliance || {};
   if (comp.blockExpired === undefined) { comp.blockExpired = true; dirty = true; }
+  if (comp.blockOverdueOrder === undefined) { comp.blockOverdueOrder = true; dirty = true; }
+  if (comp.hidePriceForUnqualified === undefined) { comp.hidePriceForUnqualified = true; dirty = true; }
   if (comp.qualWarnDays == null) { comp.qualWarnDays = 60; dirty = true; }
   if (dirty) save();
 
@@ -320,6 +322,19 @@ module.exports = function install(ctx) {
       if (comp.blockExpired === false) return '';
       const st = qualState(user);
       if (st.allExpired) return '证照已过期（' + st.expired.map(d => `${d.name} ${d.expireDate}`).join('、') + '），请上传新证照后再下单';
+      /* 月结货款逾期：结清前不允许再下单 */
+      if (comp.blockOverdueOrder !== false) {
+        const nowT = Date.now();
+        const od = orders().filter(o => o.userId === user.id && o.status !== 'cancelled'
+          && (o.paymentMethod === 'monthly' || o.payMethod === 'monthly')
+          && o.paymentStatus !== 'settled' && o.settlementDueAt
+          && new Date(o.settlementDueAt).getTime() < nowT);
+        if (od.length) {
+          const money = od.reduce((s, o) => s + num(o.pay), 0);
+          const days = Math.max(...od.map(o => Math.ceil((nowT - new Date(o.settlementDueAt).getTime()) / 86400000)));
+          return `你有 ${od.length} 笔月结货款共 ${money2(money)} 已逾期 ${days} 天，请结清后再下单`;
+        }
+      }
       return '';
     };
   }

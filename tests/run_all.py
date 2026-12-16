@@ -32,8 +32,12 @@ SUITES = [
     ('test_delivery_smart.py', 18102, DEMO),
     ('test_storage.py', 18115, DEMO),
     ('test_home_pin.py', 18116, DEMO),
+    ('test_access_gate.py', 18117, DEMO),
     ('check_front_boot.py', 0, DEMO),
 ]
+
+# 这些套件自己建库、自己起服务，run_all 不再预起，只透传端口
+SELF_BOOT = {'test_access_gate.py'}
 
 
 def wait_up(port, timeout=25):
@@ -55,6 +59,15 @@ def main():
                                capture_output=True, text=True, encoding='utf-8', errors='replace')
             tail = [l for l in (p.stdout or '').split('\n') if '通过' in l]
             results.append((name, 'PASS' if p.returncode == 0 else 'FAIL', tail[-1] if tail else ''))
+            continue
+        if name in SELF_BOOT:
+            p = subprocess.run([sys.executable, os.path.join(ROOT, 'tests', name)],
+                               env=dict(os.environ, PORT=str(port)),
+                               capture_output=True, text=True, encoding='utf-8', errors='replace')
+            tail = [l for l in (p.stdout or '').split('\n') if '通过' in l]
+            fails = [l.strip() for l in (p.stdout or '').split('\n') if l.strip().startswith('FAIL')]
+            results.append((name, 'PASS' if p.returncode == 0 else 'FAIL',
+                            (tail[-1] if tail else '') + ('；' + ' / '.join(fails[:3]) if fails else '')))
             continue
         if not os.path.exists(seed):
             results.append((name, 'SKIP', '缺少种子库 %s' % seed))

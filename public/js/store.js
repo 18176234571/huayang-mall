@@ -144,7 +144,8 @@ function productChips(p) {
 }
 
 function productCard(p, rank) {
-  const off = p.marketPrice > p.price ? (p.marketPrice - p.price) : 0;
+  const noPrice = p.price == null;
+  const off = !noPrice && p.marketPrice > p.price ? (p.marketPrice - p.price) : 0;
   return `<a class="pcard" href="#/product/${p.id}">
     <div class="pic"><img src="${p.img}" alt="${esc(p.name)}" loading="lazy">
       ${rank ? `<span class="rank${rank <= 3 ? ' top' + rank : ''}">${rank}</span>` : ''}
@@ -155,7 +156,9 @@ function productCard(p, rank) {
       <div class="sub">${esc(p.sub)}</div>
       <div class="tags">${(p.tags || []).slice(0, 2).map(t => `<span class="tag tag-green">${esc(t)}</span>`).join('')}${productChips(p)}</div>
       <div class="foot">
-        <div><span class="price"><small>¥</small>${Number(p.price).toFixed(2)}</span>${p.marketPrice > p.price ? `<span class="market">${money(p.marketPrice)}</span>` : ''}</div>
+        <div>${noPrice
+          ? '<span class="price-locked">🔒 资质通过后可见价</span>'
+          : `<span class="price"><small>¥</small>${Number(p.price).toFixed(2)}</span>${p.marketPrice > p.price ? `<span class="market">${money(p.marketPrice)}</span>` : ''}`}</div>
         <span class="sales">已售 ${p.sales}</span>
       </div>
     </div>
@@ -356,8 +359,9 @@ function saleScopeText(p) {
 }
 
 function renderProduct(p, related) {
+  const locked = p.price == null;
   const specs = p.specs.map((s, i) => `<div class="spec-opt${i === 0 ? ' on' : ''}" data-i="${i}">${esc(s.name)}</div>`).join('');
-  const off = p.marketPrice > p.price ? Math.round(p.price / p.marketPrice * 100) / 10 : 0;
+  const off = (!locked && p.marketPrice > p.price) ? Math.round(p.price / p.marketPrice * 100) / 10 : 0;
   return `
   <div class="crumbs"><a href="#/">首页</a> / <a href="#/list?cat=${p.catId}">${esc((state.home.categories.find(c => c.id === p.catId) || {}).name || '商品')}</a> / ${esc(p.name)}</div>
   <div class="detail">
@@ -366,10 +370,13 @@ function renderProduct(p, related) {
       <div class="tags">${(p.tags || []).map(t => `<span class="tag tag-gold">${esc(t)}</span>`).join('')}</div>
       <h1>${esc(p.name)}</h1>
       <p class="sub">${esc(p.sub)}</p>
+      ${locked ? `<div class="scope-note" style="background:#fff4e5;border-color:#f0d3a8;color:#a35a12">🔒 你的首营资质未通过或证照已过期，当前可查看商品与规格，<b>价格与下单需审核通过后开放</b>。补证或加急请联系客服 ${esc(svcPhone())}</div>` : ''}
       <div class="price-row">
-        <span class="price now"><small>¥</small>${Number(p.price).toFixed(2)}</span>
+        ${locked
+          ? '<span class="price-locked-lg">🔒 资质通过后可见价格</span>'
+          : `<span class="price now"><small>¥</small>${Number(p.price).toFixed(2)}</span>
         <span class="market">${money(p.marketPrice)}</span>
-        <span class="off">${off ? off + ' 折' : '自营价'}</span>
+        <span class="off">${off ? off + ' 折' : '自营价'}</span>`}
       </div>
       <div class="meta-row"><span>累计销量 ${p.sales} 件</span>${stockChip(p.stock)}<span class="chip">发货地 广东湛江</span>${p.coldChain ? '<span class="chip line">冷链配送</span>' : ''}${p.traceRequired ? '<span class="chip line">批号可追溯</span>' : ''}</div>
       <div id="agPriceNote" class="scope-note" style="display:none"></div>
@@ -391,22 +398,24 @@ function renderProduct(p, related) {
       <div class="buy-row">
         ${p.status !== 'on'
           ? '<button class="btn btn-primary btn-lg" id="offlineTip" disabled>该商品已下架</button>'
-          : (p.stock > 0
-            ? '<button class="btn btn-ghost btn-lg" id="addCart">加入购物车</button><button class="btn btn-primary btn-lg" id="buyNow">立即购买</button>'
-            : (p.allowPresell
-              ? '<button class="btn btn-primary btn-lg" id="buyNow">缺货预订</button>'
-              : '<button class="btn btn-primary btn-lg" id="notifyMe">暂时缺货，到货通知我</button>'))}
-        <button class="btn btn-ghost btn-lg" id="sharePoster">分享海报</button>
+          : locked
+            ? '<button class="btn btn-primary btn-lg" disabled>资质通过后可下单</button>'
+            : (p.stock > 0
+              ? '<button class="btn btn-ghost btn-lg" id="addCart">加入购物车</button><button class="btn btn-primary btn-lg" id="buyNow">立即购买</button>'
+              : (p.allowPresell
+                ? '<button class="btn btn-primary btn-lg" id="buyNow">缺货预订</button>'
+                : '<button class="btn btn-primary btn-lg" id="notifyMe">暂时缺货，到货通知我</button>'))}
+        ${locked ? '' : '<button class="btn btn-ghost btn-lg" id="sharePoster">分享海报</button>'}
       </div>
       ${p.allowPresell ? '<div class="scope-note" style="background:#fdf6e7;border-color:#f0dcae;color:#8a5a12">📦 该品种支持缺货预订：现在下单锁定价格，到货后自动配货发出</div>' : ''}
       <div class="assure"><span>正品保障</span><span>满 99 包邮</span><span>质量问题包退换</span><span>自营仓直发</span></div>
     </div>
   </div>
-  <div class="buy-bar" id="buyBar"${p.status !== 'on' ? ' style="display:none"' : ''}>
+  ${locked ? '' : `<div class="buy-bar" id="buyBar"${p.status !== 'on' ? ' style="display:none"' : ''}>
     <div class="bb-price"><small>¥</small><b id="bbPrice">${Number(p.price).toFixed(2)}</b></div>
     <button class="bb-cart" id="bbCart">加入购物车</button>
     <button class="btn btn-primary bb-buy" id="bbBuy">${p.stock > 0 ? '立即购买' : (p.allowPresell ? '缺货预订' : '到货通知')}</button>
-  </div>
+  </div>`}
   <div class="detail-tabs">
     <div class="tabs">
       <div class="tab on" data-t="0">商品详情</div><div class="tab" data-t="1">规格参数</div><div class="tab" data-t="2">售后保障</div><div class="tab" data-t="3">资质文件</div>
@@ -419,6 +428,13 @@ function renderProduct(p, related) {
 }
 
 function bindProduct(p) {
+  /* 价格锁定（资质未通过 / 证照过期）：只允许看规格和资质文件，不绑定加购与下单 */
+  if (p.price == null) {
+    const sOpts = [...$('#specOpts').querySelectorAll('.spec-opt')];
+    sOpts.forEach(o => o.onclick = () => { sOpts.forEach(x => x.classList.remove('on')); o.classList.add('on'); });
+    bindDetailTabs(p);
+    return;
+  }
   let specIdx = 0, qtyRaw = 1, packMode = 0;
   const st = (state.home && state.home.settings) || {};
   const packDisc = Number(st.packDiscount == null ? 0.02 : st.packDiscount);
@@ -510,6 +526,11 @@ function bindProduct(p) {
     sessionStorage.setItem('hy_buynow', JSON.stringify([{ productId: p.id, name: p.name, spec: s.name, price: s.price, qty: totalQty(), qtyText: packMode === 1 ? `${qtyRaw} 件（${totalQty()}${p.unit || '件'}）` : '', img: p.img }]));
     location.hash = '#/checkout?mode=buynow';
   };
+  bindDetailTabs(p);
+}
+
+/* 详情页三个 tab：商品详情 / 规格参数 / 资质文件（价格锁定客户也能看资质） */
+function bindDetailTabs(p) {
   document.querySelectorAll('.detail-tabs .tab').forEach(tab => tab.onclick = async () => {
     document.querySelectorAll('.detail-tabs .tab').forEach(t => t.classList.remove('on'));
     tab.classList.add('on');
@@ -757,8 +778,17 @@ async function renderCheckout(mode) {
   const tierTip = me.tier && me.tier !== 'C'
     ? `<p class="muted" style="font-size:12px;margin-top:10px">已享 ${esc(me.tierName || '等级价')}：商品按 ${(Number(me.discount) * 10).toFixed(1)} 折成交，下单自动生效，以下金额按折后价预演。</p>`
     : '';
+  const u0 = state.user || {};
+  const gateBars = [];
+  if (u0.priceLocked || u0.canOrder === false) {
+    gateBars.push(`<div class="wall-bar">🔒 <div><b>首营资质${u0.qualStatus === 'rejected' ? '未通过' : (u0.qualAllExpired ? '证照已过期' : '审核中')}</b>：当前状态下无法提交订单，请先在<a href="#/mine?tab=qual">首营资质</a>上传资料并通过审核，或联系客服 ${esc(svcPhone())}。</div></div>`);
+  }
+  if (u0.creditOverdue && u0.creditOverdue.count) {
+    gateBars.push(`<div class="wall-bar">⚠️ <div><b>月结货款逾期 ${u0.creditOverdue.maxDays} 天</b>：${u0.creditOverdue.count} 笔共 ${money(u0.creditOverdue.amount)} 未结清，结清前无法下单，可到<a href="#/mine?tab=statement">对账单</a>查看明细。</div></div>`);
+  }
   return `
   <div class="section-head" style="margin-top:18px"><h2>确认订单</h2></div>
+  ${gateBars.join('')}
   <div class="checkout-grid">
     <div>
       <div class="panel"><h3>收货信息</h3>
@@ -1146,7 +1176,15 @@ const FUND_TYPE_TEXT = { rebate: '满额返利', use: '下单抵扣', refund: '�
 const POINTS_TYPE_TEXT = { earn: '消费获得', use: '抵现使用', refund: '退回' };
 
 function mineHead(stats) {
-  return `
+  const u = state.user || {};
+  const bars = [];
+  if (u.priceLocked || u.canOrder === false) {
+    bars.push(`<div class="wall-bar">🔒 <div><b>首营资质${u.qualStatus === 'rejected' ? '未通过' : (u.qualAllExpired ? '证照已过期' : '审核中')}</b>：现在只能浏览商品，<b>价格与下单需审核通过后开放</b>。<a href="#/mine?tab=qual">去查看 / 提交资质</a></div></div>`);
+  }
+  if (u.creditOverdue && u.creditOverdue.count) {
+    bars.push(`<div class="wall-bar">⚠️ <div><b>月结逾期 ${u.creditOverdue.maxDays} 天</b>：${u.creditOverdue.count} 笔共 ${money(u.creditOverdue.amount)} 未结清，结清前不能下单。<a href="#/mine?tab=statement">查看对账单</a></div></div>`);
+  }
+  return `${bars.join('')}
   <div class="mine-head">
     <div class="avatar">${esc(state.user.name.slice(0, 1))}</div>
     <div><h2>${esc(state.user.name)}</h2><p>${esc(state.user.phone)} · ${esc(state.user.tierName || '普通客户')}${Number(state.user.tierDiscount || 1) < 1 ? ` · ${(Number(state.user.tierDiscount) * 10).toFixed(1)} 折` : ''}</p></div>
@@ -1420,13 +1458,15 @@ async function renderBundles() {
         <span class="tag" style="background:#fdf3e0;color:#b8924a">省 ${b.rate}%</span>
       </div>
       <div style="margin:12px 0;border-top:1px dashed #e6e6e0;padding-top:10px">
-        ${b.items.map(i => `<div style="display:flex;justify-content:space-between;font-size:13px;padding:3px 0"><span>${esc(i.name)} <small class="muted">${esc(i.spec)} ×${i.qty}</small></span><span class="muted">¥${i.price}</span></div>`).join('')}
+        ${b.items.map(i => `<div style="display:flex;justify-content:space-between;font-size:13px;padding:3px 0"><span>${esc(i.name)} <small class="muted">${esc(i.spec)} ×${i.qty}</small></span><span class="muted">${i.price == null ? '—' : '¥' + i.price}</span></div>`).join('')}
       </div>
       <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:10px">
-        <b class="price" style="font-size:24px">${money(b.price)}</b><s class="muted" style="font-size:13px">${money(b.origin)}</s>
+        ${b.price == null
+          ? '<b class="price-locked-lg">🔒 资质通过后可见价</b>'
+          : `<b class="price" style="font-size:24px">${money(b.price)}</b><s class="muted" style="font-size:13px">${money(b.origin)}</s>`}
         <span class="muted" style="font-size:12px;margin-left:auto">可售 ${b.stock} 套</span>
       </div>
-      <button class="btn btn-primary" style="width:100%" ${b.stock > 0 ? '' : 'disabled'} onclick="buyBundle('${b.id}')">${b.stock > 0 ? '立即购买' : '暂时缺货'}</button>
+      <button class="btn btn-primary" style="width:100%" ${b.price == null ? 'disabled' : (b.stock > 0 ? '' : 'disabled')} onclick="buyBundle('${b.id}')">${b.price == null ? '资质通过后可购买' : (b.stock > 0 ? '立即购买' : '暂时缺货')}</button>
     </div>`).join('')}
   </div>`;
 }
@@ -1453,10 +1493,12 @@ async function renderExpiring() {
         <div class="sub" style="font-size:12px">批号 ${esc(x.batchNo)} · ${String(x.expireDate).slice(0, 10)} 到期</div>
         <div class="tags"><span class="tag tag-green">临期特惠</span></div>
         <div class="foot">
-          <div><span class="price"><small>¥</small>${Number(x.salePrice).toFixed(2)}</span><span class="market">${money(x.price)}</span></div>
+          <div>${x.salePrice == null
+            ? '<span class="price-locked">🔒 资质通过后可见价</span>'
+            : `<span class="price"><small>¥</small>${Number(x.salePrice).toFixed(2)}</span><span class="market">${money(x.price)}</span>`}</div>
           <span class="sales">仅 ${x.stock} 件</span>
         </div>
-        <button class="btn btn-primary" style="width:100%;margin-top:10px" onclick="buyExpiring('${x.productId}','${esc(x.spec)}','${x.batchId}')">立即抢购</button>
+        <button class="btn btn-primary" style="width:100%;margin-top:10px" ${x.salePrice == null ? 'disabled' : ''} onclick="buyExpiring('${x.productId}','${esc(x.spec)}','${x.batchId}')">${x.salePrice == null ? '资质通过后可购买' : '立即抢购'}</button>
       </div>
     </div>`).join('')}
   </div>
@@ -1542,8 +1584,17 @@ function parseHash() {
 let renderSeq = 0;
 
 async function render() {
+  if (!state.user) { renderGuestWall(); return; }
   if (!state.home) {
-    try { state.home = await api('/api/home'); } catch (e) { $('#app').innerHTML = `<div class="empty">服务未启动或数据加载失败：${esc(e.message)}</div>`; return; }
+    try { state.home = await api('/api/home'); }
+    catch (e) {
+      if (/请先登录/.test(e.message)) {
+        state.token = ''; state.user = null; localStorage.removeItem('hy_token');
+        renderGuestWall('登录状态已失效，请重新登录');
+        return;
+      }
+      $('#app').innerHTML = `<div class="empty">数据加载失败：${esc(e.message)}</div>`; return;
+    }
   }
   const r = state.route = parseHash();
   const app = $('#app');
@@ -1649,6 +1700,83 @@ function bindCatDrop() {
   document.addEventListener('click', e => { if (!drop.contains(e.target)) drop.classList.remove('open'); });
 }
 
+/* ---------------- 登录墙：未登录不进入平台 ---------------- */
+function renderGuestWall(tip) {
+  const app = $('#app');
+  if (!app) return;
+  const mode = state.wallMode === 'register' ? 'register' : 'login';
+  const isLogin = mode === 'login';
+  document.body.classList.add('gate-mode');
+  app.innerHTML = `
+  <div class="gate">
+    <div class="gate-card">
+      <div class="gate-logo"><span class="gate-mark">华</span><div><b>华阳自营商城</b><small>HUAYANG MALL · 正品直供</small></div></div>
+      <h1>${isLogin ? '客户登录' : '注册开户'}</h1>
+      <p class="gate-sub">本平台仅对<b>已通过首营审核</b>的医药公司、连锁、单体药店、诊所、卫生站开放，登录后可见价格、库存并下单。</p>
+      ${tip ? `<div class="gate-tip">${esc(tip)}</div>` : ''}
+      <div class="gate-tabs">
+        <a class="${isLogin ? 'on' : ''}" onclick="wallMode('login')">客户登录</a>
+        <a class="${isLogin ? '' : 'on'}" onclick="wallMode('register')">注册开户</a>
+      </div>
+      <div class="gate-form">
+        <label>手机号</label>
+        <input id="gPhone" inputmode="numeric" maxlength="11" placeholder="11 位手机号">
+        ${isLogin ? '' : '<label>企业 / 门店名称</label><input id="gName" placeholder="如：湛江XX大药房">'}
+        ${isLogin ? '' : `<label>业务员邀请码（选填）</label><input id="gCode" placeholder="如 S001" value="${esc(localStorage.getItem('hy_ref') || '')}">`}
+        <label>登录密码</label>
+        <input id="gPwd" type="password" placeholder="至少 6 位">
+        <button class="btn btn-primary btn-lg" id="gSubmit">${isLogin ? '登录' : '注册并登录'}</button>
+        <div class="gate-extra">
+          还没有账号？<a onclick="wallMode('${isLogin ? 'register' : 'login'}')">${isLogin ? '注册开户' : '去登录'}</a>
+          ｜ 忘记密码 / 加急开户请联系 ${esc(svcPhone())}
+        </div>
+      </div>
+    </div>
+    <div class="gate-foot">广东华阳药业有限公司 · 湛江自营仓直发 · 仅服务持证经营企业</div>
+  </div>`;
+  const submit = async () => {
+    const phone = ($('#gPhone').value || '').trim();
+    const password = ($('#gPwd').value || '').trim();
+    if (!/^1\d{10}$/.test(phone)) return toast('请输入 11 位手机号');
+    if (password.length < 6) return toast('密码至少 6 位');
+    const btn = $('#gSubmit');
+    btn.disabled = true;
+    try {
+      const body = isLogin ? { phone, password }
+        : { phone, password, name: (($('#gName') || {}).value || '').trim(), salesCode: (($('#gCode') || {}).value || '').trim() };
+      const data = await api('/api/auth/' + (isLogin ? 'login' : 'register'), { method: 'POST', body });
+      if (data.user.role !== 'user') {
+        toast('业务员请从业务员工作台登录');
+        location.href = '/sales';
+        return;
+      }
+      state.token = data.token;
+      localStorage.setItem('hy_token', data.token);
+      state.user = data.user;
+      state.wallMode = '';
+      toast(isLogin ? '登录成功，欢迎回来' : '注册成功，请提交首营资质后下单');
+      await bootAfterLogin();
+    } catch (e) { toast(e.message); }
+    finally { if (btn) btn.disabled = false; }
+  };
+  $('#gSubmit').onclick = submit;
+  $('#gPwd').onkeydown = e => { if (e.key === 'Enter') submit(); };
+  $('#gPhone').onkeydown = e => { if (e.key === 'Enter') $('#gPwd').focus(); };
+}
+window.wallMode = m => { state.wallMode = m; renderGuestWall(); };
+
+async function bootAfterLogin() {
+  syncHeader();
+  document.body.classList.remove('gate-mode');
+  try { state.home = await api('/api/home'); } catch (e) { state.home = null; }
+  try { state.promo = await api('/api/promotions'); } catch { }
+  buildCatDrop();
+  bindCatDrop();
+  syncSvcPhone();
+  await refreshCartCount();
+  await render();
+}
+
 function boot() {
   // 业务员分享链接：?ref=邀请码，注册时自动带入
   try {
@@ -1665,14 +1793,8 @@ function boot() {
   window.addEventListener('hashchange', render);
   (async () => {
     await loadUser();
-    syncHeader();
-    try { state.home = await api('/api/home'); } catch { }
-    try { state.promo = await api('/api/promotions'); } catch { }
-    buildCatDrop();
-    bindCatDrop();
-    syncSvcPhone();
-    await refreshCartCount();
-    render();
+    if (!state.user) { syncHeader(); renderGuestWall(); return; }
+    await bootAfterLogin();
   })();
 }
 boot();

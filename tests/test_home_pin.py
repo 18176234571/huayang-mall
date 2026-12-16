@@ -10,6 +10,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import _auth
 
 BASE = (sys.argv[1] if len(sys.argv) > 1
         else 'http://127.0.0.1:' + os.environ.get('PORT', '18116')).rstrip('/')
@@ -18,6 +19,9 @@ R = []
 
 
 def call(method, path, token='', body=None):
+    v = _auth.fill(path, token, BASE)
+    if v != token:
+        token = v
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method)
     req.add_header('Content-Type', 'application/json')

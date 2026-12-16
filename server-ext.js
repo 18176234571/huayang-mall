@@ -84,12 +84,15 @@ module.exports = function install(ctx) {
     if (p.traceRequired === undefined) { p.traceRequired = false; dirty = true; }
   });
 
-  /* 客户资质：存量客户视同已建档，新注册默认待审 */
+  /* 客户资质：存量客户视同已建档（只迁移一次），新注册默认待审 */
+  db.meta = db.meta || {};
   db.users.forEach(u => {
     if (u.role !== 'user') return;
-    if (u.qualStatus === undefined) { u.qualStatus = 'approved'; u.qualLegacy = true; dirty = true; }
     if (!Array.isArray(u.scopes)) { u.scopes = ['drug', 'device', 'food', 'cosmetic']; dirty = true; }
+    if (db.meta.qualMigrated) return;
+    if (u.qualStatus === undefined) { u.qualStatus = 'approved'; u.qualLegacy = true; dirty = true; }
   });
+  if (!db.meta.qualMigrated) { db.meta.qualMigrated = true; dirty = true; }
 
   /* 客户坐标：业务雷达用。无坐标时按区域粗定位，geoSrc='region' 标注为估算，业务员到店可校准 */
   const REGION_GEO = [
@@ -375,9 +378,9 @@ module.exports = function install(ctx) {
       daysBetween(today(), q.expireDate) <= num(db.settings.compliance.qualWarnDays));
   }
   HOOKS.complianceGate = user => {
-    if (!db.settings.compliance.requireQual) return '';
     if (user.role !== 'user') return '';
     if (qualApproved(user)) return '';
+    /* 新注册待审 / 被驳回：一律不许下单（存量客户在迁移时已置为 approved，不受影响） */
     return user.qualStatus === 'rejected'
       ? '首营资料未通过审核：' + (user.qualNote || '请重新提交资料')
       : '请先提交首营资质，待审核通过后即可下单';

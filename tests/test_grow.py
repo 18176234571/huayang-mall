@@ -6,6 +6,7 @@ import time
 import urllib.request
 import urllib.error
 import urllib.parse
+import _auth
 
 B = 'http://127.0.0.1:' + os.environ.get('PORT', '18099')
 PASS, FAIL = [], []
@@ -13,6 +14,9 @@ PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
 
 def req(path, method='GET', body=None, token=None):
+    v = _auth.fill(path, token, B)
+    if v != token:
+        token = v
     path = urllib.parse.quote(path, safe='/?=&:%')
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request(B + path, data=data, method=method)

@@ -9,12 +9,16 @@ import urllib.request
 import urllib.error
 import urllib.parse
 import sys
+import _auth
 
 B = 'http://127.0.0.1:' + os.environ.get('PORT', '18097')
 PASS, FAIL, SKIP = [], [], []
 
 
 def req(path, method='GET', body=None, token=None, raw=False):
+    v = _auth.fill(path, token, B)
+    if v != token:
+        token = v
     path = urllib.parse.quote(path, safe='/?=&:%')
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request(B + path, data=data, method=method)
@@ -71,6 +75,10 @@ _, r = req('/api/auth/register', 'POST', {'phone': NEW_PHONE, 'name': '康民药
 NT = r.get('token')
 nid = (r.get('user') or {}).get('id')
 ok('客户用业务员邀请码注册', r.get('ok') and NT and nid, r)
+_, r = req('/api/auth/me', token=NT)
+ok('新客户首营状态为待审', (r.get('user') or {}).get('qualStatus') == 'pending', (r.get('user') or {}).get('qualStatus'))
+_, r = req('/api/admin/qualifications/%s/audit' % nid, 'POST', {'pass': True, 'note': '资料齐全'}, A)
+ok('后台首营资料审核通过', r.get('ok') and r.get('status') == 'approved', r)
 _, r = req('/api/auth/me', token=NT)
 ok('新客户归属业务员 u4', (r.get('user') or {}).get('salesId') == 'u4', r.get('user'))
 _, r = req('/api/sales/customers', token=S)
@@ -340,7 +348,7 @@ ok('操作日志有留痕', isinstance(r.get('list'), list) and len(r.get('list'
 
 # ============ 十一、权限与越权 ============
 print('\n— 场景 11：权限与越权 —')
-st, r = req('/api/orders')
+st, r = req('/api/orders', token=_auth.ANON)
 ok('未登录访问订单被拒', st == 401, st)
 st, r = req('/api/admin/users', token=S)
 ok('业务员进后台被拒', st == 401, st)

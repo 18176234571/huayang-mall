@@ -3,12 +3,16 @@
 import json
 import urllib.request
 import urllib.error
+import _auth
 
 B = 'http://127.0.0.1:18084'
 PASS, FAIL = [], []
 
 
 def req(path, method='GET', body=None, token=None):
+    v = _auth.fill(path, token, B)
+    if v != token:
+        token = v
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request(B + path, data=data, method=method)
     r.add_header('Content-Type', 'application/json')
@@ -39,7 +43,9 @@ spec = d['product']['specs'][0]['name']
 st, r = req('/api/sales/customers', 'POST', {'name': '黄经理', 'phone': '13500000009', 'company': '华南医药有限公司',
                                              'bizType': 'commercial', 'region': '广东省 湛江市 赤坎区', 'detail': '海田路 9 号'}, SALES)
 ok('业务员可建商业公司客户', st == 200 and r['customer']['bizType'] == 'commercial', str(r)[:200])
+CB_ID = r['customer']['id']
 CB = req('/api/auth/login', 'POST', {'phone': '13500000009', 'password': '123456'})[1]['token']
+req('/api/admin/qualifications/%s/audit' % CB_ID, 'POST', {'pass': True, 'note': '资料齐全'}, ADMIN)
 
 print('— 渠道限售 —')
 st, r = req('/api/admin/users/u2/biz-type', 'PUT', {'bizType': 'terminal'}, ADMIN)

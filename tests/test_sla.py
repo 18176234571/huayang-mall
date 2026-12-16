@@ -5,12 +5,16 @@ import urllib.request
 import urllib.parse
 import urllib.error
 from datetime import datetime, timedelta
+import _auth
 
 B = 'http://127.0.0.1:18085'
 PASS, FAIL = [], []
 
 
 def req(path, method='GET', body=None, token=None):
+    v = _auth.fill(path, token, B)
+    if v != token:
+        token = v
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request(B + path, data=data, method=method)
     r.add_header('Content-Type', 'application/json')

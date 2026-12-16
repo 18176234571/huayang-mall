@@ -9,6 +9,7 @@ import urllib.error
 import urllib.parse
 import sys
 import time
+import _auth
 
 B = os.environ.get('BASE') or ('http://127.0.0.1:' + os.environ.get('PORT', '18089'))
 ADMIN = os.environ.get('ADMIN_PHONE', '13800000000')
@@ -17,6 +18,9 @@ PASS, FAIL = [], []
 
 
 def req(path, method='GET', body=None, token=None, raw=False):
+    v = _auth.fill(path, token, B)
+    if v != token:
+        token = v
     path = urllib.parse.quote(path, safe='/?=&:%')
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request(B + path, data=data, method=method)

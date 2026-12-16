@@ -6,6 +6,7 @@ import time
 import urllib.request
 import urllib.error
 import urllib.parse
+import _auth
 
 B = 'http://127.0.0.1:' + os.environ.get('PORT', '18098')
 PASS, FAIL, SKIP = [], [], []
@@ -13,6 +14,9 @@ PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
 
 def req(path, method='GET', body=None, token=None):
+    v = _auth.fill(path, token, B)
+    if v != token:
+        token = v
     path = urllib.parse.quote(path, safe='/?=&:%')
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request(B + path, data=data, method=method)
@@ -58,7 +62,7 @@ def u2addr():
 print('\n— 一客一价协议价 —')
 st, r = req('/api/admin/agreements', token=C2)
 ok('客户不能进后台协议价接口', st in (401, 403), st)
-st, r = req('/api/me/prices')
+st, r = req('/api/me/prices', token=_auth.ANON)
 ok('未登录看协议价被拒', st == 401, st)
 
 st, r = req('/api/admin/agreements', 'POST', {'userId': 'u2', 'productId': 'p1', 'spec': P1S, 'price': 15, 'note': '2027 年度协议'}, A)

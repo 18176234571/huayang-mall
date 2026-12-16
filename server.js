@@ -876,6 +876,12 @@ function publicUserView(user) {
     bindings: { wechat: Boolean(bd.wechat && bd.wechat.openid), alipay: Boolean(bd.alipay && bd.alipay.openid) },
     payPref: user.payPref || 'wechat',
     perms: user.role === 'admin' ? (Array.isArray(user.perms) ? user.perms : null) : undefined,
+    /* 客户可用性：资质状态 / 价格是否可见 / 能否下单 / 月结逾期 */
+    qualStatus: user.qualStatus || 'approved',
+    qualAllExpired: qualAllExpired(user),
+    priceLocked: customerGate(user).priceLocked,
+    canOrder: !customerGate(user).blocked,
+    creditOverdue: creditOverdueInfo(user),
     ...creditInfo(user)
   };
 }
@@ -1016,6 +1022,7 @@ function settleMonthlyOrder(order, timelineText, now = new Date().toISOString())
     addPoints(order.userId, Math.floor(order.pay * earn), 'earn', `月结回款积分（${order.orderNo}）`, order.id);
     order.pointsAwarded = true;
   }
+  order.timeline = order.timeline || [];
   order.timeline.push({ time: now, text: timelineText });
   afterOrderPaid(order);
 }
@@ -1202,7 +1209,57 @@ function hotPick(onSale, n) {
   return picked.slice(0, n);
 }
 
+/* ------------------------------------------------------------------
+   客户访问网关
+   1) 未登录不得读取商品数据：本平台只对已开户客户开放
+   2) 首营未通过 / 证照全部过期：能看商品与规格，但看不到价格、不能下单
+   3) 月结货款逾期：不能下单（结清后恢复）
+   ------------------------------------------------------------------ */
+function qualAllExpired(user) {
+  const docs = (user.qualifications || []).filter(q => q && q.expireDate && q.status !== 'rejected');
+  if (!docs.length) return false;
+  const today = TZ.ymd(new Date());
+  return docs.every(q => String(q.expireDate) < today);
+}
+function customerGate(user) {
+  if (!user || user.role !== 'user') return { blocked: false, priceLocked: false, expired: false, status: 'approved' };
+  const c = db.settings.compliance || {};
+  const expired = qualAllExpired(user);
+  const status = user.qualStatus || 'pending';
+  const blocked = status !== 'approved' || expired;
+  return { blocked, priceLocked: blocked && c.hidePriceForUnqualified !== false, expired, status };
+}
+function creditOverdueInfo(user) {
+  if (!user || user.role !== 'user') return { count: 0, amount: 0, maxDays: 0 };
+  const now = Date.now();
+  const od = db.orders.filter(o => o.userId === user.id && isMonthlyUnsettled(o) && o.settlementDueAt
+    && new Date(o.settlementDueAt).getTime() < now);
+  const amount = round(od.reduce((s, o) => s + Number(o.pay || 0), 0));
+  const maxDays = od.length
+    ? Math.max(...od.map(o => Math.ceil((now - new Date(o.settlementDueAt).getTime()) / 86400000)))
+    : 0;
+  return { count: od.length, amount, maxDays };
+}
+/* 从响应里摘掉所有金额字段，前端据此渲染「资质通过后可见」 */
+const LOCKED_PRICE_KEYS = new Set(['price', 'marketPrice', 'salePrice', 'unitPrice', 'cost', 'packPrice',
+  'minPrice', 'maxPrice', 'giftValue', 'bundlePrice', 'discountPrice']);
+function lockPrices(v, depth) {
+  const d = depth || 0;
+  if (v == null || d > 6 || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(x => lockPrices(x, d + 1));
+  const o = {};
+  for (const k of Object.keys(v)) o[k] = LOCKED_PRICE_KEYS.has(k) ? null : lockPrices(v[k], d + 1);
+  return o;
+}
+function gateUser(req, res) {
+  const user = currentUser(req);
+  if (!user) { fail(res, '请先登录后查看商品（本平台仅对已开户客户开放）', 401); return null; }
+  return user;
+}
+
 route('GET', '/api/home', (req, res) => {
+  const cu = gateUser(req, res); if (!cu) return;
+  const lock = customerGate(cu).priceLocked;
   const onSale = db.products.filter(p => p.status === 'on');
   const catView = db.categories.slice().sort((a, b) => a.sort - b.sort).map(c => ({
     ...c, count: onSale.filter(p => p.catId === c.id).length,
@@ -1231,20 +1288,27 @@ route('GET', '/api/home', (req, res) => {
         ? pinned.slice(0, 8)
         : pinned.slice(0, 8).concat(hotPick(onSale.filter(p => !cfg.ids.includes(p.id)), Math.max(0, 8 - pinned.length))))
     : hotPick(onSale, 8);
-  ok(res, {
+  const body = {
     settings: db.settings,
     banners: db.banners,
     categories: shown.length ? shown : catView,
-    hot,
+    hot: lock ? lockPrices(hot) : hot,
     pinned: pinned.map(p => p.id),
-    fresh: onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6),
-    deals: dealList
-  });
+    fresh: lock ? lockPrices(onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6))
+      : onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6),
+    deals: lock ? lockPrices(dealList) : dealList
+  };
+  if (lock) body.priceLocked = true;
+  ok(res, body);
 });
 
-route('GET', '/api/categories', (req, res) => ok(res, { list: db.categories.slice().sort((a, b) => a.sort - b.sort) }));
+route('GET', '/api/categories', (req, res) => {
+  const cu = gateUser(req, res); if (!cu) return;
+  ok(res, { list: db.categories.slice().sort((a, b) => a.sort - b.sort) });
+});
 
 route('GET', '/api/products', (req, res, params, query) => {
+  const cu = gateUser(req, res); if (!cu) return;
   let list = db.products.filter(p => p.status === 'on');
   if (HOOKS.visibleProducts) list = HOOKS.visibleProducts(currentUser(req), list);
   if (query.cat) list = list.filter(p => p.catId === query.cat);
@@ -1273,14 +1337,22 @@ route('GET', '/api/products', (req, res, params, query) => {
   const page = Math.max(1, Number(query.page || 1));
   const size = Math.min(50, Math.max(1, Number(query.size || 12)));
   const total = list.length;
-  ok(res, { total, page, size, list: list.slice((page - 1) * size, page * size) });
+  const slice = list.slice((page - 1) * size, page * size);
+  const lock = customerGate(cu).priceLocked;
+  const out = { total, page, size, list: lock ? lockPrices(slice) : slice };
+  if (lock) out.priceLocked = true;
+  ok(res, out);
 });
 
 route('GET', '/api/products/:id', (req, res, p) => {
+  const cu = gateUser(req, res); if (!cu) return;
   const product = db.products.find(x => x.id === p.id);
   if (!product) return fail(res, '商品不存在', 404);
   const related = db.products.filter(x => x.status === 'on' && x.catId === product.catId && x.id !== product.id).slice(0, 4);
-  ok(res, { product, related });
+  const lock = customerGate(cu).priceLocked;
+  const out = { product: lock ? lockPrices(product) : product, related: lock ? lockPrices(related) : related };
+  if (lock) out.priceLocked = true;
+  ok(res, out);
 });
 
 /* ---- 账号 ---- */
@@ -1294,7 +1366,8 @@ route('POST', '/api/auth/register', async (req, res) => {
     sales = db.users.find(u => u.role === 'sales' && u.salesCode === String(salesCode).trim().toUpperCase() && u.active !== false);
     if (!sales) return fail(res, '业务员邀请码无效');
   }
-  const user = { id: 'u' + (db.users.length + 1) + Date.now().toString(36), phone, name: name || '新用户', pwd: hash(password), role: 'user', points: 0, createdAt: new Date().toISOString(), salesId: sales ? sales.id : '' };
+  const user = { id: 'u' + (db.users.length + 1) + Date.now().toString(36), phone, name: name || '新用户', pwd: hash(password), role: 'user', points: 0, createdAt: new Date().toISOString(), salesId: sales ? sales.id : '',
+    qualStatus: 'pending', scopes: ['drug', 'device', 'food', 'cosmetic'] };
   db.users.push(user); save();
   ok(res, { token: signToken(user), user: { id: user.id, phone, name: user.name, role: 'user', points: 0 } });
 });
@@ -1472,10 +1545,15 @@ route('GET', '/api/promotions', (req, res) => {
 });
 
 route('GET', '/api/bundles', (req, res) => {
-  ok(res, { list: (db.bundles || []).filter(b => b.status !== 'off').map(bundleView) });
+  const cu = gateUser(req, res); if (!cu) return;
+  const lock = customerGate(cu).priceLocked;
+  const list = (db.bundles || []).filter(b => b.status !== 'off').map(bundleView);
+  ok(res, lock ? { list: lockPrices(list), priceLocked: true } : { list });
 });
 
 route('GET', '/api/expiring', (req, res) => {
+  const cu = gateUser(req, res); if (!cu) return;
+  const lock = customerGate(cu).priceLocked;
   const cfg = expiringCfg();
   if (!cfg.enabled) return ok(res, { list: [], cfg });
   const list = [];
@@ -1493,7 +1571,7 @@ route('GET', '/api/expiring', (req, res) => {
     }
   }
   list.sort((a, b) => a.days - b.days);
-  ok(res, { list, cfg });
+  ok(res, lock ? { list: lockPrices(list), cfg, priceLocked: true } : { list, cfg });
 });
 
 /* ---- 订单 ---- */
