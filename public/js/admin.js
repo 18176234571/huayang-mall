@@ -35,6 +35,7 @@ $('#modalMask').addEventListener('click', e => { if (e.target.id === 'modalMask'
 
 const MENU = [
   ['dashboard', '📊', '数据看板'],
+  ['ops', '📈', '运营中心'],
   ['products', '📦', '商品管理'],
   ['orders', '🧾', '订单管理'],
   ['dispatch', '🚚', '配送调度'],
@@ -47,6 +48,7 @@ const MENU = [
 ];
 const TITLES = {
   dashboard: ['数据看板', '区间经营分析、毛利结构与待办提醒'],
+  ops: ['运营中心', '今天该打的电话、该清的货、该追的单'],
   products: ['商品管理', '维护自营商品、规格与上下架状态'],
   orders: ['订单管理', '处理待发货订单、查看交易明细'],
   dispatch: ['配送调度', '派单给司机、跟踪配送与签收留证'],
@@ -145,6 +147,7 @@ async function renderPage() {
   page.innerHTML = '<div class="empty">加载中…</div>';
   try {
     if (S.page === 'dashboard') { if ((S.tab.dashboard || 'home') === 'profit') await renderProfit(page); else await renderDashboard(page); }
+    else if (S.page === 'ops') await renderOps(page);
     else if (S.page === 'products') await renderProducts(page);
     else if (S.page === 'orders') await renderOrders(page);
     else if (S.page === 'dispatch') await renderDispatch(page);
@@ -4916,3 +4919,260 @@ window.sendBroadcast = async function () {
     if (S.page === 'marketing') renderPage();
   } catch (e) { toast(e.message); }
 };
+
+/* ================= v7：运营中心（客户分层 / 流失唤醒 / 动销 / 日报 / 动作清单） ================= */
+
+const OPS_TABS = [['today', '今日动作'], ['seg', '客户分层'], ['slow', '动销看板'], ['daily', '运营日报']];
+
+async function renderOps(page) {
+  const tab = S.tab.ops || 'today';
+  if (tab === 'seg') return renderOpsSeg(page);
+  if (tab === 'slow') return renderOpsSlow(page);
+  if (tab === 'daily') return renderOpsDaily(page);
+  return renderOpsToday(page);
+}
+
+function opsMom(v, label) {
+  if (v == null || !isFinite(v)) return '';
+  const n = Number(v);
+  return `<span class="badge ${n >= 0 ? 'b-green' : 'b-gray'}" style="margin-left:6px">${n >= 0 ? '↑' : '↓'}${Math.abs(n).toFixed(1)}%</span><small class="muted">${label || ''}</small>`;
+}
+const gapText = g => (g == null ? '—' : g + ' 天');
+
+/* ---------------- 今日动作 ---------------- */
+async function renderOpsToday(page) {
+  const d = await api('/api/admin/ops/actions');
+  const t = d.todayStat || {}, c = d.chase || {};
+  const calls = d.calls || [], clear = d.clear || [], over = c.overShip || [];
+  page.innerHTML = setTabs('ops', OPS_TABS, 'today') + `
+  <div class="kpi-grid kpi-4">
+    <div class="kpi"><div class="label"><i>💰</i>今日销售额</div><b>${money(t.gmv)}</b><small>${t.orders || 0} 单 · 客单价 ${money(t.aov)}</small></div>
+    <div class="kpi"><div class="label"><i>📅</i>本月累计</div><b>${money((d.month || {}).gmv)}</b><small>${(d.month || {}).orders || 0} 单</small></div>
+    <div class="kpi"><div class="label"><i>🚚</i>超 24 小时未发货</div><b>${c.overShipCount || 0}</b><small>月结逾期 ${c.monthlyOverdue || 0} 单</small></div>
+    <div class="kpi"><div class="label"><i>🎫</i>待处理工单</div><b>${c.openTickets || 0}</b><small>客服工单</small></div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head" style="margin-bottom:10px"><h3>今天该打的电话</h3><span class="sub">${calls.length ? '按影响金额与紧急度排序' : '今天没有必须跟进的客户'}${d.callsMore ? ' · 另有 ' + d.callsMore + ' 位' : ''}</span></div>
+    ${calls.length ? `<table><thead><tr><th>客户</th><th>类型</th><th>原因</th><th>建议动作</th><th>业务员</th><th></th></tr></thead><tbody>
+      ${calls.map(x => `<tr>
+        <td><b>${esc(x.display)}</b><br><small class="muted">${esc(x.phone || '')}</small></td>
+        <td><span class="badge b-gold">${esc(x.type)}</span></td>
+        <td>${esc(x.reason)}</td>
+        <td><small>${esc(x.action)}</small></td>
+        <td><small>${esc(x.salesName || '平台直营')}</small></td>
+        <td style="text-align:right;white-space:nowrap"><button class="btn btn-sm btn-ghost" onclick="opsWakeOne('${x.userId}','${esc(x.display)}')">发消息</button></td>
+      </tr>`).join('')}
+    </tbody></table>` : '<div class="empty">暂无待办</div>'}
+  </div>
+
+  <div class="panel">
+    <div class="panel-head" style="margin-bottom:10px"><h3>该清的货</h3><span class="sub">近 30 天零动销且占着库存，合计占用 ¥${(d.clearValue || 0).toFixed(0)}</span></div>
+    ${clear.length ? `<table><thead><tr><th>品种</th><th>库存</th><th>占用金额</th><th>近 90 天日均</th><th>建议</th></tr></thead><tbody>
+      ${clear.map(x => `<tr>
+        <td><b>${esc(x.name)}</b>${x.spec ? `<br><small class="muted">${esc(x.spec)}</small>` : ''}</td>
+        <td>${x.stock}</td>
+        <td><b>${money(x.value)}</b></td>
+        <td>${x.day90 || 0}</td>
+        <td><small>${x.stock >= 50 ? '整件让利 5% 打包给老客' : '挂临期/清仓专区'}</small></td>
+      </tr>`).join('')}
+    </tbody></table>` : '<div class="empty">近 30 天没有滞销品种</div>'}
+    <p class="muted" style="margin-top:8px;font-size:12.5px">零动销批次可在「营销中心 → 临期特惠」直接挂专区，客户首页能看见。</p>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head" style="margin-bottom:10px"><h3>该追的单</h3><span class="sub">超时、逾期、工单</span></div>
+    <div class="todo-grid">
+      <a href="javascript:;" onclick="goTab('orders','paid')"><b>${c.overShipCount || 0}</b><span>超 24h 未发货</span></a>
+      <a href="javascript:;" onclick="goTab('orders','monthly')"><b>${c.monthlyOverdue || 0}</b><span>月结逾期</span></a>
+      <a href="javascript:;" onclick="goTab('members','tickets')"><b>${c.openTickets || 0}</b><span>待处理工单</span></a>
+      <a href="javascript:;" onclick="opsSegPick('risk')"><b>${(d.calls || []).filter(x => x.type === '流失挽回').length}</b><span>流失待挽回</span></a>
+    </div>
+    ${over.length ? `<table style="margin-top:10px"><thead><tr><th>订单</th><th>金额</th><th>已超时</th></tr></thead><tbody>
+      ${over.map(o => `<tr><td><b>${esc(o.orderNo)}</b></td><td>${money(o.pay)}</td><td><span class="badge b-gold">${o.hours} 小时</span></td></tr>`).join('')}
+    </tbody></table>` : ''}
+  </div>`;
+}
+
+function opsWakeForm(payload, title) {
+  S.cache.opsWake = payload;
+  openModal(`<h3>${esc(title)}</h3>
+  <p class="muted" style="font-size:12.5px">发到客户「我的 → 消息通知」，客户打开就看见</p>
+  <label style="display:block;margin-top:10px">标题</label>
+  <input id="wkTitle" value="专属补货提醒" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+  <label style="display:block;margin-top:10px">内容</label>
+  <textarea id="wkBody" rows="4" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">最近一批常用品种到货，价格有优势，需要我按你上月用量配一单吗？</textarea>
+  <div style="margin-top:12px;display:flex;gap:10px"><button class="btn btn-primary" onclick="opsWakeSend()">发送</button><button class="btn btn-ghost" onclick="closeModal()">取消</button></div>`);
+}
+window.opsWakeOne = (uid, name) => opsWakeForm({ userIds: [uid] }, '给 ' + name + ' 发消息');
+window.opsWakeSegAll = function () {
+  const seg = S.cache.opsSeg || '';
+  if (!seg) return toast('先在下面点一个分层，再群发该段客户');
+  const name = { vip: '大客户', active: '活跃', sleep: '沉睡', risk: '流失风险', lost: '已流失', new0: '新客未开单', never: '从未下单' }[seg] || seg;
+  opsWakeForm({ seg }, '唤醒「' + name + '」客户');
+};
+window.opsWakeSend = async function () {
+  const title = ((($('#wkTitle') || {}).value) || '').trim();
+  const text = ((($('#wkBody') || {}).value) || '').trim();
+  if (title.length < 2) return toast('请填写标题');
+  if (text.length < 2) return toast('请填写内容');
+  try {
+    const r = await api('/api/admin/ops/wake', { method: 'POST', body: Object.assign({}, S.cache.opsWake || {}, { title, text }) });
+    toast('已发送给 ' + r.sent + ' 位客户');
+    closeModal();
+    if (S.page === 'ops') renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+/* ---------------- 客户分层 ---------------- */
+window.opsSegPick = function (key) {
+  S.cache.opsSeg = S.cache.opsSeg === key ? '' : key;
+  if (S.page !== 'ops') { S.page = 'ops'; }
+  S.tab.ops = 'seg';
+  buildNav();
+  renderPage();
+};
+window.opsBigAmount = function () {
+  openModal(`<h3>大客户门槛</h3>
+  <p class="muted" style="font-size:12.5px">累计采购额达到这个数的客户标记为「大客户」，回访优先级最高；不影响价格与权限。</p>
+  <input id="opsBig" type="number" min="1" step="500" value="${S.cache.opsBig || 5000}" style="width:100%;padding:8px;border:1px solid #dfe6ef;border-radius:8px">
+  <div style="margin-top:12px"><button class="btn btn-primary" onclick="opsBigSave()">保存</button></div>`);
+};
+window.opsBigSave = async function () {
+  const v = Number((($('#opsBig') || {}).value) || 0);
+  if (!(v > 0)) return toast('请填大于 0 的金额');
+  try {
+    await api('/api/admin/ops/config', { method: 'PUT', body: { bigAmount: v } });
+    S.cache.opsBig = v; toast('已保存'); closeModal(); renderPage();
+  } catch (e) { toast(e.message); }
+};
+
+async function renderOpsSeg(page) {
+  const seg = S.cache.opsSeg || '';
+  const d = await api('/api/admin/ops/segments' + (seg ? '?seg=' + encodeURIComponent(seg) : ''));
+  S.cache.opsBig = d.bigAmount;
+  const rows = d.list || [];
+  page.innerHTML = setTabs('ops', OPS_TABS, 'seg') + `
+  <div class="toolbar">
+    <span class="muted">客户 ${d.total} 家</span>
+    <span class="muted">活跃率 <b>${d.activeRate}%</b></span>
+    <span class="muted">大客户门槛 ¥${d.bigAmount}</span>
+    <span class="grow"></span>
+    <button class="btn btn-sm btn-ghost" onclick="opsBigAmount()">改门槛</button>
+    <button class="btn btn-sm btn-primary" onclick="opsWakeSegAll()">按当前筛选群发</button>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px;margin:12px 0">
+    ${d.segments.map(s => `<a href="javascript:;" onclick="opsSegPick('${s.key}')" style="display:block;background:${seg === s.key ? '#16325b' : '#fff'};color:${seg === s.key ? '#fff' : '#16325b'};border:1px solid ${seg === s.key ? '#16325b' : '#e3e9f2'};border-radius:10px;padding:10px 12px;text-decoration:none">
+      <div style="font-size:20px;font-weight:700">${s.count}</div>
+      <div style="font-size:12.5px;opacity:.85">${esc(s.name)}</div>
+      <div style="font-size:11.5px;opacity:.65">${money(s.amount)}</div></a>`).join('')}
+  </div>
+  <div class="panel" style="padding:0;overflow:hidden"><table><thead><tr>
+    <th>客户</th><th>分层</th><th>业务员</th><th>最近下单</th><th>未下单</th><th>累计</th><th>近 90 天</th><th>订单</th>
+  </tr></thead><tbody>
+  ${rows.map(x => `<tr>
+    <td><b>${esc(x.display)}</b><br><small class="muted">${esc(x.phone || '')}</small></td>
+    <td><span class="badge ${x.seg === 'vip' ? 'b-gold' : x.seg === 'lost' || x.seg === 'risk' ? 'b-gray' : 'b-green'}">${esc(x.segText)}</span></td>
+    <td><small>${esc(x.salesName || '平台直营')}</small></td>
+    <td><small>${x.lastAt ? new Date(x.lastAt).toLocaleDateString('zh-CN') : '—'}</small></td>
+    <td>${gapText(x.lastGap)}</td>
+    <td>${money(x.amount)}</td>
+    <td>${money(x.amt90)}</td>
+    <td>${x.orders}</td>
+  </tr>`).join('') || '<tr><td colspan="8"><div class="empty">没有符合条件的客户</div></td></tr>'}
+  </tbody></table></div>`;
+}
+
+/* ---------------- 动销看板 ---------------- */
+window.opsSlowDays = function (n) { S.cache.opsSlowDays = n; renderPage(); };
+async function renderOpsSlow(page) {
+  const days = S.cache.opsSlowDays || 30;
+  const d = await api('/api/admin/ops/slow?days=' + days);
+  const s = d.summary || {};
+  page.innerHTML = setTabs('ops', OPS_TABS, 'slow') + `
+  <div class="toolbar">
+    <div class="seg">${[7, 30, 60, 90].map(n => `<button class="${days === n ? 'on' : ''}" onclick="opsSlowDays(${n})">近 ${n} 天</button>`).join('')}</div>
+    <span class="grow"></span><span class="muted" style="font-size:12.5px">${d.range.from} ~ ${d.range.to}</span>
+  </div>
+  <div class="kpi-grid kpi-4">
+    <div class="kpi"><div class="label"><i>📦</i>在售品种</div><b>${s.onSaleCount}</b><small>区间有动销 ${s.soldCount} 个</small></div>
+    <div class="kpi"><div class="label"><i>📈</i>动销率</div><b>${s.moveRate}%</b><small>有销量品种占在售比</small></div>
+    <div class="kpi"><div class="label"><i>🧊</i>零动销</div><b>${s.dullCount}</b><small>占库存金额 ${s.dullShare}%</small></div>
+    <div class="kpi"><div class="label"><i>💸</i>滞销占用</div><b>${money(s.dullValue)}</b><small>库存总额 ${money(s.stockValue)}</small></div>
+  </div>
+  <div class="panel" style="padding:0;overflow:hidden"><div class="panel-head" style="padding:12px 14px 0"><h3>零动销品种</h3><span class="sub">按占用金额排序，前 40 个</span></div>
+  <table><thead><tr><th>品种</th><th>库存</th><th>占用金额</th><th>近 90 天日均</th><th>周转天数</th></tr></thead><tbody>
+  ${(d.dull || []).map(x => `<tr>
+    <td><b>${esc(x.name)}</b>${x.spec ? `<br><small class="muted">${esc(x.spec)}</small>` : ''}</td>
+    <td>${x.stock}</td><td><b>${money(x.value)}</b></td>
+    <td>${x.day90 || 0}</td><td>${x.turnDays == null ? '不动销' : x.turnDays + ' 天'}</td>
+  </tr>`).join('') || '<tr><td colspan="5"><div class="empty">区间内没有零动销品种</div></td></tr>'}
+  </tbody></table></div>
+
+  <div class="panel" style="padding:0;overflow:hidden"><div class="panel-head" style="padding:12px 14px 0"><h3>卖得最好</h3><span class="sub">按销售额</span></div>
+  <table><thead><tr><th>品种</th><th>数量</th><th>销售额</th><th>毛利</th><th>毛利率</th></tr></thead><tbody>
+  ${(d.top || []).map(x => `<tr><td>${esc(x.name)}</td><td>${x.qty}</td><td>${money(x.amount)}</td><td>${money(x.gross)}</td><td>${x.rate}%</td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">区间内没有成交</div></td></tr>'}
+  </tbody></table></div>
+
+  <div class="panel" style="padding:0;overflow:hidden"><div class="panel-head" style="padding:12px 14px 0"><h3>最赚钱</h3><span class="sub">按毛利额</span></div>
+  <table><thead><tr><th>品种</th><th>销售额</th><th>毛利</th><th>毛利率</th></tr></thead><tbody>
+  ${(d.topGross || []).map(x => `<tr><td>${esc(x.name)}</td><td>${money(x.amount)}</td><td><b>${money(x.gross)}</b></td><td>${x.rate}%</td></tr>`).join('') || '<tr><td colspan="4"><div class="empty">区间内没有成交</div></td></tr>'}
+  </tbody></table></div>
+
+  ${(d.slowTurn || []).length ? `<div class="panel" style="padding:0;overflow:hidden"><div class="panel-head" style="padding:12px 14px 0"><h3>转得最慢</h3><span class="sub">按近 90 天日均估算周转天数</span></div>
+  <table><thead><tr><th>品种</th><th>库存</th><th>日均</th><th>预计卖完</th></tr></thead><tbody>
+  ${d.slowTurn.map(x => `<tr><td>${esc(x.name)}</td><td>${x.stock}</td><td>${x.day90}</td><td>${x.turnDays == null ? '—' : x.turnDays + ' 天'}</td></tr>`).join('')}
+  </tbody></table></div>` : ''}
+
+  ${(d.hotLowMargin || []).length ? `<div class="panel"><div class="panel-head" style="margin-bottom:8px"><h3>卖得多但不赚钱</h3><span class="sub">毛利率低于 10%，看是否要调价或换规格</span></div>
+  <table><thead><tr><th>品种</th><th>销售额</th><th>毛利率</th></tr></thead><tbody>
+  ${d.hotLowMargin.map(x => `<tr><td>${esc(x.name)}</td><td>${money(x.amount)}</td><td><span class="badge b-gold">${x.rate}%</span></td></tr>`).join('')}
+  </tbody></table></div>` : ''}`;
+}
+
+/* ---------------- 运营日报 ---------------- */
+window.opsDayPick = function (v) { S.cache.opsDay = v; renderPage(); };
+async function renderOpsDaily(page) {
+  const day = S.cache.opsDay || '';
+  const d = await api('/api/admin/ops/daily' + (day ? '?date=' + encodeURIComponent(day) : ''));
+  const t = d.today || {}, cp = d.compare || {}, y = cp.yesterday || {}, lw = cp.lastWeek || {}, m = d.month || {}, ab = d.abnormal || {};
+  page.innerHTML = setTabs('ops', OPS_TABS, 'daily') + `
+  <div class="toolbar">
+    <input type="date" value="${d.date}" onchange="opsDayPick(this.value)">
+    <span class="muted">与 ${y.day} 比 ${opsMom(y.gmvMom, '销售额')}</span>
+    <span class="muted">与上周同日 ${lw.day} 比 ${opsMom(lw.gmvMom, '销售额')}</span>
+    <span class="grow"></span><span class="muted" style="font-size:12.5px">按已付款订单计</span>
+  </div>
+  <div class="kpi-grid kpi-4">
+    <div class="kpi"><div class="label"><i>💰</i>销售额</div><b>${money(t.gmv)}</b><small>毛利 ${money(t.gross)} · ${t.grossRate}%</small></div>
+    <div class="kpi"><div class="label"><i>🧾</i>订单数</div><b>${t.orders}</b><small>客单价 ${money(t.aov)}</small></div>
+    <div class="kpi"><div class="label"><i>👥</i>成交客户</div><b>${t.customers}</b><small>新客 ${t.newCustomers} 家</small></div>
+    <div class="kpi"><div class="label"><i>🔁</i>复购单</div><b>${t.repeatOrders}</b><small>占订单 ${t.repeatRate}%</small></div>
+  </div>
+  <div class="panel">
+    <div class="panel-head" style="margin-bottom:10px"><h3>本月进度</h3><span class="sub">${m.start} 起至今</span></div>
+    <div class="stat-strip">
+      <span>本月 GMV <b>${money(m.gmv)}</b></span>
+      <span>订单 <b>${m.orders}</b></span>
+      <span>日均 <b>${money(m.avgDaily)}</b></span>
+      <span>上月同期 <b>${money(m.prevGmv)}</b> ${opsMom(m.yoy, '')}</span>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="panel-head" style="margin-bottom:10px"><h3>异常</h3><span class="sub">每天先看这四项</span></div>
+    <div class="todo-grid">
+      <a href="javascript:;" onclick="goTab('orders','paid')"><b>${ab.overShip || 0}</b><span>超 24h 未发货（${money(ab.overShipAmount || 0)}）</span></a>
+      <a href="javascript:;" onclick="goTab('orders','monthly')"><b>${ab.monthlyOverdue || 0}</b><span>月结逾期（${money(ab.monthlyOverdueAmount || 0)}）</span></a>
+      <a href="javascript:;" onclick="goTab('members','tickets')"><b>${ab.openTickets || 0}</b><span>待处理工单</span></a>
+      <a href="javascript:;" onclick="goTab('orders','returns')"><b>${(ab.refunds || 0) + (ab.returns || 0)}</b><span>当日退款/退货</span></a>
+    </div>
+  </div>
+  <div class="panel" style="padding:0;overflow:hidden"><div class="panel-head" style="padding:12px 14px 0"><h3>当天卖得最好</h3><span class="sub">按销售额</span></div>
+  <table><thead><tr><th>品种</th><th>数量</th><th>销售额</th></tr></thead><tbody>
+  ${(t.topProducts || []).map(x => `<tr><td>${esc(x.name)}</td><td>${x.qty}</td><td>${money(x.amount)}</td></tr>`).join('') || '<tr><td colspan="3"><div class="empty">当天没有成交</div></td></tr>'}
+  </tbody></table></div>
+  <div class="panel" style="padding:0;overflow:hidden"><div class="panel-head" style="padding:12px 14px 0"><h3>业务员贡献</h3><span class="sub">当天</span></div>
+  <table><thead><tr><th>业务员</th><th>订单</th><th>金额</th></tr></thead><tbody>
+  ${(t.topSales || []).map(x => `<tr><td>${esc(x.name)}</td><td>${x.orders}</td><td>${money(x.amount)}</td></tr>`).join('') || '<tr><td colspan="3"><div class="empty">当天没有成交</div></td></tr>'}
+  </tbody></table></div>`;
+}

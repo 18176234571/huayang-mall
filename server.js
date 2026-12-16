@@ -511,8 +511,10 @@ db.products.forEach(p => { if (p.erpCode === undefined) { p.erpCode = ''; opsDir
 db.users.forEach(u => { if (u.erpCode === undefined) { u.erpCode = ''; opsDirty = true; } });
 if (opsDirty) save();
 
-const MENU_KEYS = ['dashboard', 'products', 'orders', 'dispatch', 'inventory', 'marketing', 'members', 'sales', 'settings', 'system'];
+const MENU_KEYS = ['dashboard', 'ops', 'products', 'orders', 'dispatch', 'inventory', 'marketing', 'members', 'sales', 'settings', 'system'];
 const PATH_MENU = [
+  /* 运营中心：客户分层 / 流失唤醒 / 动销 / 日报 / 动作清单 */
+  [/^\/api\/admin\/ops\//, 'ops'],
   /* 后加模块的接口：必须显式映射，否则子账号会绕过菜单权限 */
   [/^\/api\/admin\/(agreements|competitor-prices|credit|radar)/, 'sales'],
   [/^\/api\/admin\/(expiry-report|expiry-tasks|expiry-watch|purchase|replenish)/, 'inventory'],
@@ -5585,6 +5587,9 @@ require('./server-notify')({
 
 /* 体验增强：商品证件、客服工单、司机实时位置、找药增强、阶梯量价、库存可视化、群发消息 */
 require('./server-plus')({
+  db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, round, HOOKS
+});
+require('./server-ops')({
   db, route, ok, fail, save, readBody, currentUser, adminGuard, audit, round, HOOKS
 });
 
