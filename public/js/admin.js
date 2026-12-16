@@ -435,7 +435,29 @@ window.pinSave = async () => {
     S.cache.pinIds = (saved.ids || []).slice();
     S.cache.pinFlags = { enabled: saved.enabled !== false, only: !!saved.only };
     pinRender();
-    toast('首页推荐已保存，前台刷新即可看到');
+    if (!saved.ids || !saved.ids.length) toast('已保存：首页恢复按销量自动展示');
+    else if (!saved.enabled) toast('已保存，但还没启用——勾选「启用首页置顶」才会生效');
+    else toast('首页推荐已保存（' + saved.ids.length + ' 个），前台刷新即可看到');
+  } catch (e) { toast(e.message); }
+};
+
+// 商品列表行内快捷置顶 / 取消置顶
+window.pinQuick = async id => {
+  try {
+    const sp = await api('/api/admin/settings');
+    const hp = (sp.settings || {}).homePin || {};
+    const ids = (hp.ids || []).slice();
+    const i = ids.indexOf(id);
+    if (i >= 0) ids.splice(i, 1);
+    else {
+      if (ids.length >= 8) return toast('首页最多置顶 8 个，先到「首页推荐」里移除一个');
+      ids.push(id);
+    }
+    await api('/api/admin/settings', { method: 'PUT', body: { settings: { homePin: {
+      enabled: ids.length ? true : hp.enabled !== false, only: !!hp.only, ids
+    } } } });
+    toast(i >= 0 ? '已取消置顶' : '已置顶到首页第 ' + ids.length + ' 位，可在「首页推荐」调顺序');
+    renderPage();
   } catch (e) { toast(e.message); }
 };
 
@@ -447,6 +469,8 @@ async function renderProducts(page) {
   if (S.cache.pCat) qs.set('cat', S.cache.pCat);
   const d = await api('/api/admin/products?' + qs.toString());
   S.cache.products = d;
+  let pinIds = [];
+  try { const sp = await api('/api/admin/settings'); pinIds = ((sp.settings || {}).homePin || {}).ids || []; } catch (e) { pinIds = []; }
   const status = S.cache.pStatus || '';
   const sort = S.cache.pSort || 'default';
   const grossOf = p => Number(p.price || 0) - Number(p.cost || 0);
@@ -545,7 +569,7 @@ async function renderProducts(page) {
         const rate = Number(p.price) > 0 ? Math.round(gross / Number(p.price) * 1000) / 10 : 0;
         return `<tr>
         <td><input type="checkbox" class="pck" data-id="${p.id}" ${sel.includes(p.id) ? 'checked' : ''} onclick="toggleProductSel('${p.id}', this.checked)"></td>
-        <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b>${p.saleScope && p.saleScope.mode && p.saleScope.mode !== 'all' ? ` <span class="tag tag-gold" title="${esc((p.saleScope.regions || []).join('、'))}">${p.saleScope.mode === 'allow' ? '限区可售' : '区域禁售'}</span>` : ''}${p.saleScope && p.saleScope.channel === 'terminal' ? ' <span class="tag tag-gold" title="仅限第三终端（药店、诊所、卫生站）下单">限终端</span>' : ''}${p.saleScope && p.saleScope.channel === 'commercial' ? ' <span class="tag tag-gold" title="仅限商业公司调拨">限商业</span>' : ''}<br><small class="muted">${esc(p.sub)}</small></div></div></td>
+        <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b>${pinIds.indexOf(p.id) >= 0 ? ` <span class="tag tag-gold" title="已固定在首页热销第 ${pinIds.indexOf(p.id) + 1} 位">置顶${pinIds.indexOf(p.id) + 1}</span>` : ''}${p.saleScope && p.saleScope.mode && p.saleScope.mode !== 'all' ? ` <span class="tag tag-gold" title="${esc((p.saleScope.regions || []).join('、'))}">${p.saleScope.mode === 'allow' ? '限区可售' : '区域禁售'}</span>` : ''}${p.saleScope && p.saleScope.channel === 'terminal' ? ' <span class="tag tag-gold" title="仅限第三终端（药店、诊所、卫生站）下单">限终端</span>' : ''}${p.saleScope && p.saleScope.channel === 'commercial' ? ' <span class="tag tag-gold" title="仅限商业公司调拨">限商业</span>' : ''}<br><small class="muted">${esc(p.sub)}</small></div></div></td>
         <td>${esc((d.categories.find(c => c.id === p.catId) || {}).name || '-')}</td>
         <td><span class="price">${money(p.price)}</span><br><small class="muted" style="text-decoration:line-through">${money(p.marketPrice)}</small></td>
         <td>${money(p.cost)}</td>
@@ -553,7 +577,8 @@ async function renderProducts(page) {
         <td>${p.stock}${p.stock < ((d.stockCfg || {}).low || 10) ? ' <span class="badge b-red">偏低</span>' : ''}</td>
         <td>${p.sales}</td>
         <td><span class="badge ${p.status === 'on' ? 'b-green' : 'b-gray'}">${p.status === 'on' ? '在售' : '已下架'}</span></td>
-        <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="editProduct('${p.id}')">编辑</button>
+        <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="pinQuick('${p.id}')">${pinIds.indexOf(p.id) >= 0 ? '取消置顶' : '置顶'}</button>
+          <button class="btn btn-sm btn-ghost" onclick="editProduct('${p.id}')">编辑</button>
           <button class="btn btn-sm btn-ghost" onclick="openDocs('${p.id}','${esc(p.name).replace(/'/g, '')}')">资质</button>
           <button class="btn btn-sm btn-ghost" onclick="toggleProduct('${p.id}','${p.status}')">${p.status === 'on' ? '下架' : '上架'}</button>
           <button class="btn btn-sm btn-danger" onclick="delProduct('${p.id}')">删除</button></td>
