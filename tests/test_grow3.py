@@ -104,6 +104,11 @@ def main():
         s, d = call('POST', '/api/admin/flash', admin, {
             'productId': pid, 'price': round(base_price + 1, 2), 'startAt': start, 'endAt': end})
         chk('秒杀：高于挂牌价被拒', s == 400 and '低于' in (d.get('message') or ''), (s, d.get('message')))
+        p_cost = float(products[pid].get('cost') or 0)
+        if p_cost > 0:
+            s, d = call('POST', '/api/admin/flash', admin, {
+                'productId': pid, 'price': round(p_cost * 0.5, 2), 'startAt': start, 'endAt': end})
+            chk('秒杀：低于成本被拒', s == 400 and '成本' in (d.get('message') or ''), (s, d.get('message')))
         s, d = call('POST', '/api/admin/flash', admin, {
             'productId': pid, 'price': round(base_price * 0.8, 2), 'startAt': start, 'endAt': end, 'quota': 10, 'note': '测试场'})
         chk('秒杀：创建成功', s == 200 and d.get('id'), (s, d))

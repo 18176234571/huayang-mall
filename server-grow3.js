@@ -138,9 +138,11 @@ module.exports = function install(ctx) {
     const b = await readBody(req);
     const p = productOf(str(b.productId));
     if (!p) return fail(res, '商品不存在');
+    if (p.status === 'off') return fail(res, '该商品已下架，先上架再挂秒杀');
     const price = round(num(b.price));
     if (!(price > 0)) return fail(res, '秒杀价要大于 0');
     if (price >= num(p.price)) return fail(res, `秒杀价要低于挂牌价 ¥${num(p.price).toFixed(2)}`);
+    if (num(p.cost) > 0 && price < num(p.cost)) return fail(res, `秒杀价低于成本 ¥${num(p.cost).toFixed(2)}，会亏本`);
     let startAt = parseCn(b.startAt);
     let endAt = parseCn(b.endAt);
     if (!startAt) startAt = NOW();
