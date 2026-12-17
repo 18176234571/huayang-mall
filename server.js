@@ -2266,7 +2266,7 @@ route('GET', '/api/admin/overview', (req, res) => {
   ok(res, {
     cards: {
       todaySales: round(todaySales), todayOrders: todayOrders.length,
-      totalSales: round(totalSales), totalOrders: db.orders.length,
+      totalSales: round(totalSales), totalOrders: valid.length,
       pendingPay: db.orders.filter(o => o.status === 'pending').length,
       pendingShip: db.orders.filter(o => o.status === 'paid').length,
       monthlyUnpaid: db.orders.filter(isMonthlyUnsettled).length,
