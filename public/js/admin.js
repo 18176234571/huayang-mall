@@ -925,7 +925,7 @@ async function renderOrders(page) {
       <table><thead><tr><th style="width:36px"><input type="checkbox" id="oAll" onclick="toggleAllOrders(this.checked)"></th><th>订单号</th><th>商品</th><th>收货人</th><th>金额</th><th>状态</th><th>下单时间</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${view.map(o => `<tr>
         <td><input type="checkbox" class="ock" data-id="${o.id}" ${sel.includes(o.id) ? 'checked' : ''} onclick="toggleOrderSel(${o.id}, this.checked)"></td>
-        <td><b>${o.orderNo}</b><br><small class="muted">${o.items.reduce((s, i) => s + i.qty, 0)} 件</small></td>
+        <td><b>${o.orderNo}</b>${o.isTest ? ' <span class="tag tag-gold">测试单</span>' : ''}<br><small class="muted">${o.items.reduce((s, i) => s + i.qty, 0)} 件</small></td>
         <td><div class="goods-cell"><img src="${o.items[0].img}"><div>${esc(o.items[0].name)}${o.items.length > 1 ? `<br><small class="muted">等 ${o.items.length} 种</small>` : ''}</div></div></td>
         <td>${esc((o.address || {}).name || '-')}<br><small class="muted">${esc((o.address || {}).phone || '')}</small>${o.salesName ? `<br><small class="muted">业务员 ${esc(o.salesName)}</small>` : ''}</td>
         <td class="price">${money(o.pay)}${o.paymentMethod === 'monthly' ? '<br><small class="credit-text">月结</small>' : ''}</td>
@@ -936,6 +936,7 @@ async function renderOrders(page) {
           ${o.paymentMethod === 'offline' && o.paymentStatus !== 'paid' && o.status !== 'cancelled' ? `<button class="btn btn-sm btn-primary" onclick="receiveOrder(${o.id})">确认收款</button>` : ''}
           ${o.status === 'paid' || (o.paymentMethod === 'offline' && o.offlineType === 'cod' && o.status === 'pending') ? `<button class="btn btn-sm btn-primary" onclick="shipOrder(${o.id})">发货</button>` : ''}
           ${o.paymentMethod === 'monthly' && o.paymentStatus !== 'settled' && o.status !== 'cancelled' ? `<button class="btn btn-sm btn-primary" onclick="settleOrder(${o.id})">登记回款</button>` : ''}
+          <button class="btn btn-sm btn-ghost" onclick="toggleTestOrder(${o.id}, ${o.isTest ? 'false' : 'true'})">${o.isTest ? '取消测试标记' : '标为测试'}</button>
         </td></tr>`).join('') || '<tr><td colspan="8"><div class="empty">暂无订单</div></td></tr>'}</tbody></table>
       <div class="pager"><span class="muted">第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
         <button class="btn btn-sm btn-ghost" ${pageNo <= 1 ? 'disabled' : ''} onclick="orderPage(${pageNo - 1})">上一页</button>
@@ -1148,6 +1149,13 @@ window.settleOrder = async id => {
   catch (e) { toast(e.message); }
 };
 /* 线下收款：确认到账（转账/货到付款/现金） */
+window.toggleTestOrder = async (id, test) => {
+  try {
+    await api('/api/admin/orders/' + id + '/test', { method: 'POST', body: { test: test === true || test === 'true' } });
+    toast(test === true || test === 'true' ? '已标记测试单，不计入经营统计' : '已取消测试标记');
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
 window.receiveOrder = async id => {
   const list = S.cache.ordersList || [];
   const o = list.find(x => x.id === Number(id)) || {};
@@ -3794,6 +3802,7 @@ async function renderSystem(page) {
   if (S.cache.logFrom) qs.set('from', S.cache.logFrom);
   if (S.cache.logTo) qs.set('to', S.cache.logTo);
   qs.set('limit', '200');
+  qs.set('page', String(S.cache.logPage || 1));
   const d = await api('/api/admin/logs?' + qs.toString());
   const actions = ['', 'product', 'product.batch', 'product.import', 'order', 'funds', 'customer', 'settings', 'account', 'auth'];
   page.innerHTML = setTabs('system', SYSTEM_TABS, 'logs') + `
@@ -3805,7 +3814,7 @@ async function renderSystem(page) {
       </select>
       <input type="date" id="logFrom" value="${esc(S.cache.logFrom || '')}"><span class="muted sep">至</span><input type="date" id="logTo" value="${esc(S.cache.logTo || '')}">
       <button class="btn btn-sm btn-ghost" onclick="searchLogs()">查询</button>
-      <span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.total} 条，显示最近 ${d.list.length} 条</span>
+      <span class="grow"></span><span class="muted" style="font-size:12.5px">共 ${d.total} 条 · 第 ${d.page || 1}/${d.pages || 1} 页</span>
     </div>
     <div class="panel" style="padding:0;overflow:hidden">
       <table><thead><tr><th style="width:160px">时间</th><th style="width:110px">操作人</th><th style="width:110px">动作</th><th>内容</th></tr></thead>
@@ -3814,12 +3823,23 @@ async function renderSystem(page) {
         <td>${esc(x.userName || '系统')}</td>
         <td><span class="badge b-blue">${esc(ACTION_TEXT[x.action] || x.action)}</span></td>
         <td>${esc(x.detail || '')}</td></tr>`).join('') || '<tr><td colspan="4"><div class="empty">暂无操作日志</div></td></tr>'}</tbody></table>
+    </div>
+    <div class="toolbar" style="margin-top:12px;justify-content:center;gap:10px">
+      <button class="btn btn-sm btn-ghost" style="width:auto" onclick="logGoPage(${(d.page || 1) - 1})" ${(d.page || 1) <= 1 ? 'disabled' : ''}>上一页</button>
+      <span class="muted" style="font-size:12.5px">第 ${d.page || 1} / ${d.pages || 1} 页</span>
+      <button class="btn btn-sm btn-ghost" style="width:auto" onclick="logGoPage(${(d.page || 1) + 1})" ${(d.page || 1) >= (d.pages || 1) ? 'disabled' : ''}>下一页</button>
     </div>`;
   window.searchLogs = () => {
     S.cache.logKeyword = $('#logKeyword').value.trim();
     S.cache.logAction = $('#logAction').value;
     S.cache.logFrom = $('#logFrom').value;
     S.cache.logTo = $('#logTo').value;
+    S.cache.logPage = 1;
+    renderPage();
+  };
+  window.logGoPage = n => {
+    if (n < 1) return;
+    S.cache.logPage = n;
     renderPage();
   };
   page.querySelector('#logKeyword').onkeydown = e => { if (e.key === 'Enter') searchLogs(); };

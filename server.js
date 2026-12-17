@@ -2178,7 +2178,7 @@ route('GET', '/api/admin/overview', (req, res) => {
   const now = new Date();
   const dayKey = d => TZ.ymd(d);
   const today = dayKey(now);
-  const valid = db.orders.filter(o => o.status !== 'cancelled' && o.status !== 'pending');
+  const valid = db.orders.filter(o => o.status !== 'cancelled' && o.status !== 'pending' && !o.isTest);
   const todayOrders = valid.filter(o => dayKey(new Date(o.createdAt)) === today);
   const todaySales = todayOrders.reduce((s, o) => s + o.pay, 0);
   const totalSales = valid.reduce((s, o) => s + o.pay, 0);
@@ -2727,6 +2727,21 @@ route('GET', '/api/admin/orders', (req, res, p, query) => {
     };
     return HOOKS.decorateOrder ? HOOKS.decorateOrder(view) : view;
   }) });
+});
+
+/* 标记测试单：上线首日把自测/演示订单排除在经营统计之外，不删数据 */
+route('POST', '/api/admin/orders/:id/test', async (req, res, p) => {
+  const me = adminGuard(req, res);
+  if (!me) return;
+  const o = db.orders.find(x => x.id === Number(p.id));
+  if (!o) return fail(res, '订单不存在', 404);
+  const b = await readBody(req);
+  o.isTest = b.test !== false;
+  o.timeline = o.timeline || [];
+  o.timeline.push({ time: new Date().toISOString(), text: o.isTest ? `${me.name || '管理员'} 标记为测试单（不计入经营统计）` : `${me.name || '管理员'} 取消测试单标记` });
+  save();
+  audit(req, o.isTest ? '标记测试单' : '取消测试单标记', o.orderNo);
+  ok(res, { order: { id: o.id, orderNo: o.orderNo, isTest: o.isTest } });
 });
 
 /* 批量发货 */
@@ -4684,7 +4699,13 @@ route('GET', '/api/admin/logs', (req, res, p, query) => {
   if (query.to) list = list.filter(x => TZ.ymd(x.time) <= query.to);
   const total = list.length;
   const limit = Math.min(500, Math.max(1, Number(query.limit || 100)));
-  ok(res, { list: list.slice(0, limit), total, actions: [...new Set(db.auditLogs.map(x => x.action))] });
+  const page = Math.max(1, Number(query.page || 1));
+  const start = (page - 1) * limit;
+  ok(res, {
+    list: list.slice(start, start + limit), total, page, limit,
+    pages: Math.max(1, Math.ceil(total / limit)),
+    actions: [...new Set(db.auditLogs.map(x => x.action))]
+  });
 });
 
 /* ---- 子账号与菜单权限 ---- */
