@@ -276,12 +276,12 @@ async function renderDashboard(page) {
     <div class="grid-2">
       <div class="panel">
         <div class="panel-head"><h3>商品毛利 TOP10</h3><span class="sub">按区间内毛利贡献</span></div>
-        <table><thead><tr><th>商品</th><th>销量</th><th>销售额</th><th>毛利</th><th>毛利率</th></tr></thead>
+        <table style="table-layout:fixed"><colgroup><col style="width:40%"><col style="width:11%"><col style="width:19%"><col style="width:16%"><col style="width:14%"></colgroup><thead><tr><th>商品</th><th>销量</th><th>销售额</th><th>毛利</th><th>毛利率</th></tr></thead>
         <tbody>${ins.productMargins.map(x => `<tr><td>${esc(x.name)}</td><td>${x.qty}</td><td>${money(x.amount)}</td><td class="price">${money(x.gross)}</td><td>${x.rate}%</td></tr>`).join('') || '<tr><td colspan="5"><div class="empty">区间内暂无销售</div></td></tr>'}</tbody></table>
       </div>
       <div class="panel">
         <div class="panel-head"><h3>低毛利预警</h3><span class="sub">按当前售价与成本计算${ins.lowMarginUnitSuspect ? ` · 另有 ${ins.lowMarginUnitSuspect} 个品种成本与售价单位不一致，未参与预警（需回 ERP 核对计价单位）` : ''}</span></div>
-        <table><thead><tr><th>商品</th><th>售价</th><th>成本</th><th>毛利</th><th>毛利率</th></tr></thead>
+        <table style="table-layout:fixed"><colgroup><col style="width:40%"><col style="width:14%"><col style="width:14%"><col style="width:16%"><col style="width:16%"></colgroup><thead><tr><th>商品</th><th>售价</th><th>成本</th><th>毛利</th><th>毛利率</th></tr></thead>
         <tbody>${ins.lowMargin.map(x => `<tr><td>${esc(x.name)}</td><td>${money(x.price)}</td><td>${money(x.cost)}</td><td>${money(x.gross)}</td><td><span class="badge ${x.rate < 10 ? 'b-red' : x.rate < 20 ? 'b-gold' : 'b-gray'}">${x.rate}%</span></td></tr>`).join('')}</tbody></table>
       </div>
     </div>
