@@ -736,7 +736,7 @@ async function renderProducts(page) {
       <button class="btn btn-sm btn-ghost" onclick="clearProductSel()">取消选择</button>
     </div>
     <div class="panel" style="padding:0;overflow:hidden">
-      <table style="table-layout:fixed"><colgroup><col style="width:36px"><col style="width:26%"><col style="width:9%"><col style="width:11%"><col style="width:8%"><col style="width:9%"><col style="width:8%"><col style="width:6%"><col style="width:7%"><col style="width:132px"></colgroup><thead><tr><th style="width:36px"><input type="checkbox" id="pAll" onclick="toggleAllProducts(this.checked)"></th><th>商品</th><th>分类</th><th>售价 / 划线价</th><th>成本</th><th>毛利</th><th>库存</th><th>销量</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
+      <table style="table-layout:fixed"><colgroup><col style="width:36px"><col style="width:25%"><col style="width:8%"><col style="width:10%"><col style="width:8%"><col style="width:9%"><col style="width:7%"><col style="width:6%"><col style="width:7%"><col style="width:168px"></colgroup><thead><tr><th style="width:36px"><input type="checkbox" id="pAll" onclick="toggleAllProducts(this.checked)"></th><th>商品</th><th>分类</th><th>售价 / 划线价</th><th>成本</th><th>毛利</th><th>库存</th><th>销量</th><th>状态</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${view.map(p => {
         const gross = Number(p.price || 0) - Number(p.cost || 0);
         const rate = Number(p.price) > 0 ? Math.round(gross / Number(p.price) * 1000) / 10 : 0;
