@@ -2254,7 +2254,14 @@ route('GET', '/api/admin/overview', (req, res) => {
   const topWithSales = topPool.filter(p => p.realQty > 0).sort((a, b) => b.realQty - a.realQty);
   const topRest = topPool.filter(p => p.realQty === 0).sort((a, b) => Number(b.stock || 0) - Number(a.stock || 0));
   const top = topWithSales.concat(topRest).slice(0, 5)
-    .map(p => ({ name: p.name, sales: p.realQty, stock: p.stock, img: p.img, price: p.price, cost: p.cost }));
+    .map(p => {
+      /* 单价按可售规格最低价对外口径给，避免导入时的最小单位主价（如 0.25 元/个）被当成实际售价；
+         成本与售价量级差 5 倍以上说明 ERP 里的计价单位没对齐，毛利不展示，免得算出离谱数字 */
+      const dp = displayPrice(p);
+      const price = Number(dp.price || 0), cost = Number(p.cost || 0);
+      const unitSuspect = cost > 0 && price > 0 && (price / cost > 5 || cost / price > 5);
+      return { name: p.name, sales: p.realQty, stock: p.stock, img: p.img, price, cost, fromPrice: dp.fromPrice, unitSuspect };
+    });
 
   ok(res, {
     cards: {
@@ -2389,10 +2396,15 @@ route('GET', '/api/admin/insight', (req, res, p, query) => {
     ...x, amount: round(x.amount), gross: round(x.gross),
     rate: x.amount > 0 ? Math.round(x.gross / x.amount * 10000) / 100 : 0
   })).sort((a, b) => b.gross - a.gross).slice(0, 10);
+  /* 售价按可售规格最低价算；成本与售价量级差 5 倍以上说明计价单位没对齐（按只记成本、按盒卖），
+     这类先剔出预警并单独计数，避免它们把榜单占满或算出上千个百分点的假毛利 */
+  const unitSuspect = [];
   const lowMargin = db.products.map(p => {
-    const price = Number(p.price || 0), c = Number(p.cost || 0);
+    const price = Number(displayPrice(p).price || 0), c = Number(p.cost || 0);
+    const bad = c > 0 && price > 0 && (price / c > 5 || c / price > 5);
+    if (bad) { unitSuspect.push(p.name); return null; }
     return { id: p.id, name: p.name, price, cost: c, gross: round(price - c), rate: price > 0 ? Math.round((price - c) / price * 10000) / 100 : 0 };
-  }).sort((a, b) => a.rate - b.rate).slice(0, 8);
+  }).filter(Boolean).sort((a, b) => a.rate - b.rate).slice(0, 8);
 
   const nowIso = new Date().toISOString();
   const todos = {
@@ -2406,7 +2418,7 @@ route('GET', '/api/admin/insight', (req, res, p, query) => {
     lowStock: db.products.filter(p => Number(p.stock || 0) < stockLowLine()).length
   };
 
-  ok(res, { range: { from, to, days }, kpi, trend: buckets, topCustomers, cats, salesRank, productMargins, lowMargin, todos });
+  ok(res, { range: { from, to, days }, kpi, trend: buckets, topCustomers, cats, salesRank, productMargins, lowMargin, lowMarginUnitSuspect: unitSuspect.length, todos });
 });
 
 route('GET', '/api/admin/products', (req, res, p, query) => {
