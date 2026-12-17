@@ -4362,7 +4362,7 @@ route('POST', '/api/driver/upload', async (req, res) => {
   ok(res, { url: saved.url, size: saved.size, mode: saved.mode });
 });
 
-route('GET', '/api/admin/inventory', (req, res) => {
+route('GET', '/api/admin/inventory', (req, res, p, query) => {
   if (!adminGuard(req, res)) return;
   /* 偏低阈值以「店铺设置 → 库存分档」为准，避免各处硬编码 100 造成预警虚高 */
   const lowLine = Number((db.settings.stock || {}).low || 10);
@@ -4389,7 +4389,19 @@ route('GET', '/api/admin/inventory', (req, res) => {
     expiringBatches: db.products.reduce((t, p) => t + p.specs.reduce((n, s) =>
       n + (s.batches || []).filter(b => b.qty > 0 && ['warn', 'danger'].includes(batchStatus(b))).length, 0), 0)
   };
-  ok(res, { list, summary });
+  /* 1556 个品种的行本身仍有 400KB，默认按页给，搜索与「只看预警」走服务端，all=1 才给全量 */
+  const kw = String(query.q || '').trim();
+  let rows = list;
+  if (kw) rows = rows.filter(x => String(x.name).includes(kw) || x.specs.some(s => String(s.name).includes(kw)));
+  if (query.low === '1') rows = rows.filter(x => x.warn);
+  const total = rows.length;
+  let pageSize = total, pageNo = 1, pageRows = rows;
+  if (!query.all) {
+    pageSize = Math.min(500, Math.max(20, Math.round(Number(query.pageSize) || 100)));
+    pageNo = Math.max(1, Math.round(Number(query.page) || 1));
+    pageRows = rows.slice((pageNo - 1) * pageSize, pageNo * pageSize);
+  }
+  ok(res, { list: pageRows, total, page: pageNo, pageSize, summary });
 });
 
 route('GET', '/api/admin/inventory/:id', (req, res, p) => {

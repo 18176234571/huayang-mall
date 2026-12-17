@@ -1840,21 +1840,24 @@ async function renderInventory(page) {
 }
 
 async function renderStockTable(body) {
-  const d = await api('/api/admin/inventory');
-  const sum = d.summary || {};
-  /* 1556 个品种全量渲染会卡（每行还带图），改前端分页 + 搜索 + 只看预警 */
-  const q = String(S.cache.invQ || '').trim().toLowerCase();
+  /* 1556 个品种整表 400KB 且每行带图，改服务端分页 + 搜索 + 只看预警 */
+  const q = String(S.cache.invQ || '').trim();
   const onlyLow = !!S.cache.invLow;
-  let rows = d.list;
-  if (q) rows = rows.filter(p => (p.name + ' ' + (p.specs || []).map(s => s.name).join(' ')).toLowerCase().includes(q));
-  if (onlyLow) rows = rows.filter(p => p.warn);
   const size = 40;
-  const totalPages = Math.max(1, Math.ceil(rows.length / size));
-  const pageNo = Math.min(Math.max(1, Number(S.cache.invPage || 1)), totalPages);
-  const view = rows.slice((pageNo - 1) * size, pageNo * size);
+  const pageNo = Math.max(1, Number(S.cache.invPage || 1));
+  const qs = new URLSearchParams();
+  if (q) qs.set('q', q);
+  if (onlyLow) qs.set('low', '1');
+  qs.set('pageSize', String(size));
+  qs.set('page', String(pageNo));
+  const d = await api('/api/admin/inventory?' + qs.toString());
+  const sum = d.summary || {};
+  const rows = d.list;
+  const totalPages = Math.max(1, Math.ceil((d.total || rows.length) / size));
+  const view = rows;
   body.innerHTML = `
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
-      <div class="kpi"><div class="label"><i>📦</i>商品总数</div><b>${d.list.length}</b><small>含下架商品</small></div>
+      <div class="kpi"><div class="label"><i>📦</i>商品总数</div><b>${sum.products || 0}</b><small>含下架商品</small></div>
       <div class="kpi"><div class="label"><i>⚠️</i>库存预警</div><b>${sum.low || 0}</b><small>低于偏低线（见店铺设置）</small></div>
       <div class="kpi"><div class="label"><i>⏳</i>近效期批次</div><b>${sum.expiringBatches || 0}</b><small>180 天内到期 · ${sum.expiringQty || 0} 件</small></div>
       <div class="kpi"><div class="label"><i>🚫</i>过期库存</div><b>${sum.expiredQty || 0}</b><small>已锁定不可售</small></div>
@@ -1866,7 +1869,7 @@ async function renderStockTable(body) {
         <label style="display:flex;align-items:center;gap:6px;font-size:13px"><input type="checkbox" ${onlyLow ? 'checked' : ''} onchange="invLow(this.checked)">只看库存预警</label>
         <button class="btn btn-sm btn-primary" onclick="invSearch()">查询</button>
         <span class="grow"></span>
-        <span class="muted" style="font-size:12px">共 ${rows.length} 个品种</span>
+        <span class="muted" style="font-size:12px">共 ${d.total || rows.length} 个品种</span>
       </div>
       <table><thead><tr><th>商品</th><th>规格库存</th><th>批次</th><th>总库存</th><th>累计销量</th><th style="text-align:right">操作</th></tr></thead>
       <tbody>${view.map(p => `<tr>
@@ -1879,7 +1882,7 @@ async function renderStockTable(body) {
         <td>${p.sales}</td>
         <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="showBatches('${p.id}')">批次</button><button class="btn btn-sm btn-primary" onclick="saveStock('${p.id}')">保存</button></td>
       </tr>`).join('') || '<tr><td colspan="6"><div class="empty">没有符合条件的品种</div></td></tr>'}</tbody></table>
-      <div class="pager"><span class="muted">共 ${rows.length} 个品种 · 第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
+      <div class="pager"><span class="muted">共 ${d.total || rows.length} 个品种 · 第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
         <button class="btn btn-sm btn-ghost" ${pageNo <= 1 ? 'disabled' : ''} onclick="invPage(${pageNo - 1})">上一页</button>
         <button class="btn btn-sm btn-ghost" ${pageNo >= totalPages ? 'disabled' : ''} onclick="invPage(${pageNo + 1})">下一页</button>
       </div>
@@ -4646,7 +4649,7 @@ async function renderProfit(page) {
 window.pMonthGo = () => { S.cache.pMonth = $('#pMonth').value; renderPage(); };
 
 async function renderTransfers(body) {
-  const [d, inv] = await Promise.all([api('/api/admin/transfers'), api('/api/admin/inventory')]);
+  const [d, inv] = await Promise.all([api('/api/admin/transfers'), api('/api/admin/inventory?all=1')]);
   const batches = [];
   inv.list.forEach(p => (p.specs || []).forEach(s => (s.batches || []).forEach(b => {
     if (b.qty > 0) batches.push({ id: b.id, label: `${p.name} · ${s.name} · 批号 ${b.batchNo} · ${b.warehouse || '主仓'} 余 ${b.qty}` });
