@@ -295,7 +295,7 @@ async function renderDashboard(page) {
       </div>
       <div class="panel">
         <div class="panel-head"><h3>热销商品 TOP5</h3><span class="sub">所选区间真实成交件数</span></div>
-        <table><thead><tr><th>商品</th><th>单价</th><th>毛利/件</th><th>销量</th><th>库存</th></tr></thead>
+        <table style="table-layout:fixed"><colgroup><col style="width:36%"><col style="width:17%"><col style="width:19%"><col style="width:14%"><col style="width:14%"></colgroup><thead><tr><th>商品</th><th>单价</th><th>毛利/件</th><th>销量</th><th>库存</th></tr></thead>
         <tbody>${ov.top.map(p => {
           const gross = Number(p.price || 0) - Number(p.cost || 0);
           const grossHtml = p.unitSuspect ? '<span class="muted" title="成本与售价计价单位不一致，需回 ERP 核对">—</span>' : money(gross);
