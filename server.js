@@ -2304,9 +2304,9 @@ route('GET', '/api/admin/insight', (req, res, p, query) => {
     const k = dayKeyOf(o.createdAt);
     return k >= from && k <= to;
   };
-  const paidOrders = db.orders.filter(o => inRange(o) && o.status !== 'pending' && o.status !== 'cancelled');
-  const cancelled = db.orders.filter(o => inRange(o) && o.status === 'cancelled');
-  const allInRange = db.orders.filter(inRange);
+  const paidOrders = db.orders.filter(o => inRange(o) && o.status !== 'pending' && o.status !== 'cancelled' && !o.isTest);
+  const cancelled = db.orders.filter(o => inRange(o) && o.status === 'cancelled' && !o.isTest);
+  const allInRange = db.orders.filter(o => inRange(o) && !o.isTest);
 
   const sales = round(paidOrders.reduce((s, o) => s + o.pay, 0));
   const cost = round(paidOrders.reduce((s, o) => s + orderCostOf(o), 0));
