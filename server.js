@@ -2427,6 +2427,15 @@ route('GET', '/api/admin/products', (req, res, p, query) => {
   if (query.cat) list = list.filter(x => x.catId === query.cat);
   if (query.keyword) list = list.filter(x => x.name.includes(query.keyword));
   if (query.status === 'on' || query.status === 'off') list = list.filter(x => x.status === query.status);
+  const rateOf = x => Number(x.price) > 0 ? (Number(x.price) - Number(x.cost || 0)) / Number(x.price) : 0;
+  const SORTERS = {
+    rate_asc: (a, b) => rateOf(a) - rateOf(b),
+    gross_desc: (a, b) => (Number(b.price || 0) - Number(b.cost || 0)) - (Number(a.price || 0) - Number(a.cost || 0)),
+    sales_desc: (a, b) => Number(b.sales || 0) - Number(a.sales || 0),
+    stock_asc: (a, b) => Number(a.stock || 0) - Number(b.stock || 0),
+    price_desc: (a, b) => Number(b.price || 0) - Number(a.price || 0)
+  };
+  if (SORTERS[query.sort]) list = list.slice().sort(SORTERS[query.sort]);
   const summary = {
     count: db.products.length,
     onSale: db.products.filter(x => x.status === 'on').length,
@@ -2434,7 +2443,17 @@ route('GET', '/api/admin/products', (req, res, p, query) => {
     stockCost: round(db.products.reduce((s, x) => s + Number(x.cost || 0) * Number(x.stock || 0), 0)),
     stockSale: round(db.products.reduce((s, x) => s + Number(x.price || 0) * Number(x.stock || 0), 0))
   };
-  ok(res, { list, categories: db.categories, summary, stockCfg: db.settings.stock || { ample: 50, low: 10 } });
+  const catCounts = {};
+  db.products.forEach(x => { catCounts[x.catId] = (catCounts[x.catId] || 0) + 1; });
+  /* 1556 个品种全量 JSON 有 1.8MB、序列化要 2-5 秒：默认按页返回，需要全量的调用方传 all=1 */
+  const total = list.length;
+  let pageList = list, pageNo = 1, pageSize = total;
+  if (!query.all) {
+    pageSize = Math.min(200, Math.max(10, Math.round(Number(query.pageSize) || 30)));
+    pageNo = Math.max(1, Math.round(Number(query.page) || 1));
+    pageList = list.slice((pageNo - 1) * pageSize, pageNo * pageSize);
+  }
+  ok(res, { list: pageList, total, page: pageNo, pageSize, categories: db.categories, catCounts, summary, stockCfg: db.settings.stock || { ample: 50, low: 10 } });
 });
 
 function productFromBody(b) {
@@ -4347,13 +4366,12 @@ route('GET', '/api/admin/inventory', (req, res) => {
   if (!adminGuard(req, res)) return;
   /* 偏低阈值以「店铺设置 → 库存分档」为准，避免各处硬编码 100 造成预警虚高 */
   const lowLine = Number((db.settings.stock || {}).low || 10);
+  /* 批次明细只给弹窗用的单条接口，列表只带批次数量，否则 1556 个品种要把批次全序列化一遍 */
   const list = db.products.map(p => {
-    const specs = p.specs.map((s, si) => ({
+    const specs = p.specs.map(s => ({
       name: s.name, price: s.price, stock: s.stock,
       expiredQty: specExpiredQty(s), expiringQty: specExpiringQty(s),
-      batches: (s.batches || []).slice()
-        .sort((a, b) => String(a.expireDate).localeCompare(String(b.expireDate)))
-        .map(b => batchRow(p, s, si, b))
+      batchCount: (s.batches || []).length
     }));
     return {
       id: p.id, name: p.name, img: p.img, stock: p.stock, sales: p.sales, status: p.status,
@@ -4368,9 +4386,31 @@ route('GET', '/api/admin/inventory', (req, res) => {
     low: list.filter(x => x.warn).length,
     expiredQty: list.reduce((s, x) => s + x.expiredQty, 0),
     expiringQty: list.reduce((s, x) => s + x.expiringQty, 0),
-    expiringBatches: list.reduce((s, x) => s + x.specs.reduce((t, sp) => t + sp.batches.filter(b => b.qty > 0 && ['warn', 'danger'].includes(b.status)).length, 0), 0)
+    expiringBatches: db.products.reduce((t, p) => t + p.specs.reduce((n, s) =>
+      n + (s.batches || []).filter(b => b.qty > 0 && ['warn', 'danger'].includes(batchStatus(b))).length, 0), 0)
   };
   ok(res, { list, summary });
+});
+
+route('GET', '/api/admin/inventory/:id', (req, res, p) => {
+  if (!adminGuard(req, res)) return;
+  const prod = db.products.find(x => x.id === p.id);
+  if (!prod) return fail(res, '商品不存在', 404);
+  const specs = prod.specs.map((s, si) => ({
+    name: s.name, price: s.price, stock: s.stock,
+    expiredQty: specExpiredQty(s), expiringQty: specExpiringQty(s),
+    batches: (s.batches || []).slice()
+      .sort((a, b) => String(a.expireDate).localeCompare(String(b.expireDate)))
+      .map(b => batchRow(prod, s, si, b))
+  }));
+  ok(res, {
+    product: {
+      id: prod.id, name: prod.name, img: prod.img, stock: prod.stock, sales: prod.sales, status: prod.status,
+      expiredQty: specs.reduce((s, x) => s + x.expiredQty, 0),
+      expiringQty: specs.reduce((s, x) => s + x.expiringQty, 0),
+      specs
+    }
+  });
 });
 
 /** 把某规格的可售库存调整到指定数量，差额记到最晚到期批次（不足则从最早到期批次扣） */

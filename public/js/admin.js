@@ -320,7 +320,7 @@ window.goTab = (page, tab) => { S.tab[page] = tab; go(page); };
 /* ---------------- 商品管理 ---------------- */
 /* ==================== 首页推荐位（手工置顶） ==================== */
 async function renderHomePin(page) {
-  const [d, st] = await Promise.all([api('/api/admin/products'), api('/api/admin/settings')]);
+  const [d, st] = await Promise.all([api('/api/admin/products?all=1'), api('/api/admin/settings')]);
   S.cache.pinProds = (d && d.list) || [];
   const cfg = Object.assign({ enabled: true, only: false, ids: [] }, (st.settings || {}).homePin || {});
   if (!Array.isArray(S.cache.pinIds)) S.cache.pinIds = (cfg.ids || []).slice();
@@ -463,7 +463,7 @@ async function renderDeco() {
     }
   }
   if (!S.cache.pinProds) {
-    try { const d = await api('/api/admin/products'); S.cache.pinProds = (d && d.list) || []; } catch (e) { S.cache.pinProds = []; }
+    try { const d = await api('/api/admin/products?all=1'); S.cache.pinProds = (d && d.list) || []; } catch (e) { S.cache.pinProds = []; }
   }
   if (!S.cache.pickIds) {
     const p = (S.cache.deco || []).find(s => s.id === 'pick');
@@ -628,31 +628,26 @@ window.pinQuick = async id => {
 async function renderProducts(page) {
   const tab = S.tab.products || 'list';
   if (tab === 'home') return renderHomePin(page);
+  const status = S.cache.pStatus || '';
+  const sort = S.cache.pSort || 'default';
+  const size = 30;
   const qs = new URLSearchParams();
   if (S.cache.pKeyword) qs.set('keyword', S.cache.pKeyword);
   if (S.cache.pCat) qs.set('cat', S.cache.pCat);
+  if (status) qs.set('status', status);
+  if (sort && sort !== 'default') qs.set('sort', sort);
+  qs.set('pageSize', String(size));
+  qs.set('page', String(Math.max(1, Number(S.cache.pPage || 1))));
   const d = await api('/api/admin/products?' + qs.toString());
   S.cache.products = d;
   let pinIds = [];
   try { const sp = await api('/api/admin/settings'); pinIds = ((sp.settings || {}).homePin || {}).ids || []; } catch (e) { pinIds = []; }
-  const status = S.cache.pStatus || '';
-  const sort = S.cache.pSort || 'default';
   const grossOf = p => Number(p.price || 0) - Number(p.cost || 0);
   const rateOf = p => Number(p.price) > 0 ? grossOf(p) / Number(p.price) : 0;
-  let rows = d.list.slice();
-  if (status) rows = rows.filter(p => p.status === status);
-  const sorters = {
-    rate_asc: (a, b) => rateOf(a) - rateOf(b),
-    gross_desc: (a, b) => grossOf(b) - grossOf(a),
-    sales_desc: (a, b) => Number(b.sales) - Number(a.sales),
-    stock_asc: (a, b) => Number(a.stock) - Number(b.stock),
-    price_desc: (a, b) => Number(b.price) - Number(a.price)
-  };
-  if (sorters[sort]) rows.sort(sorters[sort]);
-  const size = 15;
-  const totalPages = Math.max(1, Math.ceil(rows.length / size));
-  const pageNo = Math.min(Math.max(1, Number(S.cache.pPage || 1)), totalPages);
-  const view = rows.slice((pageNo - 1) * size, pageNo * size);
+  const rows = d.list;
+  const totalPages = Math.max(1, Math.ceil((d.total || rows.length) / size));
+  const pageNo = d.page || 1;
+  const view = rows;
   S.cache.pSel = S.cache.pSel || [];
   const sel = S.cache.pSel;
   if (tab === 'cats') {
@@ -662,7 +657,7 @@ async function renderProducts(page) {
         <div class="muted" style="font-size:12.5px;padding:0 22px 10px">前台首页分类区按这里的顺序从左到右展示；「隐藏」只是不露出这一格，分类下商品照常可搜可买</div>
         <table><thead><tr><th style="width:52px">顺序</th><th style="width:60px">图标</th><th>分类名称</th><th>描述</th><th style="width:80px">商品数</th><th style="width:70px">前台</th><th style="text-align:right;width:260px">操作</th></tr></thead>
         <tbody>${d.categories.map((c, i) => {
-          const n = d.list.filter(p => p.catId === c.id).length;
+          const n = (d.catCounts || {})[c.id] || 0;
           return `<tr>
             <td><b>${i + 1}</b></td>
             <td style="font-size:18px">${c.icon || '📦'}</td>
@@ -764,7 +759,7 @@ async function renderProducts(page) {
           <button class="btn btn-sm btn-danger" onclick="delProduct('${p.id}')">删除</button></td>
       </tr>`;
       }).join('') || '<tr><td colspan="10"><div class="empty">暂无商品</div></td></tr>'}</tbody></table>
-      <div class="pager"><span class="muted">共 ${rows.length} 条 · 第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
+      <div class="pager"><span class="muted">共 ${d.total || rows.length} 条 · 第 ${pageNo}/${totalPages} 页</span><span class="grow"></span>
         <button class="btn btn-sm btn-ghost" ${pageNo <= 1 ? 'disabled' : ''} onclick="productPage(${pageNo - 1})">上一页</button>
         <button class="btn btn-sm btn-ghost" ${pageNo >= totalPages ? 'disabled' : ''} onclick="productPage(${pageNo + 1})">下一页</button>
       </div>
@@ -1601,7 +1596,7 @@ window.delDoc = async (pid, id, pname) => {
   try { await api('/api/admin/product-docs/' + id, { method: 'DELETE' }); toast('已删除'); closeModal(); openDocs(pid, pname); } catch (e) { toast(e.message); }
 };
 async function aggPickers() {
-  const [u, p] = await Promise.all([api('/api/admin/users'), api('/api/admin/products')]);
+  const [u, p] = await Promise.all([api('/api/admin/users'), api('/api/admin/products?all=1')]);
   const customers = (u.list || []).filter(x => x.role === 'user');
   return { customers, products: p.list || [] };
 }
@@ -1877,7 +1872,7 @@ async function renderStockTable(body) {
       <tbody>${view.map(p => `<tr>
         <td><div class="goods-cell"><img src="${p.img}"><div><b>${esc(p.name)}</b><br><small class="muted">${p.status === 'on' ? '在售' : '已下架'}</small></div></div></td>
         <td>${p.specs.map(s => `<small class="muted">${esc(s.name)}：${s.stock}</small>`).join('<br>')}</td>
-        <td><small class="muted">${p.specs.reduce((n, s) => n + (s.batches || []).length, 0)} 个批次</small>
+        <td><small class="muted">${p.specs.reduce((n, s) => n + (s.batchCount || 0), 0)} 个批次</small>
           ${p.expiringQty ? `<br><span class="badge b-gold">近效期 ${p.expiringQty}</span>` : ''}
           ${p.expiredQty ? `<br><span class="badge b-red">过期 ${p.expiredQty}</span>` : ''}</td>
         <td><input id="st-${p.id}" type="number" value="${p.stock}" style="width:90px;height:32px;border:1px solid #e6eae7;border-radius:7px;padding:0 8px"> ${p.warn ? '<span class="badge b-red">预警</span>' : ''}</td>
@@ -1899,7 +1894,7 @@ window.invSearch = () => {
 window.invLow = v => { S.cache.invLow = v; S.cache.invPage = 1; renderPage(); };
 window.saveStock = async id => {
   const v = $('#st-' + id).value;
-  const p = (await api('/api/admin/inventory')).list.find(x => x.id === id);
+  const p = (await api('/api/admin/inventory/' + id)).product;
   try {
     await api('/api/admin/inventory/' + id, { method: 'POST', body: { stock: Number(v), specs: p.specs.map(s => ({ name: s.name, price: s.price, stock: Math.max(0, Math.round(Number(v) * (s.stock / (p.stock || 1)))) })) } });
     toast('库存已更新'); renderPage();
@@ -1907,7 +1902,7 @@ window.saveStock = async id => {
 };
 
 window.showBatches = async id => {
-  const p = (await api('/api/admin/inventory')).list.find(x => x.id === id);
+  const p = (await api('/api/admin/inventory/' + id)).product;
   const blocks = p.specs.map((s, si) => `
     <div style="margin-top:16px">
       <div style="display:flex;align-items:center;gap:10px"><b>${esc(s.name)}</b><small class="muted">可售 ${s.stock}</small></div>
@@ -2174,7 +2169,7 @@ async function renderMarketing(page) {
   }
 
   if (tab === 'gifts') {
-    const prods = (S.cache.mkProducts || []).length ? S.cache.mkProducts : (await api('/api/admin/products')).list;
+    const prods = (S.cache.mkProducts || []).length ? S.cache.mkProducts : (await api('/api/admin/products?all=1')).list;
     S.cache.mkProducts = prods;
     const nameOf = id => (prods.find(x => x.id === id) || {}).name || id;
     const rules = (p.gifts.rules || []).map(r => `${r.min}:${r.productId}:${r.spec}:${r.qty}`).join('\n');
@@ -2355,7 +2350,7 @@ window.doAdjustFund = async userId => {
   } catch (e) { toast(e.message); }
 };
 window.newBundle = async () => {
-  const prods = (await api('/api/admin/products')).list;
+  const prods = (await api('/api/admin/products?all=1')).list;
   S.cache.mkProducts = prods;
   openModal(`<h3>新建组合套餐</h3>
     <div class="field"><label>套餐名称</label><input id="bdName" placeholder="如 诊所感冒常备包"></div>
@@ -2369,7 +2364,7 @@ window.newBundle = async () => {
 window.editBundle = async id => {
   const b = (S.cache.bundles || []).find(x => x.id === id);
   if (!b) return;
-  const prods = S.cache.mkProducts || (await api('/api/admin/products')).list;
+  const prods = S.cache.mkProducts || (await api('/api/admin/products?all=1')).list;
   S.cache.mkProducts = prods;
   openModal(`<h3>编辑套餐</h3>
     <div class="field"><label>套餐名称</label><input id="bdName" value="${esc(b.name)}"></div>
@@ -4380,7 +4375,7 @@ function drawPlan() {
 window.planSearch = async () => {
   const kw = ($('#plKw').value || '').trim();
   if (!kw) return toast('先输入商品名关键词');
-  const d = await api('/api/admin/products?keyword=' + encodeURIComponent(kw) + '&status=on');
+  const d = await api('/api/admin/products?keyword=' + encodeURIComponent(kw) + '&status=on&all=1');
   const list = (d.list || []).slice(0, 8);
   window.PLAN.search = list;
   $('#plPick').innerHTML = list.length ? `<div class="panel" style="padding:10px 12px"><b style="font-size:13px">选择品种</b>
@@ -5144,7 +5139,7 @@ window.saveTiers = async function (id) {
 };
 
 window.openMeta = async function (id, name) {
-  const d = await api('/api/admin/products?keyword=' + encodeURIComponent(name) + '&status=on');
+  const d = await api('/api/admin/products?keyword=' + encodeURIComponent(name) + '&status=on&all=1');
   const p = (d.list || []).find(x => x.id === id) || { name };
   openModal(`<h3>找药资料 · ${esc(p.name || name)}</h3>
     <p class="muted" style="font-size:12.5px">别名、条码、拼音用于客户搜索命中：客户按条码扫、按别名或拼音首字母都能搜到这个品种。</p>
@@ -5687,7 +5682,7 @@ window.openFlashForm = async function (id) {
 window.fsSearch = async function () {
   const kw = ($('#fsKw').value || '').trim();
   if (kw.length < 1) return;
-  const d = await api('/api/admin/products?keyword=' + encodeURIComponent(kw) + '&pageSize=20');
+  const d = await api('/api/admin/products?keyword=' + encodeURIComponent(kw) + '&pageSize=20&all=1');
   const rows = d.list || d.products || [];
   $('#fsResult').innerHTML = rows.length ? rows.map(p => `<div style="padding:6px 8px;border-bottom:1px solid #f1f4f9;cursor:pointer" onclick="fsPick('${p.id}','${esc(p.name).replace(/'/g, '')}',${Number(p.price) || 0})">
       <b>${esc(p.name)}</b> <small class="muted">${money(p.price)} · 库存 ${p.stock}</small></div>`).join('')
