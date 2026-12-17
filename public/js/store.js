@@ -234,25 +234,42 @@ function renderHome() {
   <div id="promoBar" hidden></div>
   <section class="section" id="flashZone" hidden></section>
 
-  <section class="section">
-    <div class="section-head"><h2>商品分类<span class="sub">按需求快速找到合适的商品</span></h2><a class="more" href="#/list">查看全部 ›</a></div>
-    <div class="cat-grid">${cats}</div>
-  </section>
+  ${homeSections(h, cats)}`;
+}
 
-  ${(h.deals && h.deals.length) ? `<section class="section">
-    <div class="section-head"><h2>整件特惠<span class="sub">买满一件再让利，售完即止</span></h2><a class="more" href="#/list?sort=default">更多优惠 ›</a></div>
-    <div class="grid-products">${h.deals.map(productCard).join('')}</div>
-  </section>` : ''}
-
-  <section class="section">
-    <div class="section-head"><h2>热销榜单<span class="sub">近 30 天销量领先</span></h2><a class="more" href="#/list?sort=sales">完整榜单 ›</a></div>
-    <div class="grid-products">${h.hot.map(productCard).join('')}</div>
-  </section>
-
-  <section class="section">
-    <div class="section-head"><h2>新品上架<span class="sub">平台最新引入的自营商品</span></h2></div>
-    <div class="grid-products">${h.fresh.slice(0, 4).map(productCard).join('')}</div>
-  </section>`;
+/* 首页楼层：顺序、标题文案、显隐、条数全部由后台「首页装修」决定；
+   老版本没配过 layout 时按 cats/deals/hot/fresh 的默认顺序渲染 */
+function homeSections(h, cats) {
+  const head = (s, more) => `<div class="section-head"><h2>${esc(s.title)}<span class="sub">${esc(s.sub || '')}</span></h2>${more || ''}</div>`;
+  const list = (Array.isArray(h.layout) && h.layout.length) ? h.layout : [
+    { id: 'cats', on: true, title: '商品分类', sub: '按需求快速找到合适的商品' },
+    { id: 'deals', on: true, title: '整件特惠', sub: '买满一件再让利，售完即止' },
+    { id: 'hot', on: true, title: '热销榜单', sub: '近 30 天销量领先' },
+    { id: 'fresh', on: true, title: '新品上架', sub: '平台最新引入的自营商品' }
+  ];
+  return list.filter(s => s && s.on !== false).map(s => {
+    if (s.id === 'cats') {
+      if (!cats) return '';
+      return `<section class="section" data-sec="cats">${head(s, '<a class="more" href="#/list">查看全部 ›</a>')}<div class="cat-grid">${cats}</div></section>`;
+    }
+    if (s.id === 'deals') {
+      if (!h.deals || !h.deals.length) return '';
+      return `<section class="section" data-sec="deals">${head(s, '<a class="more" href="#/list?sort=default">更多优惠 ›</a>')}<div class="grid-products">${h.deals.map(productCard).join('')}</div></section>`;
+    }
+    if (s.id === 'hot') {
+      if (!h.hot || !h.hot.length) return '';
+      return `<section class="section" data-sec="hot">${head(s, '<a class="more" href="#/list?sort=sales">完整榜单 ›</a>')}<div class="grid-products">${h.hot.map(productCard).join('')}</div></section>`;
+    }
+    if (s.id === 'fresh') {
+      if (!h.fresh || !h.fresh.length) return '';
+      return `<section class="section" data-sec="fresh">${head(s)}<div class="grid-products">${h.fresh.map(productCard).join('')}</div></section>`;
+    }
+    if (s.id === 'pick') {
+      if (!h.picks || !h.picks.length) return '';
+      return `<section class="section" data-sec="pick">${head(s, '<a class="more" href="#/list">更多商品 ›</a>')}<div class="grid-products">${h.picks.map(productCard).join('')}</div></section>`;
+    }
+    return '';
+  }).join('');
 }
 
 function bindHome() {

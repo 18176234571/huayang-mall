@@ -323,8 +323,9 @@ async function renderHomePin(page) {
   const cfg = Object.assign({ enabled: true, only: false, ids: [] }, (st.settings || {}).homePin || {});
   if (!Array.isArray(S.cache.pinIds)) S.cache.pinIds = (cfg.ids || []).slice();
   if (!S.cache.pinFlags) S.cache.pinFlags = { enabled: cfg.enabled !== false, only: !!cfg.only };
-  page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页推荐'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'home') + '<div id="pinBody"></div>';
+  page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页装修'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'home') + '<div id="decoBody"></div><div id="pinBody"></div>';
   pinRender();
+  renderDeco();
 }
 
 function pinProductOf(id) {
@@ -444,6 +445,164 @@ window.pinSave = async () => {
   } catch (e) { toast(e.message); }
 };
 
+/* ==================== 首页装修：楼层顺序 / 文案 / 条数 / 运营精选 ==================== */
+const DECO_NAME = { cats: '商品分类', deals: '整件特惠', hot: '热销榜单', fresh: '新品上架', pick: '运营精选' };
+
+async function renderDeco() {
+  const box = $('#decoBody');
+  if (!box) return;
+  if (!S.cache.deco) {
+    try {
+      const r = await api('/api/admin/home-layout');
+      S.cache.deco = (r.layout || []).map(s => Object.assign({}, s));
+    } catch (e) {
+      box.innerHTML = `<div class="panel"><div class="empty">装修数据加载失败：${esc(e.message)}</div></div>`;
+      return;
+    }
+  }
+  if (!S.cache.pinProds) {
+    try { const d = await api('/api/admin/products'); S.cache.pinProds = (d && d.list) || []; } catch (e) { S.cache.pinProds = []; }
+  }
+  if (!S.cache.pickIds) {
+    const p = (S.cache.deco || []).find(s => s.id === 'pick');
+    S.cache.pickIds = ((p && p.ids) || []).slice();
+  }
+  const lay = S.cache.deco || [];
+  const rows = lay.map((s, i) => {
+    const isCats = s.id === 'cats', isPick = s.id === 'pick';
+    return `<tr>
+      <td><b>${i + 1}</b></td>
+      <td><b>${DECO_NAME[s.id] || s.id}</b>${isPick ? `<br><small class="muted">已选 ${(S.cache.pickIds || []).length} 个</small>` : ''}</td>
+      <td><input class="deco-t" data-id="${s.id}" value="${esc(s.title)}" style="width:130px" maxlength="20"></td>
+      <td><input class="deco-s" data-id="${s.id}" value="${esc(s.sub || '')}" style="width:190px" maxlength="40"></td>
+      <td>${isCats ? '<span class="muted">全部</span>' : `<input class="deco-n" data-id="${s.id}" type="number" min="1" max="24" value="${s.n || 4}" style="width:66px">`}</td>
+      <td><input type="checkbox" class="deco-on" data-id="${s.id}" ${s.on !== false ? 'checked' : ''}></td>
+      <td style="text-align:right;white-space:nowrap">
+        ${isPick ? `<button class="btn btn-sm btn-ghost" onclick="decoPickOpen()">选品种</button>` : ''}
+        <button class="btn btn-sm btn-ghost" ${i === 0 ? 'disabled' : ''} onclick="decoMove('${s.id}',-1)">上移</button>
+        <button class="btn btn-sm btn-ghost" ${i === lay.length - 1 ? 'disabled' : ''} onclick="decoMove('${s.id}',1)">下移</button>
+      </td>
+    </tr>`;
+  }).join('');
+  box.innerHTML = `
+    <div class="panel" style="padding:0;overflow:hidden">
+      <div style="padding:18px 22px 6px" class="panel-head"><h3>首页楼层装修</h3><span class="sub">顺序即前台从上到下的顺序；关掉「显示」这一层就不出现在首页</span></div>
+      <div class="toolbar" style="padding:0 22px 10px">
+        <span class="muted" style="font-size:12.5px">标题、副标题可改成当期活动话术；条数是这一层最多放几个商品</span>
+        <span class="grow"></span>
+        <button class="btn btn-sm btn-ghost" onclick="decoReset()">恢复默认</button>
+        <button class="btn btn-sm btn-primary" onclick="decoSave()">保存装修</button>
+      </div>
+      <table><thead><tr><th style="width:52px">顺序</th><th style="width:130px">楼层</th><th>标题</th><th>副标题</th><th style="width:80px">条数</th><th style="width:60px">显示</th><th style="text-align:right;width:250px">调整</th></tr></thead>
+      <tbody>${rows}</tbody></table>
+    </div>`;
+}
+
+window.decoCollect = () => {
+  const lay = S.cache.deco || [];
+  document.querySelectorAll('.deco-t').forEach(el => {
+    const s = lay.find(x => x.id === el.dataset.id); if (s) s.title = el.value.trim();
+  });
+  document.querySelectorAll('.deco-s').forEach(el => {
+    const s = lay.find(x => x.id === el.dataset.id); if (s) s.sub = el.value.trim();
+  });
+  document.querySelectorAll('.deco-n').forEach(el => {
+    const s = lay.find(x => x.id === el.dataset.id);
+    if (s) s.n = Math.min(24, Math.max(1, Number(el.value) || 4));
+  });
+  document.querySelectorAll('.deco-on').forEach(el => {
+    const s = lay.find(x => x.id === el.dataset.id); if (s) s.on = el.checked;
+  });
+};
+window.decoMove = (id, dir) => {
+  decoCollect();
+  const lay = S.cache.deco || [];
+  const i = lay.findIndex(x => x.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= lay.length) return;
+  const tmp = lay[i]; lay[i] = lay[j]; lay[j] = tmp;
+  S.cache.deco = lay; renderDeco();
+};
+window.decoReset = async () => {
+  S.cache.deco = null;
+  try { const r = await api('/api/admin/home-layout'); S.cache.deco = (r.layout || []).map(s => Object.assign({}, s)); } catch (e) {}
+  renderDeco();
+  toast('已还原为线上当前配置（点保存前不会改动前台）');
+};
+window.decoSave = async () => {
+  decoCollect();
+  const layout = (S.cache.deco || []).map(s => ({
+    id: s.id, on: s.on !== false, title: s.title, sub: s.sub, n: s.n || 4,
+    ids: s.id === 'pick' ? (S.cache.pickIds || []).slice() : []
+  }));
+  try {
+    const r = await api('/api/admin/home-layout', { method: 'PUT', body: { layout } });
+    S.cache.deco = (r.layout || []).map(s => Object.assign({}, s));
+    renderDeco();
+    toast('首页装修已保存，前台刷新即可看到');
+  } catch (e) { toast(e.message); }
+};
+
+window.decoPickOpen = () => {
+  openModal(`<h3>运营精选 · 指定主推品种</h3>
+    <div class="muted" style="font-size:12.5px;margin-bottom:10px">按下面的顺序展示在前台「运营精选」楼层；下架或停售的品种自动跳过。改完点上方「保存装修」才生效。</div>
+    <div id="dpWrap"></div>`);
+  decoPickPaint();
+};
+window.decoPickPaint = () => {
+  const wrap = $('#dpWrap');
+  if (!wrap) return;
+  const ids = S.cache.pickIds || [];
+  const pool = S.cache.pinProds || [];
+  const kw = String(S.cache.dpKw || '').trim();
+  const map = new Map(pool.map(p => [p.id, p]));
+  const chosen = ids.map(id => map.get(id)).filter(Boolean);
+  const cand = pool.filter(p => !ids.includes(p.id) && (!kw || String(p.name).includes(kw) || String(p.barcode || '').includes(kw))).slice(0, 20);
+  wrap.innerHTML = `
+    <div style="font-size:12.5px;margin-bottom:6px"><b>已选 ${ids.length} 个</b> <span class="muted">（最多 24 个）</span></div>
+    <div style="max-height:210px;overflow:auto;border:1px solid #e6e9f0;border-radius:8px">
+      <table><tbody>${chosen.map((p, i) => `<tr>
+        <td style="width:46px"><b>${i + 1}</b></td>
+        <td><div class="goods-cell"><img src="${p.img || '/images/noimg.svg'}"><div><b>${esc(p.name)}</b><br><small class="muted">${money(p.price)} · 库存 ${p.stock || 0}</small></div></div></td>
+        <td style="text-align:right;width:190px;white-space:nowrap">
+          <button class="btn btn-sm btn-ghost" ${i === 0 ? 'disabled' : ''} onclick="decoPickMove('${p.id}',-1)">上移</button>
+          <button class="btn btn-sm btn-ghost" ${i === chosen.length - 1 ? 'disabled' : ''} onclick="decoPickMove('${p.id}',1)">下移</button>
+          <button class="btn btn-sm btn-ghost" onclick="decoPickDel('${p.id}')">移除</button>
+        </td></tr>`).join('') || '<tr><td><div class="empty">还没有选品种</div></td></tr>'}</tbody></table>
+    </div>
+    <div class="toolbar" style="margin-top:12px">
+      <input id="dpKw" placeholder="搜商品名或条码" value="${esc(kw)}" style="width:220px" onkeydown="if(event.key==='Enter')decoPickSearch()">
+      <button class="btn btn-sm btn-primary" onclick="decoPickSearch()">搜索</button>
+      <button class="btn btn-sm btn-ghost" onclick="decoPickSearchClear()">清空条件</button>
+      <span class="grow"></span>
+      <button class="btn btn-sm btn-primary" onclick="decoPickClose()">完成</button>
+    </div>
+    <table><thead><tr><th>可添加商品</th><th style="width:110px">售价</th><th style="width:80px">库存</th><th style="text-align:right;width:90px">操作</th></tr></thead>
+    <tbody>${cand.map(p => `<tr>
+      <td><div class="goods-cell"><img src="${p.img || '/images/noimg.svg'}"><div><b>${esc(p.name)}</b><br><small class="muted">${esc(p.sub || '')}</small></div></div></td>
+      <td>${money(p.price)}</td><td>${p.stock || 0}</td>
+      <td style="text-align:right"><button class="btn btn-sm btn-ghost" onclick="decoPickAdd('${p.id}')">加入</button></td>
+    </tr>`).join('') || '<tr><td colspan="4"><div class="empty">没有可添加的商品</div></td></tr>'}</tbody></table>`;
+};
+window.decoPickSearch = () => { const el = $('#dpKw'); S.cache.dpKw = el ? el.value : ''; decoPickPaint(); };
+window.decoPickSearchClear = () => { S.cache.dpKw = ''; decoPickPaint(); };
+window.decoPickAdd = id => {
+  decoCollect();
+  const ids = S.cache.pickIds || [];
+  if (ids.length >= 24) return toast('运营精选最多 24 个，先移除一个');
+  if (!ids.includes(id)) ids.push(id);
+  S.cache.pickIds = ids; decoPickPaint(); renderDeco();
+};
+window.decoPickDel = id => { decoCollect(); S.cache.pickIds = (S.cache.pickIds || []).filter(x => x !== id); decoPickPaint(); renderDeco(); };
+window.decoPickMove = (id, dir) => {
+  decoCollect();
+  const ids = (S.cache.pickIds || []).slice();
+  const i = ids.indexOf(id), j = i + dir;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  ids[i] = ids[j]; ids[j] = id; S.cache.pickIds = ids;
+  decoPickPaint(); renderDeco();
+};
+window.decoPickClose = () => { closeModal(); renderDeco(); };
+
 // 商品列表行内快捷置顶 / 取消置顶
 window.pinQuick = async id => {
   try {
@@ -495,20 +654,34 @@ async function renderProducts(page) {
   S.cache.pSel = S.cache.pSel || [];
   const sel = S.cache.pSel;
   if (tab === 'cats') {
-    page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页推荐'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'cats') + `
+    page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页装修'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'cats') + `
       <div class="panel">
         <div class="panel-head"><h3>商品分类</h3><button class="btn btn-sm btn-primary" onclick="editCategory()">＋ 新增分类</button></div>
-        <table><thead><tr><th>图标</th><th>分类名称</th><th>描述</th><th>商品数</th><th style="text-align:right">操作</th></tr></thead>
-        <tbody>${d.categories.map(c => {
+        <div class="muted" style="font-size:12.5px;padding:0 22px 10px">前台首页分类区按这里的顺序从左到右展示；「隐藏」只是不露出这一格，分类下商品照常可搜可买</div>
+        <table><thead><tr><th style="width:52px">顺序</th><th style="width:60px">图标</th><th>分类名称</th><th>描述</th><th style="width:80px">商品数</th><th style="width:70px">前台</th><th style="text-align:right;width:260px">操作</th></tr></thead>
+        <tbody>${d.categories.map((c, i) => {
           const n = d.list.filter(p => p.catId === c.id).length;
-          return `<tr><td style="font-size:18px">${c.icon}</td><td><b>${esc(c.name)}</b></td><td class="muted">${esc(c.desc)}</td><td>${n}</td><td style="text-align:right"><span class="muted" style="font-size:12px">分类 ID：${c.id}</span></td></tr>`;
+          return `<tr>
+            <td><b>${i + 1}</b></td>
+            <td style="font-size:18px">${c.icon || '📦'}</td>
+            <td><b>${esc(c.name)}</b></td>
+            <td class="muted">${esc(c.desc || '')}</td>
+            <td>${n}</td>
+            <td>${c.hidden ? '<span class="tag tag-gold">已隐藏</span>' : '<span class="tag tag-green">展示中</span>'}</td>
+            <td style="text-align:right;white-space:nowrap">
+              <button class="btn btn-sm btn-ghost" ${i === 0 ? 'disabled' : ''} onclick="catMove('${c.id}',-1)">上移</button>
+              <button class="btn btn-sm btn-ghost" ${i === d.categories.length - 1 ? 'disabled' : ''} onclick="catMove('${c.id}',1)">下移</button>
+              <button class="btn btn-sm btn-ghost" onclick="catEdit('${c.id}')">编辑</button>
+              <button class="btn btn-sm btn-ghost" onclick="catToggle('${c.id}',${c.hidden ? 'false' : 'true'})">${c.hidden ? '显示' : '隐藏'}</button>
+              <button class="btn btn-sm btn-ghost" onclick="catDel('${c.id}')">删除</button>
+            </td></tr>`;
         }).join('')}</tbody></table>
       </div>`;
     return;
   }
   if (tab === 'agreement') {
     const ag = await api('/api/admin/agreements');
-    page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页推荐'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'agreement') + `
+    page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页装修'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'agreement') + `
       <div class="toolbar">
         <span class="muted" style="font-size:12.5px">协议价按「客户 + 品种 + 规格」设置，下单自动与客户等级价取更低者，到期自动失效</span>
         <span class="grow"></span>
@@ -531,7 +704,7 @@ async function renderProducts(page) {
       </div>`;
     return;
   }
-  page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页推荐'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'list') + `
+  page.innerHTML = setTabs('products', [['list', '商品列表'], ['home', '首页装修'], ['cats', '分类管理'], ['agreement', '客户协议价']], 'list') + `
     <div class="toolbar">
       <input id="pKeyword" placeholder="搜索商品名称" value="${esc(S.cache.pKeyword || '')}">
       <select id="pCat"><option value="">全部分类</option>${d.categories.map(c => `<option value="${c.id}" ${S.cache.pCat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
@@ -868,6 +1041,51 @@ window.editCategory = () => {
 window.saveCategory = async () => {
   try { await api('/api/admin/categories', { method: 'POST', body: { name: $('#cName').value.trim(), icon: $('#cIcon').value.trim(), desc: $('#cDesc').value.trim() } }); closeModal(); toast('分类已新增'); renderPage(); }
   catch (e) { toast(e.message); }
+};
+/* 分类：改名/换图标/改描述，不动商品 */
+window.catEdit = id => {
+  const c = ((S.cache.products && S.cache.products.categories) || []).find(x => x.id === id);
+  if (!c) return toast('分类不存在，请刷新');
+  openModal(`<h3>编辑分类</h3>
+    <div class="field"><label>分类名称</label><input id="ceName" value="${esc(c.name)}" maxlength="20"></div>
+    <div class="field"><label>图标（emoji）</label><input id="ceIcon" value="${esc(c.icon || '📦')}" maxlength="4"></div>
+    <div class="field"><label>分类描述</label><input id="ceDesc" value="${esc(c.desc || '')}" placeholder="一句话说明" maxlength="60"></div>
+    <button class="btn btn-primary" onclick="catSave('${c.id}')">保存</button>`);
+};
+window.catSave = async id => {
+  try {
+    await api('/api/admin/categories/' + id, { method: 'PUT', body: {
+      name: $('#ceName').value.trim(), icon: $('#ceIcon').value.trim(), desc: $('#ceDesc').value.trim()
+    } });
+    closeModal(); toast('分类已更新'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.catToggle = async (id, hidden) => {
+  try {
+    await api('/api/admin/categories/' + id, { method: 'PUT', body: { hidden: !!hidden } });
+    toast(hidden ? '已隐藏，前台分类区不再显示这一格' : '已恢复展示'); renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.catMove = async (id, dir) => {
+  const cats = ((S.cache.products && S.cache.products.categories) || []).slice();
+  const i = cats.findIndex(x => x.id === id), j = i + dir;
+  if (i < 0 || j < 0 || j >= cats.length) return;
+  const tmp = cats[i]; cats[i] = cats[j]; cats[j] = tmp;
+  try {
+    await api('/api/admin/categories', { method: 'PUT', body: { ids: cats.map(x => x.id) } });
+    renderPage();
+  } catch (e) { toast(e.message); }
+};
+window.catDel = id => {
+  const c = ((S.cache.products && S.cache.products.categories) || []).find(x => x.id === id) || {};
+  const n = ((S.cache.products && S.cache.products.list) || []).filter(p => p.catId === id).length;
+  openModal(`<h3>删除分类</h3>
+    <p style="font-size:13px;line-height:1.7">确定删除分类「<b>${esc(c.name || id)}</b>」吗？${n ? `<br><span class="muted">该分类下还有 ${n} 个品种，需要先把商品改到其他分类才能删除。</span>` : '<br><span class="muted">该分类下没有商品，删除后前台分类区立即消失。</span>'}</p>
+    <button class="btn btn-primary" onclick="catDelDo('${id}')">确认删除</button>`);
+};
+window.catDelDo = async id => {
+  try { await api('/api/admin/categories/' + id, { method: 'DELETE' }); closeModal(); toast('分类已删除'); renderPage(); }
+  catch (e) { closeModal(); toast(e.message); }
 };
 
 /* ---------------- 订单管理 ---------------- */

@@ -534,6 +534,7 @@ const PATH_MENU = [
   [/^\/api\/admin\/overview/, 'dashboard'],
   [/^\/api\/admin\/(insight|logs|monitor|profit)/, 'dashboard'],
   [/^\/api\/admin\/(products|categories|upload)/, 'products'],
+  [/^\/api\/admin\/home-layout/, 'marketing'],
   [/^\/api\/admin\/(orders|statements|returns|invoices|reconcile|refunds)/, 'orders'],
   [/^\/api\/admin\/(dispatch|drivers|schedules|lines)/, 'dispatch'],
   [/^\/api\/admin\/(inventory|batches|losses|stocktakes|transfers)/, 'inventory'],
@@ -1215,6 +1216,39 @@ function pinList(onSale) {
   return cfg.ids.map(id => map.get(id)).filter(Boolean);
 }
 
+/* 首页楼层装修：运营可改每层的标题/副标题/条数/显隐，并调整楼层上下顺序；
+   'pick' 是运营精选位，可手工指定要露出的品种。cats 层不用条数。 */
+const HOME_SECTIONS = [
+  { id: 'cats', title: '商品分类', sub: '按需求快速找到合适的商品', n: 0 },
+  { id: 'deals', title: '整件特惠', sub: '买满一件再让利，售完即止', n: 4 },
+  { id: 'hot', title: '热销榜单', sub: '近 30 天销量领先', n: 8 },
+  { id: 'fresh', title: '新品上架', sub: '平台最新引入的自营商品', n: 4 },
+  { id: 'pick', title: '运营精选', sub: '本期主推，仓直发现货', n: 8 }
+];
+function homeLayout() {
+  const saved = Array.isArray(db.settings.homeLayout) ? db.settings.homeLayout : [];
+  const list = [], used = new Set();
+  for (const s of saved) {
+    if (!s || !s.id || used.has(s.id)) continue;
+    const def = HOME_SECTIONS.find(d => d.id === s.id);
+    if (!def) continue;
+    used.add(s.id);
+    list.push({
+      id: def.id,
+      on: s.on !== false,
+      title: String(s.title || def.title).slice(0, 20),
+      sub: String(s.sub || '').slice(0, 40),
+      n: Math.min(24, Math.max(1, Number(s.n) || def.n || 4)),
+      ids: def.id === 'pick' && Array.isArray(s.ids) ? s.ids.filter(Boolean).slice(0, 24) : []
+    });
+  }
+  for (const d of HOME_SECTIONS) {
+    if (used.has(d.id)) continue;
+    list.push({ id: d.id, on: d.id !== 'pick', title: d.title, sub: d.sub, n: d.n || 4, ids: [] });
+  }
+  return list;
+}
+
 /* 近 N 天真实成交件数（按有效订单聚合）。商品的 sales 字段是导入时带进来的累计值，
    首页热销位必须按真实成交排，否则榜单会被导入数据带偏 */
 function recentSalesMap(days) {
@@ -1325,7 +1359,9 @@ route('GET', '/api/home', (req, res) => {
   const cu = gateUser(req, res); if (!cu) return;
   const lock = customerGate(cu).priceLocked;
   const onSale = db.products.filter(p => p.status === 'on');
-  const catView = db.categories.slice().sort((a, b) => a.sort - b.sort).map(c => ({
+  const lay = homeLayout();
+  const nOf = (id, dflt) => (lay.find(s => s.id === id) || {}).n || dflt;
+  const catView = db.categories.filter(c => !c.hidden).slice().sort((a, b) => a.sort - b.sort).map(c => ({
     ...c, count: onSale.filter(p => p.catId === c.id).length,
     cover: (onSale.find(p => p.catId === c.id) || {}).img || ''
   }));
@@ -1345,16 +1381,21 @@ route('GET', '/api/home', (req, res) => {
     const market = onSale.filter(p => p.marketPrice > p.price)
       .map(p => ({ ...p, sales: Number(real30.get(p.id) || 0) }))
       .sort((a, b) => (b.marketPrice - b.price) - (a.marketPrice - a.price));
-    return packOnes.concat(market).slice(0, 4);
+    return packOnes.concat(market).slice(0, nOf('deals', 4));
   })();
   const cfg = homePinCfg();
   const pinned = pinList(onSale);
-  /* 置顶的排最前（按后台设定顺序），不足 8 个再用热销算法补满；only=true 时只展示置顶这些 */
+  const hotN = nOf('hot', 8);
+  /* 置顶的排最前（按后台设定顺序），不足的再用热销算法补满；only=true 时只展示置顶这些 */
   const hot = pinned.length
     ? (cfg.only
-        ? pinned.slice(0, 8)
-        : pinned.slice(0, 8).concat(hotPick(onSale.filter(p => !cfg.ids.includes(p.id)), Math.max(0, 8 - pinned.length))))
-    : hotPick(onSale, 8);
+        ? pinned.slice(0, hotN)
+        : pinned.slice(0, hotN).concat(hotPick(onSale.filter(p => !cfg.ids.includes(p.id)), Math.max(0, hotN - pinned.length))))
+    : hotPick(onSale, hotN);
+  /* 运营精选位：按后台手工排序取，下架/停用的自动跳过 */
+  const pickSect = lay.find(s => s.id === 'pick') || { ids: [], n: 8 };
+  const pickMap = new Map(onSale.map(p => [p.id, p]));
+  const picks = (pickSect.ids || []).map(id => pickMap.get(id)).filter(Boolean).slice(0, pickSect.n || 8);
   const body = {
     settings: db.settings,
     /* 运营位排期：设了上线/下线日期的轮播，只在区间内露出 */
@@ -1367,9 +1408,12 @@ route('GET', '/api/home', (req, res) => {
     categories: shown.length ? shown : catView,
     hot: lock ? lockPrices(hot) : hot,
     pinned: pinned.map(p => p.id),
-    fresh: lock ? lockPrices(onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6))
-      : onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, 6),
-    deals: lock ? lockPrices(dealList) : dealList
+    fresh: lock ? lockPrices(onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, nOf('fresh', 4)))
+      : onSale.slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).slice(0, nOf('fresh', 4)),
+    deals: lock ? lockPrices(dealList) : dealList,
+    picks: lock ? lockPrices(picks) : picks,
+    /* 楼层顺序/显隐/文案由后台装修决定，前台按这个数组依次渲染 */
+    layout: lay
   };
   if (lock) body.priceLocked = true;
   ok(res, body);
@@ -5211,9 +5255,96 @@ route('PUT', '/api/admin/pay', async (req, res) => {
 route('POST', '/api/admin/categories', async (req, res) => {
   if (!adminGuard(req, res)) return;
   const b = await readBody(req);
-  if (!b.name) return fail(res, '分类名称必填');
-  const c = { id: 'c' + Date.now().toString(36), name: b.name, icon: b.icon || '📦', desc: b.desc || '', sort: db.categories.length + 1 };
-  db.categories.push(c); save(); ok(res, { category: c });
+  const name = String(b.name || '').trim();
+  if (!name) return fail(res, '分类名称必填');
+  if (db.categories.some(c => c.name === name)) return fail(res, '已存在同名分类');
+  const c = {
+    id: 'c' + Date.now().toString(36), name: name.slice(0, 20), icon: String(b.icon || '📦').slice(0, 4),
+    desc: String(b.desc || '').slice(0, 60), sort: db.categories.length + 1
+  };
+  db.categories.push(c); audit(req, 'category.create', `新增分类 ${c.name}`); save(); ok(res, { category: c });
+});
+
+/* 分类改名/换图标/改描述/上下架：不动商品，只动前台露出 */
+route('PUT', '/api/admin/categories/:id', async (req, res, p) => {
+  if (!adminGuard(req, res)) return;
+  const c = db.categories.find(x => x.id === p.id);
+  if (!c) return fail(res, '分类不存在', 404);
+  const b = await readBody(req);
+  if (b.name !== undefined) {
+    const n = String(b.name).trim();
+    if (!n) return fail(res, '分类名称不能为空');
+    if (db.categories.some(x => x.id !== c.id && x.name === n)) return fail(res, '已存在同名分类');
+    c.name = n.slice(0, 20);
+  }
+  if (b.icon !== undefined) c.icon = String(b.icon).slice(0, 4) || '📦';
+  if (b.desc !== undefined) c.desc = String(b.desc).slice(0, 60);
+  if (b.hidden !== undefined) c.hidden = !!b.hidden;
+  if (b.sort !== undefined) c.sort = Number(b.sort) || c.sort;
+  audit(req, 'category.update', `更新分类 ${c.name}`);
+  save(); ok(res, { category: c });
+});
+
+/* 批量调顺序：ids 按前台期望的先后传过来 */
+route('PUT', '/api/admin/categories', async (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const b = await readBody(req);
+  const ids = Array.isArray(b.ids) ? b.ids : [];
+  if (!ids.length) return fail(res, '缺少分类顺序');
+  ids.forEach((id, i) => {
+    const c = db.categories.find(x => x.id === id);
+    if (c) c.sort = i + 1;
+  });
+  audit(req, 'category.sort', '调整分类顺序');
+  save(); ok(res, { list: db.categories.slice().sort((a, b) => a.sort - b.sort) });
+});
+
+/* 删除分类：只允许空空如也的分类，有商品先让运营改分类，避免商品变成孤儿 */
+route('DELETE', '/api/admin/categories/:id', (req, res, p) => {
+  if (!adminGuard(req, res)) return;
+  const c = db.categories.find(x => x.id === p.id);
+  if (!c) return fail(res, '分类不存在', 404);
+  const used = db.products.filter(x => x.catId === c.id).length;
+  if (used) return fail(res, `该分类下还有 ${used} 个品种，请先把商品改到其他分类`);
+  db.categories = db.categories.filter(x => x.id !== c.id);
+  audit(req, 'category.delete', `删除分类 ${c.name}`);
+  save(); ok(res, { ok: true });
+});
+
+/* 首页楼层装修 */
+route('GET', '/api/admin/home-layout', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  ok(res, { layout: homeLayout(), defaults: HOME_SECTIONS, banners: db.banners || [], categories: db.categories });
+});
+
+route('PUT', '/api/admin/home-layout', async (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const b = await readBody(req);
+  if (!Array.isArray(b.layout)) return fail(res, '楼层数据格式不正确');
+  const out = [], seen = new Set();
+  for (const s of b.layout) {
+    if (!s || !s.id || seen.has(s.id)) continue;
+    const def = HOME_SECTIONS.find(d => d.id === s.id);
+    if (!def) continue;
+    seen.add(s.id);
+    out.push({
+      id: def.id,
+      on: s.on !== false,
+      title: String(s.title || def.title).slice(0, 20),
+      sub: String(s.sub || '').slice(0, 40),
+      n: Math.min(24, Math.max(1, Number(s.n) || def.n || 4)),
+      ids: def.id === 'pick'
+        ? (Array.isArray(s.ids) ? s.ids.filter(id => db.products.some(x => x.id === id)).slice(0, 24) : [])
+        : []
+    });
+  }
+  for (const d of HOME_SECTIONS) {
+    if (seen.has(d.id)) continue;
+    out.push({ id: d.id, on: d.id !== 'pick', title: d.title, sub: d.sub, n: d.n || 4, ids: [] });
+  }
+  db.settings.homeLayout = out;
+  audit(req, 'settings.update', '更新首页楼层装修');
+  save(); ok(res, { layout: homeLayout() });
 });
 
 /* ------------------------------------------------------------------ 业务员工作台 */
