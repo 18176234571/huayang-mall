@@ -3,6 +3,14 @@ const state = { token: localStorage.getItem('hy_token') || '', user: null, home:
 const $ = (s, r = document) => r.querySelector(s);
 const money = n => '¥' + Number(n || 0).toFixed(2);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* 色块占位图带长缓存，换样式时改这个版本号即可让老浏览器重新拉图 */
+const IMG_VER = '3';
+function imgSrc(s) {
+  const u = String(s == null ? '' : s);
+  if (!u) return '';
+  if (u.indexOf('/api/ph/') === 0) return u + (u.indexOf('?') >= 0 ? '' : '?v=' + IMG_VER);
+  return u;
+}
 const dayLocal = ts => { const d = ts ? new Date(ts) : new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 function couponDate(v, endOfDay) {
   if (!v) return null;
@@ -146,7 +154,7 @@ function productCard(p, rank) {
   const noPrice = p.price == null;
   const off = !noPrice && p.marketPrice > p.price ? (p.marketPrice - p.price) : 0;
   return `<a class="pcard" href="#/product/${p.id}">
-    <div class="pic"><img src="${p.img}" alt="${esc(p.name)}">
+    <div class="pic"><img src="${imgSrc(p.img)}" alt="${esc(p.name)}">
       ${rank ? `<span class="rank${rank <= 3 ? ' top' + rank : ''}">${rank}</span>` : ''}
       <span class="badge${off ? ' gold' : ''}">${off ? '立省 ' + money(off) : '自营'}</span>
     </div>
@@ -386,7 +394,7 @@ function renderProduct(p, related) {
   return `
   <div class="crumbs"><a href="#/">首页</a> / <a href="#/list?cat=${p.catId}">${esc((state.home.categories.find(c => c.id === p.catId) || {}).name || '商品')}</a> / ${esc(p.name)}</div>
   <div class="detail">
-    <div class="gallery"><div class="main"><img src="${p.img}" alt="${esc(p.name)}"></div></div>
+    <div class="gallery"><div class="main"><img src="${imgSrc(p.img)}" alt="${esc(p.name)}"></div></div>
     <div class="detail-info">
       <div class="tags">${(p.tags || []).map(t => `<span class="tag tag-gold">${esc(t)}</span>`).join('')}</div>
       <h1>${esc(p.name)}</h1>
@@ -711,7 +719,7 @@ async function renderCart() {
       <div class="cart-item">
         <div class="c-chk"><span class="checkbox${i.checked ? ' on' : ''}" onclick="toggleCart('${i.productId}','${esc(i.spec)}',${!i.checked})">${i.checked ? '✓' : ''}</span></div>
         <div class="c-info">
-          <a class="thumb" href="#/product/${i.productId}"><img src="${i.img}" alt="${esc(i.name)}"></a>
+          <a class="thumb" href="#/product/${i.productId}"><img src="${imgSrc(i.img)}" alt="${esc(i.name)}"></a>
           <div class="c-main">
             <a href="#/product/${i.productId}"><h3>${esc(i.name)}</h3></a>
             <small>${esc(i.spec)}</small>
@@ -1514,7 +1522,7 @@ async function renderExpiring() {
   return head + `
   <div class="grid-products" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
     ${list.map(x => `<div class="pcard" style="cursor:default">
-      <div class="pic"><a href="#/product/${x.productId}"><img src="${x.img}" alt="${esc(x.name)}"></a>
+      <div class="pic"><a href="#/product/${x.productId}"><img src="${imgSrc(x.img)}" alt="${esc(x.name)}"></a>
         <span class="badge" style="background:#c0392b">剩 ${x.days} 天</span>
       </div>
       <div class="body">
@@ -2581,7 +2589,7 @@ function flashCard(x) {
     ? `<span class="price"><small>¥</small>${Number(x.price).toFixed(2)}</span>${x.original > x.price ? `<span class="market">${money(x.original)}</span>` : ''}`
     : '<span class="price-locked">🔒 资质通过后可见价</span>';
   return `<a class="pcard" href="#/product/${x.productId}">
-    <div class="pic"><img src="${x.img || '/images/noimg.svg'}" alt="${esc(x.name)}">
+    <div class="pic"><img src="${imgSrc(x.img) || '/images/noimg.svg'}" alt="${esc(x.name)}">
       <span class="badge gold">${inRun ? '秒杀中' : (x.status === 'upcoming' ? '即将开始' : '已售完')}</span>
     </div>
     <div class="body">
