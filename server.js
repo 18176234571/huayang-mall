@@ -1142,17 +1142,9 @@ function matchPath(pattern, pathname) {
 
 /* ---- 商品占位图：ERP 品种没有图片时，按品种名首字生成统一色块图，避免全站灰底「暂无图片」 ---- */
 const PH_COLORS = ['#16325b', '#1f4a7a', '#275b8c', '#2f6b9e', '#194a63', '#123a5e'];
-function phInitial(name) {
-  /* 取第一个有意义的字：跳过开头的数字、百分号、括号、剂量等，避免满屏「0」「5」 */
-  const s = String(name || '').replace(/^[\s0-9%．.\-—–+*/×（）()【】\[\]《》""''、,，:：;；#]+/, '');
-  const m = s.match(/[\u4e00-\u9fa5A-Za-z]/);
-  if (m) return m[0];
-  const all = String(name || '').match(/[\u4e00-\u9fa5A-Za-z0-9]/);
-  return all ? all[0] : '药';
-}
 function phSvg(name, seed) {
   const txt = String(name || '华阳').trim();
-  const ch = phInitial(txt);
+  const ch = Array.from(txt)[0] || '药';
   let h = 0;
   for (const c of String(seed || txt)) h = (h * 31 + c.charCodeAt(0)) % 9973;
   const bg = PH_COLORS[h % PH_COLORS.length];
@@ -1167,8 +1159,7 @@ function phSvg(name, seed) {
     + `<text x="200" y="330" font-size="24" fill="#ffffff" fill-opacity="0.5" text-anchor="middle" font-family="Microsoft YaHei,PingFang SC,sans-serif" letter-spacing="6">华阳自营</text>`
     + `</svg>`;
 }
-function phUrlOf(p) { return '/api/ph/' + encodeURIComponent(p.id) + '?v=2'; }
-const PH_VER = '?v=2';
+function phUrlOf(p) { return '/api/ph/' + encodeURIComponent(p.id); }
 function isPlaceholderImg(img) {
   const s = String(img || '');
   return !s || s.includes('noimg') || s.includes('/api/ph/');
@@ -1178,10 +1169,7 @@ function fixPlaceholderImgs() {
   let n = 0;
   (db.products || []).forEach(p => {
     if (!p || !p.id) return;
-    const img = String(p.img || '');
-    if (!img || img.includes('noimg')) { p.img = phUrlOf(p); n += 1; }
-    /* 色块图样式迭代过，老链接补上版本号，绕过浏览器里的一个月缓存 */
-    else if (img.includes('/api/ph/') && !img.includes('?v=')) { p.img = img + PH_VER; n += 1; }
+    if (!p.img || String(p.img).includes('noimg')) { p.img = phUrlOf(p); n += 1; }
   });
   return n;
 }
