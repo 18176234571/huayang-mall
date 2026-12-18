@@ -1252,7 +1252,7 @@ route('GET', '/api/ph/:id', (req, res, p) => {
   const svg = phSvg(prod ? prod.name : '', p.id);
   res.writeHead(200, {
     'Content-Type': 'image/svg+xml; charset=utf-8',
-    'Cache-Control': 'public, max-age=2592000'
+    'Cache-Control': 'public, max-age=86400'
   });
   res.end(svg);
 });
