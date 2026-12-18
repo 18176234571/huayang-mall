@@ -1142,9 +1142,17 @@ function matchPath(pattern, pathname) {
 
 /* ---- 商品占位图：ERP 品种没有图片时，按品种名首字生成统一色块图，避免全站灰底「暂无图片」 ---- */
 const PH_COLORS = ['#16325b', '#1f4a7a', '#275b8c', '#2f6b9e', '#194a63', '#123a5e'];
+function phInitial(name) {
+  /* 取第一个有意义的字：跳过开头的数字、百分号、括号、剂量等，避免满屏「0」「5」 */
+  const s = String(name || '').replace(/^[\s0-9%．.\-—–+*/×（）()【】\[\]《》""''、,，:：;；#]+/, '');
+  const m = s.match(/[\u4e00-\u9fa5A-Za-z]/);
+  if (m) return m[0];
+  const all = String(name || '').match(/[\u4e00-\u9fa5A-Za-z0-9]/);
+  return all ? all[0] : '药';
+}
 function phSvg(name, seed) {
   const txt = String(name || '华阳').trim();
-  const ch = Array.from(txt)[0] || '药';
+  const ch = phInitial(txt);
   let h = 0;
   for (const c of String(seed || txt)) h = (h * 31 + c.charCodeAt(0)) % 9973;
   const bg = PH_COLORS[h % PH_COLORS.length];
