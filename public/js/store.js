@@ -146,7 +146,7 @@ function productCard(p, rank) {
   const noPrice = p.price == null;
   const off = !noPrice && p.marketPrice > p.price ? (p.marketPrice - p.price) : 0;
   return `<a class="pcard" href="#/product/${p.id}">
-    <div class="pic"><img src="${p.img}" alt="${esc(p.name)}" loading="lazy">
+    <div class="pic"><img src="${p.img}" alt="${esc(p.name)}">
       ${rank ? `<span class="rank${rank <= 3 ? ' top' + rank : ''}">${rank}</span>` : ''}
       <span class="badge${off ? ' gold' : ''}">${off ? '立省 ' + money(off) : '自营'}</span>
     </div>
@@ -711,7 +711,7 @@ async function renderCart() {
       <div class="cart-item">
         <div class="c-chk"><span class="checkbox${i.checked ? ' on' : ''}" onclick="toggleCart('${i.productId}','${esc(i.spec)}',${!i.checked})">${i.checked ? '✓' : ''}</span></div>
         <div class="c-info">
-          <a class="thumb" href="#/product/${i.productId}"><img src="${i.img}" loading="lazy" alt="${esc(i.name)}"></a>
+          <a class="thumb" href="#/product/${i.productId}"><img src="${i.img}" alt="${esc(i.name)}"></a>
           <div class="c-main">
             <a href="#/product/${i.productId}"><h3>${esc(i.name)}</h3></a>
             <small>${esc(i.spec)}</small>
@@ -1041,7 +1041,7 @@ function orderCard(o) {
     <div class="order-top"><span>订单号 ${o.orderNo}</span><span>${new Date(o.createdAt).toLocaleString('zh-CN', { hour12: false })}</span>
       <span class="status status-${o.status}">${orderStatusText(o)}</span></div>
     <div class="order-body">
-      <div class="order-goods">${o.items.map(i => `<div class="ogood"><img src="${i.img}" loading="lazy" alt="${esc(i.name)}"><div><b style="font-size:13.5px">${esc(i.name)}</b><br><small>${esc(i.spec)} × ${i.qty}</small></div></div>`).join('')}</div>
+      <div class="order-goods">${o.items.map(i => `<div class="ogood"><img src="${i.img}" alt="${esc(i.name)}"><div><b style="font-size:13.5px">${esc(i.name)}</b><br><small>${esc(i.spec)} × ${i.qty}</small></div></div>`).join('')}</div>
       <div class="order-amount"><small class="muted">${o.paymentMethod === 'monthly' ? '月结金额' : '实付'}</small><br><b>${money(o.pay)}</b><br><small class="muted">含运费 ${money(o.freight)}</small></div>
     </div>
     ${o.sla ? `<div class="sla-line${(o.sla.state === 'late' || o.sla.state === 'late_done') ? ' late' : ''}">🚚 ${esc(o.sla.shortText)}${o.sla.state === 'late' ? ' · 已超承诺，请联系客服申请时效赔付' : ''}</div>` : ''}
@@ -1577,7 +1577,7 @@ async function renderQual() {
   ${d.list.length ? `<div class="grid-products" style="grid-template-columns:repeat(auto-fill,minmax(210px,1fr))">
     ${d.list.map(x => `<div class="pcard" style="cursor:pointer" onclick="openDocViewer('${x.id}')">
       <div class="pic" style="background:#fff;display:flex;align-items:center;justify-content:center;height:200px;overflow:hidden">
-        <img src="${x.url}" alt="${esc(x.name)}" loading="lazy" style="object-fit:contain;width:100%;height:100%">
+        <img src="${x.url}" alt="${esc(x.name)}" style="object-fit:contain;width:100%;height:100%">
       </div>
       <div class="body"><h3 style="font-size:13.5px;line-height:1.5">${esc(x.name)}</h3>
         <div class="sub" style="font-size:12px">${esc(x.no || x.type)}${x.expireDate ? ' · 有效期至 ' + x.expireDate : ''}</div>
@@ -2581,7 +2581,7 @@ function flashCard(x) {
     ? `<span class="price"><small>¥</small>${Number(x.price).toFixed(2)}</span>${x.original > x.price ? `<span class="market">${money(x.original)}</span>` : ''}`
     : '<span class="price-locked">🔒 资质通过后可见价</span>';
   return `<a class="pcard" href="#/product/${x.productId}">
-    <div class="pic"><img src="${x.img || '/images/noimg.svg'}" alt="${esc(x.name)}" loading="lazy">
+    <div class="pic"><img src="${x.img || '/images/noimg.svg'}" alt="${esc(x.name)}">
       <span class="badge gold">${inRun ? '秒杀中' : (x.status === 'upcoming' ? '即将开始' : '已售完')}</span>
     </div>
     <div class="body">
