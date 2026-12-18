@@ -402,6 +402,9 @@ if (!db.users.some(u => u.role === 'driver')) {
   db.users.push({ id: 'u5', phone: '13900000005', name: '司机老王', pwd: hash('123456'), role: 'driver', points: 0, driverCode: 'D001', vehicle: '粤G·D8972', active: true, createdAt: nowISO(-30) });
   save();
 }
+/* 老库升级：ERP 导入的品种 99% 没有真实商品图，统一换成按品种名生成的首字色块图，
+   运营以后在后台传了真图就会覆盖掉这条规则 */
+if (fixPlaceholderImgs()) save();
 
 /* ------------------------------------------------------------------ 营销中心数据 */
 /* 八个营销位：返货款金 / 满额赠品 / 组合套餐 / 临期特惠 / 现结立减 / 复购券 / 客户等级价 / 积分 */
@@ -1137,8 +1140,41 @@ function matchPath(pattern, pathname) {
   return params;
 }
 
-/* ---- 数据备份与恢复：JSON 存储没有数据库控制台，换机器/挂卷前后靠它搬数据 ---- */
-route('GET', '/api/admin/backup', (req, res) => {
+/* ---- 商品占位图：ERP 品种没有图片时，按品种名首字生成统一色块图，避免全站灰底「暂无图片」 ---- */
+const PH_COLORS = ['#16325b', '#1f4a7a', '#275b8c', '#2f6b9e', '#194a63', '#123a5e'];
+function phSvg(name, seed) {
+  const txt = String(name || '华阳').trim();
+  const ch = Array.from(txt)[0] || '药';
+  let h = 0;
+  for (const c of String(seed || txt)) h = (h * 31 + c.charCodeAt(0)) % 9973;
+  const bg = PH_COLORS[h % PH_COLORS.length];
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">`
+    + `<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg}"/>`
+    + `<stop offset="1" stop-color="#0b1f38"/></linearGradient></defs>`
+    + `<rect width="400" height="400" fill="url(#bg)"/>`
+    + `<circle cx="200" cy="178" r="106" fill="#ffffff" fill-opacity="0.08"/>`
+    + `<circle cx="200" cy="178" r="106" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2"/>`
+    + `<text x="200" y="196" font-size="128" fill="#ffffff" fill-opacity="0.94" text-anchor="middle" dominant-baseline="central" font-family="Microsoft YaHei,PingFang SC,sans-serif">${esc(ch)}</text>`
+    + `<text x="200" y="330" font-size="24" fill="#ffffff" fill-opacity="0.5" text-anchor="middle" font-family="Microsoft YaHei,PingFang SC,sans-serif" letter-spacing="6">华阳自营</text>`
+    + `</svg>`;
+}
+function phUrlOf(p) { return '/api/ph/' + encodeURIComponent(p.id); }
+function isPlaceholderImg(img) {
+  const s = String(img || '');
+  return !s || s.includes('noimg') || s.includes('/api/ph/');
+}
+/** 把没有真实图的品种统一指向首字色块图，返回改动条数 */
+function fixPlaceholderImgs() {
+  let n = 0;
+  (db.products || []).forEach(p => {
+    if (!p || !p.id) return;
+    if (!p.img || String(p.img).includes('noimg')) { p.img = phUrlOf(p); n += 1; }
+  });
+  return n;
+}
+
+/* ---- 数据备份与恢复：JSON 存储没有数据库控制台，换机器/挂卷前后靠它搬数据 ---- */route('GET', '/api/admin/backup', (req, res) => {
   if (!adminGuard(req, res)) return;
   if (!fs.existsSync(DB_FILE)) return fail(res, '数据库文件不存在', 404);
   /* 记一笔导出时间：快照和主库在同一个卷上，卷丢了只能靠这份本地导出 */
@@ -1201,6 +1237,17 @@ route('GET', '/api/health', (req, res) => ok(res, {
   }, diskInfo() || {}),
   bootWarnings: BOOT_WARN.slice(0, 5)
 }));
+
+/* 商品首字色块图：由品种 id 稳定选色，缓存 30 天，换成真图后这个地址自然没人再用 */
+route('GET', '/api/ph/:id', (req, res, p) => {
+  const prod = (db.products || []).find(x => x.id === p.id);
+  const svg = phSvg(prod ? prod.name : '', p.id);
+  res.writeHead(200, {
+    'Content-Type': 'image/svg+xml; charset=utf-8',
+    'Cache-Control': 'public, max-age=2592000'
+  });
+  res.end(svg);
+});
 
 /* 首页热销：有成交的按销量排，没有成交历史时按分类轮流补位，
    避免真实品种表导入后整屏都是同一个品类（例如全是氯化钠注射液） */
@@ -2501,13 +2548,14 @@ route('POST', '/api/admin/products', async (req, res) => {
   const b = await readBody(req);
   if (!b.name || !b.catId || !b.price) return fail(res, '商品名称、分类、价格为必填');
   const product = Object.assign({ id: 'p' + Date.now().toString(36), createdAt: new Date().toISOString() }, productFromBody(b));
+  /* 新建品种没传图时给首字色块图，别在客户前台留一块灰底 */
+  if (isPlaceholderImg(product.img)) product.img = phUrlOf(product);
   ensureSpecBatches(product);
   recalcProductStock(product);
   db.products.push(product);
   audit(req, 'product.create', `新增商品「${product.name}」售价 ${product.price} 成本 ${product.cost}`, me);
   save(); ok(res, { product });
 });
-
 route('PUT', '/api/admin/products/:id', async (req, res, p) => {
   const me = adminGuard(req, res);
   if (!me) return;
@@ -2532,6 +2580,7 @@ route('PUT', '/api/admin/products/:id', async (req, res, p) => {
   }
   Object.assign(product, productFromBody(body));
   if (Number(oldCost) !== Number(product.cost)) product.costUpdatedAt = new Date().toISOString();
+  if (isPlaceholderImg(product.img)) product.img = phUrlOf(product);
   ensureSpecBatches(product);
   // 编辑里改了库存数量时，同步调整批次
   product.specs.forEach((spec, i) => {
@@ -2771,6 +2820,8 @@ route('POST', '/api/admin/products/import', async (req, res) => {
     }
   }
   audit(req, 'product.import', `CSV 导入：新增 ${created}、更新 ${updated}、跳过 ${skipped} 行`, me);
+  /* 导入模板没有图片列，导完统一换成首字色块图 */
+  fixPlaceholderImgs();
   save();
   ok(res, { created, updated, skipped });
 });
